@@ -154,6 +154,10 @@ function formatTreeLines(
     node.constraints?.rotation !== undefined
       ? ` rot=[${node.constraints.rotation.min},${node.constraints.rotation.max}]`
       : "";
+  const lockTag =
+    node.constraints?.lockTranslate !== undefined
+      ? ` lockTranslate=${node.constraints.lockTranslate}`
+      : "";
   const deformerTag =
     node.deformer !== undefined
       ? ` deformer=[${node.deformer.boneIds.join(",")}]${
@@ -169,7 +173,7 @@ function formatTreeLines(
         : " [slot: empty]"
       : "";
   lines.push(
-    `${prefix}${connector}${node.id} (${kindTag}) "${node.name}"${pivotTag}${xfTag}${rotTag}${deformerTag}${clipTag}${slotTag}${visTag}`,
+    `${prefix}${connector}${node.id} (${kindTag}) "${node.name}"${pivotTag}${xfTag}${rotTag}${lockTag}${deformerTag}${clipTag}${slotTag}${visTag}`,
   );
 
   if (node.children && node.children.length > 0) {
@@ -269,6 +273,11 @@ function formatHumanNode(out: InspectNodeJsonOutput): string {
   if (n.constraints?.rotation !== undefined) {
     lines.push(
       `Constraints: rot=[${n.constraints.rotation.min},${n.constraints.rotation.max}]`,
+    );
+  }
+  if (n.constraints?.lockTranslate !== undefined) {
+    lines.push(
+      `Translate lock: ${n.constraints.lockTranslate ? "locked" : "unlocked"}`,
     );
   }
   if (n.deformer !== undefined) {

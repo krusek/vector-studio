@@ -568,6 +568,13 @@ function toRigOps(ops: RawPatchOp[]): {
           limit: op.limit,
         });
         break;
+      case "set-translate-lock":
+        rigOps.push({
+          kind: "set-translate-lock",
+          nodeId: op.nodeId,
+          lockTranslate: op.lockTranslate,
+        });
+        break;
       case "add-ik":
         rigOps.push({
           kind: "add-ik",
@@ -650,6 +657,20 @@ function validatePoseOpsCompatibility(ops: RawPatchOp[]): void {
           );
         }
         break;
+      case "move-with-pins":
+        if (op.time !== undefined) {
+          throw new CliError(
+            EXIT_USAGE_ERROR,
+            "--time cannot be used with --move-with-pins on pose files.",
+          );
+        }
+        if (op.easing !== undefined) {
+          throw new CliError(
+            EXIT_USAGE_ERROR,
+            "--easing cannot be used with --move-with-pins on pose files.",
+          );
+        }
+        break;
       default:
         throw new CliError(
           EXIT_USAGE_ERROR,
@@ -703,6 +724,18 @@ function toPoseOps(
             ? { bendDirection: op.bendDirection }
             : {}),
         };
+      case "move-with-pins":
+        if (!referencedRig) {
+          throw new Error("Referenced rig required for --move-with-pins on pose.");
+        }
+        return {
+          kind: "move-with-pins",
+          rig: referencedRig,
+          nodeId: op.nodeId,
+          target: op.target,
+          pins: op.pins,
+          keepLevel: op.keepLevel,
+        };
       default:
         throw new CliError(
           EXIT_USAGE_ERROR,
@@ -733,6 +766,14 @@ function validateAnimationOpsCompatibility(ops: RawPatchOp[]): void {
           throw new CliError(
             EXIT_USAGE_ERROR,
             "--solve-ik on animation files requires --time <seconds>.",
+          );
+        }
+        break;
+      case "move-with-pins":
+        if (op.time === undefined) {
+          throw new CliError(
+            EXIT_USAGE_ERROR,
+            "--move-with-pins on animation files requires --time <seconds>.",
           );
         }
         break;
@@ -912,6 +953,29 @@ function toAnimationOps(
           ...(op.bendDirection !== undefined
             ? { bendDirection: op.bendDirection }
             : {}),
+          ...(op.easing !== undefined ? { easing: op.easing } : {}),
+        };
+      }
+      case "move-with-pins": {
+        if (op.time === undefined) {
+          throw new CliError(
+            EXIT_USAGE_ERROR,
+            "--move-with-pins on animation files requires --time <seconds>.",
+          );
+        }
+        if (!referencedRig) {
+          throw new Error(
+            "Referenced rig required for --move-with-pins on animation.",
+          );
+        }
+        return {
+          kind: "move-with-pins",
+          rig: referencedRig,
+          nodeId: op.nodeId,
+          target: op.target,
+          pins: op.pins,
+          keepLevel: op.keepLevel,
+          time: op.time,
           ...(op.easing !== undefined ? { easing: op.easing } : {}),
         };
       }
@@ -1173,7 +1237,10 @@ export async function runPatchCommand(
     }
 
     const needsRig = args.ops.some(
-      (op) => op.kind === "mirror" || op.kind === "solve-ik",
+      (op) =>
+        op.kind === "mirror" ||
+        op.kind === "solve-ik" ||
+        op.kind === "move-with-pins",
     );
     let referencedRig: import("../../core/types").RigDocument | null = null;
     if (needsRig) {
@@ -1316,7 +1383,8 @@ export async function runPatchCommand(
     (op) =>
       op.kind === "apply-pose" ||
       op.kind === "mirror" ||
-      op.kind === "solve-ik",
+      op.kind === "solve-ik" ||
+      op.kind === "move-with-pins",
   );
   let referencedRig: import("../../core/types").RigDocument | null = null;
   if (needsRig) {

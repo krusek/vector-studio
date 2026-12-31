@@ -9,14 +9,21 @@ import {
   FlipHorizontal2,
   Gauge,
   Lock,
+  Pin,
+  PinOff,
   Plus,
   RotateCcw,
   Scissors,
   Spline,
   Trash2,
+  Unlock,
   Waves,
   X,
 } from "lucide-react";
+import {
+  isNodeTranslateLocked,
+  type PinnedIkTarget,
+} from "../../core/ik";
 import {
   deleteAnchor,
   moveAnchor,
@@ -62,6 +69,9 @@ export interface InspectorPanelProps {
   selectedNodeId: string | null;
   pathSelection: PathEditSelection | null;
   evaluation: EvaluationResult | null;
+  pinnedIkTargets?: Record<string, PinnedIkTarget>;
+  unlockedTranslateNodes?: Set<string>;
+  isEffectivelyTranslateLocked?: (nodeId: string) => boolean;
   onSetTool: (tool: CanvasTool) => void;
   onSelectPathAnchor: (sel: PathEditSelection | null) => void;
   onRenameNode: (nodeId: string, name: string) => void;
@@ -75,6 +85,15 @@ export interface InspectorPanelProps {
     nodeId: string,
     constraint: RotationConstraint | undefined,
   ) => void;
+  onSetNodeTranslateLock?: (
+    nodeId: string,
+    lockTranslate: boolean | null | undefined,
+  ) => boolean;
+  onToggleNodeTranslateUnlock?: (nodeId: string) => void;
+  onPinIkChain?: (chainId: string, keepEffectorLevel?: boolean) => boolean;
+  onUnpinIkChain?: (chainId: string) => void;
+  onSetPinKeepLevel?: (chainId: string, keepEffectorLevel: boolean) => void;
+  onUnpinAllIk?: () => void;
   onSetNodeDeformer: (
     shapeId: string,
     deformer: CurveDeformer | undefined,
@@ -155,6 +174,9 @@ export function InspectorPanel({
   selectedNodeId,
   pathSelection,
   evaluation,
+  pinnedIkTargets = {},
+  unlockedTranslateNodes,
+  isEffectivelyTranslateLocked,
   onSetTool,
   onSelectPathAnchor,
   onRenameNode,
@@ -165,6 +187,12 @@ export function InspectorPanel({
   onUpdateTransform,
   onUpdateNodeClipBy,
   onSetRotationConstraint,
+  onSetNodeTranslateLock,
+  onToggleNodeTranslateUnlock,
+  onPinIkChain,
+  onUnpinIkChain,
+  onSetPinKeepLevel,
+  onUnpinAllIk,
   onSetNodeDeformer,
   onAddRigIkChain,
   onToggleRigIkChain,
@@ -386,6 +414,20 @@ export function InspectorPanel({
         ""
       : "";
 
+  const baseTranslateLocked = Boolean(
+    rig && node && isNodeTranslateLocked(rig, node.id),
+  );
+  const isTranslateLockedNow = Boolean(
+    !isRigMode &&
+      node &&
+      (isEffectivelyTranslateLocked
+        ? isEffectivelyTranslateLocked(node.id)
+        : baseTranslateLocked && !unlockedTranslateNodes?.has(node.id)),
+  );
+  const isSessionUnlocked = Boolean(
+    !isRigMode && node && baseTranslateLocked && !isTranslateLockedNow,
+  );
+
   const renderNumberField = (
     label: string,
     prop: TransformProperty,
@@ -398,11 +440,13 @@ export function InspectorPanel({
       (mode === "pose" && poseOverrides?.[prop] !== undefined) ||
       hasTrackFor(prop);
     const isKeyedNow = hasKeyframeNow(prop);
+    const isPropLocked =
+      (prop === "x" || prop === "y") && isTranslateLockedNow;
 
     return (
       <div
         key={prop}
-        className={`inspector-field ${isOverridden ? "is-overridden" : ""}`}
+        className={`inspector-field ${isOverridden ? "is-overridden" : ""} ${isPropLocked ? "is-translate-locked" : ""}`}
       >
         <div className="inspector-field__header">
           <label className="inspector-field__label" htmlFor={`tf-${prop}`}>
@@ -412,8 +456,13 @@ export function InspectorPanel({
             <button
               type="button"
               className={`kf-mini-btn ${isKeyedNow ? "is-keyed" : ""}`}
+              disabled={isPropLocked}
               onClick={() => onUpsertKeyframe(node.id, prop, currentTime, value)}
-              title={`Set keyframe for ${prop} at ${currentTime.toFixed(2)}s`}
+              title={
+                isPropLocked
+                  ? "Unlock X/Y translation to keyframe position"
+                  : `Set keyframe for ${prop} at ${currentTime.toFixed(2)}s`
+              }
               aria-label={`Keyframe ${prop}`}
             >
               <Diamond size={10} />
@@ -428,7 +477,12 @@ export function InspectorPanel({
           step={step}
           min={min}
           max={max}
-          disabled={!canEditTransform}
+          disabled={!canEditTransform || isPropLocked}
+          title={
+            isPropLocked
+              ? "Joint X/Y translation is locked in Pose/Animation mode — click Unlock X/Y above"
+              : undefined
+          }
           onChange={(e) => {
             if (!node) return;
             const parsed = Number(e.target.value);
@@ -880,6 +934,39 @@ export function InspectorPanel({
                 </span>
               )}
             </div>
+
+            {!isRigMode && baseTranslateLocked && onToggleNodeTranslateUnlock && (
+              <div
+                className={`translate-lock-bar ${isSessionUnlocked ? "is-unlocked" : "is-locked"}`}
+              >
+                <span className="translate-lock-bar__label">
+                  {isSessionUnlocked ? (
+                    <>
+                      <Unlock size={11} />
+                      <span>X/Y unlocked (session)</span>
+                    </>
+                  ) : (
+                    <>
+                      <Lock size={11} />
+                      <span>X/Y locked to pivot</span>
+                    </>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  className={`btn btn--xs ${isSessionUnlocked ? "btn--pin-active" : "btn--subtle"}`}
+                  onClick={() => onToggleNodeTranslateUnlock(node.id)}
+                  title={
+                    isSessionUnlocked
+                      ? "Re-lock X/Y translation to pivot"
+                      : "Unlock X/Y translation for this session (never edits rig.vstudio.json)"
+                  }
+                >
+                  {isSessionUnlocked ? "Lock X/Y" : "Unlock X/Y"}
+                </button>
+              </div>
+            )}
+
             <div className="inspector-grid-2">
               {renderNumberField("X", "x", evaluated.localTransform.x, 1)}
               {renderNumberField("Y", "y", evaluated.localTransform.y, 1)}
@@ -919,6 +1006,148 @@ export function InspectorPanel({
               )}
             </div>
           </section>
+
+          {/* Pinned IK Targets Section (Pose & Animation modes) */}
+          {!isRigMode &&
+            rig &&
+            rig.ikChains &&
+            rig.ikChains.length > 0 &&
+            onPinIkChain &&
+            onUnpinIkChain && (
+              <section className="inspector-section">
+                <div className="section-title">
+                  <span className="section-title__with-icon">
+                    <Pin size={12} />
+                    <span>
+                      Pinned IK
+                      {Object.keys(pinnedIkTargets).length > 0
+                        ? ` (${Object.keys(pinnedIkTargets).length})`
+                        : ""}
+                    </span>
+                  </span>
+                  {Object.keys(pinnedIkTargets).length > 0 && onUnpinAllIk && (
+                    <button
+                      type="button"
+                      className="slot-reset-btn"
+                      onClick={onUnpinAllIk}
+                      title="Unpin all IK targets"
+                    >
+                      <PinOff size={10} />
+                      <span>Unpin All</span>
+                    </button>
+                  )}
+                </div>
+
+                <ul className="ik-pin-list">
+                  {rig.ikChains.map((chain) => {
+                    const enabled = chain.enabled !== false;
+                    const pin = pinnedIkTargets[chain.id];
+                    const isPinned = Boolean(pin);
+                    return (
+                      <li
+                        key={chain.id}
+                        className={`ik-pin-row ${isPinned ? "is-pinned" : ""} ${enabled ? "" : "is-disabled"}`}
+                      >
+                        <div className="ik-pin-row__top">
+                          <div className="ik-pin-row__meta">
+                            <span className="ik-pin-row__name">{chain.name}</span>
+                            <span className="ik-pin-row__eff">
+                              {chain.effectorId}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className={`btn btn--xs ${isPinned ? "btn--pin-active" : "btn--subtle"}`}
+                            disabled={!enabled}
+                            onClick={() => {
+                              if (isPinned) {
+                                onUnpinIkChain(chain.id);
+                              } else {
+                                onPinIkChain(chain.id);
+                              }
+                            }}
+                            title={
+                              !enabled
+                                ? "Enable this IK chain in Rig mode to pin it"
+                                : isPinned
+                                  ? `Unpin ${chain.name}`
+                                  : `Pin ${chain.name} in world space`
+                            }
+                          >
+                            <Pin size={10} />
+                            <span>{isPinned ? "Pinned" : "Pin"}</span>
+                          </button>
+                        </div>
+
+                        {isPinned && pin && onSetPinKeepLevel && (
+                          <label className="ik-pin-row__keep-flat">
+                            <input
+                              type="checkbox"
+                              checked={pin.keepEffectorLevel}
+                              onChange={(e) =>
+                                onSetPinKeepLevel(chain.id, e.target.checked)
+                              }
+                            />
+                            <span>Keep Flat ({chain.effectorId})</span>
+                          </label>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            )}
+
+          {/* Pose/Anim Translate Lock Section (Rig mode, GroupNodes only) */}
+          {isRigMode &&
+            rig &&
+            node.type === "group" &&
+            onSetNodeTranslateLock && (
+              <section className="inspector-section">
+                <div className="section-title">
+                  <span className="section-title__with-icon">
+                    <Lock size={12} />
+                    <span>Translate in Pose/Anim</span>
+                  </span>
+                  <span className="section-hint section-hint--rig">
+                    Edits Rig
+                  </span>
+                </div>
+
+                <div className="inspector-field">
+                  <select
+                    id="node-translate-lock"
+                    className="studio-select studio-select--xs"
+                    aria-label="Translate in Pose/Anim"
+                    value={
+                      node.constraints?.lockTranslate === true
+                        ? "locked"
+                        : node.constraints?.lockTranslate === false
+                          ? "unlocked"
+                          : "auto"
+                    }
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === "locked") {
+                        onSetNodeTranslateLock(node.id, true);
+                      } else if (val === "unlocked") {
+                        onSetNodeTranslateLock(node.id, false);
+                      } else {
+                        onSetNodeTranslateLock(node.id, null);
+                      }
+                    }}
+                  >
+                    <option value="auto">
+                      {node.constraints?.lockTranslate === undefined
+                        ? `Auto (Smart: ${baseTranslateLocked ? "Locked" : "Unlocked"})`
+                        : "Auto (Smart)"}
+                    </option>
+                    <option value="locked">Locked</option>
+                    <option value="unlocked">Unlocked</option>
+                  </select>
+                </div>
+              </section>
+            )}
 
           {/* Rotation Limits Section (Groups only) */}
           {node.type === "group" && (isRigMode || Boolean(rotConstraint)) && (

@@ -2820,3 +2820,170 @@ code {
   justify-content: center;
 }
 
+/* ==========================================================================
+   Pinned IK Targets & Pose Joint Translation Locks (Feature 008)
+   ========================================================================== */
+.btn--pin-active,
+.icon-btn.is-active-pin {
+  background: rgba(16, 185, 129, 0.22);
+  border-color: rgba(52, 211, 153, 0.72);
+  color: #6ee7b7;
+  box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.24);
+}
+
+.btn--pin-active:hover,
+.icon-btn.is-active-pin:hover {
+  background: rgba(16, 185, 129, 0.34);
+  border-color: rgba(110, 231, 183, 0.9);
+  color: #a7f3d0;
+}
+
+/* Always-visible Emerald/Cyan Canvas Pin Badges */
+.ik-pin-badge__halo {
+  fill: none;
+  stroke: rgba(34, 211, 238, 0.72);
+}
+
+.ik-pin-badge__ring {
+  fill: rgba(16, 185, 129, 0.28);
+  stroke: #34d399;
+  transition: fill 0.12s ease, stroke 0.12s ease;
+}
+
+.ik-pin-badge__diamond {
+  fill: #6ee7b7;
+  stroke: #064e3b;
+  stroke-width: 0.9;
+}
+
+.ik-pin-badge__level-bar {
+  stroke: #22d3ee;
+}
+
+.ik-pin-badge:hover .ik-pin-badge__ring {
+  fill: rgba(52, 211, 153, 0.44);
+  stroke: #a7f3d0;
+}
+
+.ik-pin-badge:active {
+  cursor: grabbing;
+}
+
+/* Non-blocking Locked-Joint Hint Pill */
+.canvas-hint-banner--lock {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(15, 23, 42, 0.92);
+  border-color: rgba(52, 211, 153, 0.55);
+  color: #a7f3d0;
+}
+
+/* Inspector: Pose/Anim Translate Lock Bar & Locked X/Y Fields */
+.translate-lock-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 7px;
+  margin-bottom: 8px;
+  border-radius: 6px;
+  background: rgba(30, 41, 59, 0.72);
+  border: 1px solid var(--border-subtle);
+  font-size: 11px;
+}
+
+.translate-lock-bar.is-unlocked {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(52, 211, 153, 0.4);
+}
+
+.translate-lock-bar__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-secondary);
+}
+
+.translate-lock-bar.is-unlocked .translate-lock-bar__label {
+  color: #6ee7b7;
+}
+
+.inspector-field.is-translate-locked .studio-input:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+/* Inspector: Pinned IK Section */
+.ik-pin-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ik-pin-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(30, 41, 59, 0.62);
+  border: 1px solid var(--border-subtle);
+}
+
+.ik-pin-row.is-pinned {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(52, 211, 153, 0.45);
+}
+
+.ik-pin-row.is-disabled {
+  opacity: 0.55;
+}
+
+.ik-pin-row__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ik-pin-row__meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ik-pin-row__name {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ik-pin-row__eff {
+  font-size: 10px;
+  font-family: ui-monospace, monospace;
+  color: var(--text-secondary);
+}
+
+.ik-pin-row__keep-flat {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #a7f3d0;
+  cursor: pointer;
+  user-select: none;
+}
+
+.ik-pin-row__keep-flat input {
+  accent-color: #10b981;
+  cursor: pointer;
+}
+
+

@@ -1,11 +1,19 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { evaluateScene } from "../../src/core/evaluate";
 import {
   clampRotationToConstraint,
   getIkChainRestLengths,
+  getNodeWorldAngle,
+  isLegIkChain,
+  isNodeTranslateLocked,
+  solvePinnedIkAfterParentMove,
   solveTwoBoneIk,
+  type PinnedIkTarget,
 } from "../../src/core/ik";
-import { applyMatrixToPoint } from "../../src/core/math";
+import { applyMatrixToPoint, composeLocalMatrix } from "../../src/core/math";
+import { parseRigJson } from "../../src/core/schema";
 import {
   DEFAULT_TRANSFORM,
   type GroupNode,
@@ -313,5 +321,336 @@ describe("solveTwoBoneIk", () => {
 
     const disabled = solveTwoBoneIk(disabledRig, ev, "arm_ik", { x: 100, y: 150 });
     expect(disabled.ok).toBe(false);
+  });
+});
+
+function loadMonkeySeeRig(): RigDocument {
+  const raw = readFileSync(
+    path.resolve(process.cwd(), "characters/monkeysee/rig.vstudio.json"),
+    "utf8",
+  );
+  const parsed = parseRigJson(raw);
+  if (!parsed.ok) {
+    throw new Error("Failed to parse monkeysee rig");
+  }
+  return parsed.data;
+}
+
+describe("isNodeTranslateLocked", () => {
+  it("applies smart defaults across monkeysee rig", () => {
+    const rig = loadMonkeySeeRig();
+    // Root, direct children of root, slots, shapes, and missing nodes are unlocked
+    expect(isNodeTranslateLocked(rig, rig.root.id)).toBe(false);
+    expect(isNodeTranslateLocked(rig, "body_root")).toBe(false);
+    expect(isNodeTranslateLocked(rig, "ground_shadow")).toBe(false);
+    expect(isNodeTranslateLocked(rig, "eyes")).toBe(false);
+    expect(isNodeTranslateLocked(rig, "mouth")).toBe(false);
+    expect(isNodeTranslateLocked(rig, "left_eye_pupil")).toBe(false);
+    expect(isNodeTranslateLocked(rig, "nonexistent")).toBe(false);
+
+    // Nested non-slot groups are locked by default
+    expect(isNodeTranslateLocked(rig, "head")).toBe(true);
+    expect(isNodeTranslateLocked(rig, "torso")).toBe(true);
+    expect(isNodeTranslateLocked(rig, "left_leg")).toBe(true);
+    expect(isNodeTranslateLocked(rig, "left_shin")).toBe(true);
+    expect(isNodeTranslateLocked(rig, "left_foot")).toBe(true);
+    expect(isNodeTranslateLocked(rig, "left_upper_arm")).toBe(true);
+    expect(isNodeTranslateLocked(rig, "tail_base")).toBe(true);
+  });
+
+  it("honors explicit constraints.lockTranslate overrides on any non-root GroupNode", () => {
+    const rig = loadMonkeySeeRig();
+    const bodyRoot = rig.root.children.find(
+      (c): c is GroupNode => c.id === "body_root" && c.type === "group",
+    )!;
+    bodyRoot.constraints = { lockTranslate: true };
+    const head = bodyRoot.children.find(
+      (c): c is GroupNode => c.id === "head" && c.type === "group",
+    )!;
+    head.constraints = { lockTranslate: false };
+
+    expect(isNodeTranslateLocked(rig, "body_root")).toBe(true);
+    expect(isNodeTranslateLocked(rig, "head")).toBe(false);
+  });
+});
+
+describe("getNodeWorldAngle & isLegIkChain", () => {
+  it("computes normalized world angles from affine matrices", () => {
+    expect(getNodeWorldAngle(composeLocalMatrix({ ...DEFAULT_TRANSFORM, rotation: 0 }, { x: 0, y: 0 }))).toBe(0);
+    expect(getNodeWorldAngle(composeLocalMatrix({ ...DEFAULT_TRANSFORM, rotation: 45 }, { x: 10, y: 20 }))).toBeCloseTo(45, 6);
+    expect(getNodeWorldAngle(composeLocalMatrix({ ...DEFAULT_TRANSFORM, rotation: -135 }, { x: 0, y: 0 }))).toBeCloseTo(-135, 6);
+    expect(getNodeWorldAngle(composeLocalMatrix({ ...DEFAULT_TRANSFORM, rotation: 270 }, { x: 0, y: 0 }))).toBeCloseTo(-90, 6);
+  });
+
+  it("classifies leg/foot chains accurately without false positives on arm/tail chains", () => {
+    const base: IkChain = {
+      id: "x",
+      name: "X",
+      upperId: "u",
+      lowerId: "l",
+      effectorId: "e",
+      bendDirection: 1,
+    };
+    expect(isLegIkChain({ ...base, id: "left_leg_ik" })).toBe(true);
+    expect(isLegIkChain({ ...base, id: "right_leg_ik" })).toBe(true);
+    expect(isLegIkChain({ ...base, name: "Left Foot Chain" })).toBe(true);
+    expect(isLegIkChain({ ...base, effectorId: "left_ankle" })).toBe(true);
+    expect(isLegIkChain({ ...base, id: "shin_ik" })).toBe(true);
+    expect(isLegIkChain({ ...base, id: "left_arm_ik", name: "Left Arm", effectorId: "left_hand" })).toBe(false);
+    expect(isLegIkChain({ ...base, id: "tail_ik", name: "Tail", effectorId: "tail_tip" })).toBe(false);
+  });
+});
+
+describe("solvePinnedIkAfterParentMove", () => {
+  it("keeps both feet planted within < 1e-3 px and level within < 1e-3 deg when body_root drops by +24 px", () => {
+    const rig = loadMonkeySeeRig();
+    const restEval = evaluateScene(rig);
+    const leftFootRest = restEval.nodes.get("left_foot")!;
+    const rightFootRest = restEval.nodes.get("right_foot")!;
+
+    const leftTarget = applyMatrixToPoint(leftFootRest.worldMatrix, leftFootRest.node.pivot);
+    const rightTarget = applyMatrixToPoint(rightFootRest.worldMatrix, rightFootRest.node.pivot);
+
+    const pins: Record<string, PinnedIkTarget> = {
+      left_leg_ik: {
+        targetWorld: leftTarget,
+        keepEffectorLevel: true,
+        initialEffectorWorldAngle: getNodeWorldAngle(leftFootRest.worldMatrix),
+      },
+      right_leg_ik: {
+        targetWorld: rightTarget,
+        keepEffectorLevel: true,
+        initialEffectorWorldAngle: getNodeWorldAngle(rightFootRest.worldMatrix),
+      },
+    };
+
+    const movedPose = {
+      schemaVersion: "1.0" as const,
+      type: "pose" as const,
+      name: "Crouch",
+      rig: "../rig.vstudio.json",
+      nodes: { body_root: { y: 24 } },
+    };
+    const evalAfterMove = evaluateScene(rig, { pose: movedPose });
+    const result = solvePinnedIkAfterParentMove(rig, evalAfterMove, pins, ["body_root"]);
+
+    expect(result.skipped).toHaveLength(0);
+    expect(result.solved).toHaveLength(2);
+
+    const poseNodes: Record<string, { x?: number; y?: number; rotation?: number }> = {
+      body_root: { y: 24 },
+    };
+    for (const entry of result.solved) {
+      expect(entry.reachable).toBe(true);
+      expect(entry.effectorRotation).toBeDefined();
+      poseNodes[entry.upperId] = { rotation: entry.upperRotation };
+      poseNodes[entry.lowerId] = { rotation: entry.lowerRotation };
+      poseNodes[entry.effectorId] = { rotation: entry.effectorRotation };
+    }
+
+    const verifyEval = evaluateScene(rig, {
+      pose: { ...movedPose, nodes: poseNodes },
+    });
+
+    for (const [id, expectedWorld] of [
+      ["left_foot", leftTarget],
+      ["right_foot", rightTarget],
+    ] as const) {
+      const footEval = verifyEval.nodes.get(id)!;
+      const footWorld = applyMatrixToPoint(footEval.worldMatrix, footEval.node.pivot);
+      expect(Math.hypot(footWorld.x - expectedWorld.x, footWorld.y - expectedWorld.y)).toBeLessThan(1e-3);
+      expect(Math.abs(getNodeWorldAngle(footEval.worldMatrix))).toBeLessThan(1e-3);
+    }
+  });
+
+  it("maintains level effectors under body_root rotation and mirrored scaleX=-1 parent", () => {
+    for (const bodyTransform of [
+      { y: 12, rotation: 15 },
+      { y: 14, scaleX: -1, scaleY: 1, rotation: -10 },
+    ]) {
+      const rig = loadMonkeySeeRig();
+      const basePose = {
+        schemaVersion: "1.0" as const,
+        type: "pose" as const,
+        name: "MirrorStart",
+        rig: "../rig.vstudio.json",
+        nodes: { body_root: { scaleX: bodyTransform.scaleX ?? 1, scaleY: bodyTransform.scaleY ?? 1 } },
+      };
+      const preEval = evaluateScene(rig, { pose: basePose });
+      const leftFootPre = preEval.nodes.get("left_foot")!;
+      const leftTarget = applyMatrixToPoint(leftFootPre.worldMatrix, leftFootPre.node.pivot);
+      const initialAngle = getNodeWorldAngle(leftFootPre.worldMatrix);
+
+      const postPose = {
+        ...basePose,
+        nodes: { body_root: bodyTransform },
+      };
+      const postEval = evaluateScene(rig, { pose: postPose });
+      const solved = solvePinnedIkAfterParentMove(
+        rig,
+        postEval,
+        {
+          left_leg_ik: {
+            targetWorld: leftTarget,
+            keepEffectorLevel: true,
+            initialEffectorWorldAngle: initialAngle,
+          },
+        },
+        ["body_root"],
+      );
+      expect(solved.solved).toHaveLength(1);
+      const entry = solved.solved[0];
+      expect(entry.reachable).toBe(true);
+
+      const verifyEval = evaluateScene(rig, {
+        pose: {
+          ...postPose,
+          nodes: {
+            body_root: bodyTransform,
+            [entry.upperId]: { rotation: entry.upperRotation },
+            [entry.lowerId]: { rotation: entry.lowerRotation },
+            [entry.effectorId]: { rotation: entry.effectorRotation },
+          },
+        },
+      });
+      const footAfter = verifyEval.nodes.get("left_foot")!;
+      const angleDiff = Math.abs(getNodeWorldAngle(footAfter.worldMatrix) - initialAngle);
+      const wrappedDiff = Math.min(angleDiff, 360 - angleDiff);
+      expect(wrappedDiff).toBeLessThan(1e-2);
+    }
+  });
+
+  it("clamps effector rotation to effectorId.constraints.rotation with effectorClamped: true", () => {
+    const rig = loadMonkeySeeRig();
+    const restEval = evaluateScene(rig);
+    const leftFootNode = restEval.nodes.get("left_foot")!.node as GroupNode;
+    leftFootNode.constraints = { rotation: { min: -5, max: 5 } };
+
+    const leftTarget = applyMatrixToPoint(
+      restEval.nodes.get("left_foot")!.worldMatrix,
+      leftFootNode.pivot,
+    );
+    const movedEval = evaluateScene(rig, {
+      pose: {
+        schemaVersion: "1.0",
+        type: "pose",
+        name: "DeepCrouch",
+        rig: "../rig.vstudio.json",
+        nodes: { body_root: { y: 24 } },
+      },
+    });
+    const res = solvePinnedIkAfterParentMove(rig, movedEval, {
+      left_leg_ik: {
+        targetWorld: leftTarget,
+        keepEffectorLevel: true,
+        initialEffectorWorldAngle: 0,
+      },
+    });
+    expect(res.solved).toHaveLength(1);
+    expect(res.solved[0].effectorClamped).toBe(true);
+    expect(Math.abs(res.solved[0].effectorRotation!)).toBeLessThanOrEqual(5);
+  });
+
+  it("stretches cleanly beyond reach (d > L1 + L2) and floor compression (d < |L1 - L2|) without NaN and re-plants cleanly", () => {
+    const rig = loadMonkeySeeRig();
+    const restEval = evaluateScene(rig);
+    const leftFootRest = restEval.nodes.get("left_foot")!;
+    const leftTarget = applyMatrixToPoint(leftFootRest.worldMatrix, leftFootRest.node.pivot);
+    const pin: Record<string, PinnedIkTarget> = {
+      left_leg_ik: {
+        targetWorld: leftTarget,
+        keepEffectorLevel: true,
+        initialEffectorWorldAngle: 0,
+      },
+    };
+
+    // Over-extension: jump way up (y = -200)
+    const jumpEval = evaluateScene(rig, {
+      pose: {
+        schemaVersion: "1.0",
+        type: "pose",
+        name: "Jump",
+        rig: "../rig.vstudio.json",
+        nodes: { body_root: { y: -200 } },
+      },
+    });
+    const jumpRes = solvePinnedIkAfterParentMove(rig, jumpEval, pin, ["body_root"]);
+    expect(jumpRes.solved).toHaveLength(1);
+    expect(jumpRes.solved[0].reachable).toBe(false);
+    expect(Number.isFinite(jumpRes.solved[0].upperRotation)).toBe(true);
+    expect(Number.isFinite(jumpRes.solved[0].lowerRotation)).toBe(true);
+    expect(Number.isFinite(jumpRes.solved[0].effectorRotation!)).toBe(true);
+
+    // Floor compression: drop deep (y = +80)
+    const squishEval = evaluateScene(rig, {
+      pose: {
+        schemaVersion: "1.0",
+        type: "pose",
+        name: "Squish",
+        rig: "../rig.vstudio.json",
+        nodes: { body_root: { y: 80 } },
+      },
+    });
+    const squishRes = solvePinnedIkAfterParentMove(rig, squishEval, pin, ["body_root"]);
+    expect(squishRes.solved).toHaveLength(1);
+    expect(Number.isFinite(squishRes.solved[0].upperRotation)).toBe(true);
+    expect(Number.isFinite(squishRes.solved[0].lowerRotation)).toBe(true);
+
+    // Seamless re-plant when returning to reachable crouch (y = 16)
+    const replantEval = evaluateScene(rig, {
+      pose: {
+        schemaVersion: "1.0",
+        type: "pose",
+        name: "Replant",
+        rig: "../rig.vstudio.json",
+        nodes: { body_root: { y: 16 } },
+      },
+    });
+    const replantRes = solvePinnedIkAfterParentMove(rig, replantEval, pin, ["body_root"]);
+    expect(replantRes.solved[0].reachable).toBe(true);
+    expect(
+      Math.hypot(
+        replantRes.solved[0].effectorWorld.x - leftTarget.x,
+        replantRes.solved[0].effectorWorld.y - leftTarget.y,
+      ),
+    ).toBeLessThan(1e-3);
+  });
+
+  it("reports missing/disabled chains in skipped and ignores non-ancestor moves", () => {
+    const rig = loadMonkeySeeRig();
+    const disabledChain = rig.ikChains!.find((c) => c.id === "right_leg_ik")!;
+    disabledChain.enabled = false;
+    const ev = evaluateScene(rig);
+
+    const res = solvePinnedIkAfterParentMove(
+      rig,
+      ev,
+      {
+        left_leg_ik: {
+          targetWorld: { x: 224, y: 396 },
+          keepEffectorLevel: true,
+          initialEffectorWorldAngle: 0,
+        },
+        right_leg_ik: {
+          targetWorld: { x: 276, y: 396 },
+          keepEffectorLevel: true,
+          initialEffectorWorldAngle: 0,
+        },
+        missing_ik: {
+          targetWorld: { x: 0, y: 0 },
+          keepEffectorLevel: false,
+          initialEffectorWorldAngle: 0,
+        },
+      },
+      ["head"], // not an ancestor of left_leg_ik
+    );
+
+    // left_leg_ik silently skipped because "head" is not an ancestor of left_leg
+    expect(res.solved).toHaveLength(0);
+    // right_leg_ik (disabled) and missing_ik (not found) reported in skipped
+    expect(res.skipped.map((s) => s.chainId).sort()).toEqual([
+      "missing_ik",
+      "right_leg_ik",
+    ]);
   });
 });

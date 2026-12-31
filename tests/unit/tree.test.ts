@@ -24,6 +24,7 @@ import {
   setGroupSlot,
   setNodeClipBy,
   setNodeRotationConstraint,
+  setNodeTranslateLock,
   setShapeDeformer,
   toggleIkChain,
   ungroupNode,
@@ -680,6 +681,76 @@ describe("immutable rig tree helpers", () => {
     const removed = removeIkChain(toggled.rig, "arm_ik");
     expect(removed.ok).toBe(true);
     expect(removed.rig.ikChains).toBeUndefined();
+  });
+
+  it("sets, updates, clears, and prunes constraints.lockTranslate via setNodeTranslateLock", () => {
+    const root: GroupNode = {
+      id: "root",
+      name: "Root",
+      type: "group",
+      visible: true,
+      pivot: { x: 0, y: 0 },
+      transform: { ...DEFAULT_TRANSFORM },
+      children: [
+        {
+          id: "upper",
+          name: "Upper",
+          type: "group",
+          visible: true,
+          pivot: { x: 0, y: 0 },
+          transform: { ...DEFAULT_TRANSFORM },
+          constraints: { rotation: { min: -45, max: 45 } },
+          children: [],
+        },
+        {
+          id: "plain_group",
+          name: "Plain Group",
+          type: "group",
+          visible: true,
+          pivot: { x: 0, y: 0 },
+          transform: { ...DEFAULT_TRANSFORM },
+          children: [],
+        },
+        makeShape("leaf_shape"),
+      ],
+    };
+
+    // Set true and false on plain_group
+    const locked = setNodeTranslateLock(root, "plain_group", true);
+    expect(locked.ok).toBe(true);
+    expect(
+      (findNodeById(locked.root, "plain_group") as GroupNode).constraints,
+    ).toEqual({ lockTranslate: true });
+
+    const unlocked = setNodeTranslateLock(locked.root, "plain_group", false);
+    expect(unlocked.ok).toBe(true);
+    expect(
+      (findNodeById(unlocked.root, "plain_group") as GroupNode).constraints,
+    ).toEqual({ lockTranslate: false });
+
+    // Clear with null prunes empty constraints object
+    const clearedNull = setNodeTranslateLock(unlocked.root, "plain_group", null);
+    expect(clearedNull.ok).toBe(true);
+    expect(
+      (findNodeById(clearedNull.root, "plain_group") as GroupNode).constraints,
+    ).toBeUndefined();
+
+    // Preserves sibling constraints.rotation when setting and clearing with undefined
+    const withBoth = setNodeTranslateLock(root, "upper", false);
+    expect(withBoth.ok).toBe(true);
+    expect(
+      (findNodeById(withBoth.root, "upper") as GroupNode).constraints,
+    ).toEqual({ rotation: { min: -45, max: 45 }, lockTranslate: false });
+
+    const clearedUndef = setNodeTranslateLock(withBoth.root, "upper", undefined);
+    expect(clearedUndef.ok).toBe(true);
+    expect(
+      (findNodeById(clearedUndef.root, "upper") as GroupNode).constraints,
+    ).toEqual({ rotation: { min: -45, max: 45 } });
+
+    // Reject missing node and ShapeNode
+    expect(setNodeTranslateLock(root, "missing_node", true).ok).toBe(false);
+    expect(setNodeTranslateLock(root, "leaf_shape", true).ok).toBe(false);
   });
 });
 

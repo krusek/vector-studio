@@ -590,6 +590,85 @@ describe("CLI argument parsing", () => {
       parsePatchArgs(["p.pose.json", "--solve-ik", "c=10,20", "--bend", "0"]),
     );
   });
+
+  it("parses --set-translate-lock, --move-with-pins, --pin-ik (with & without @wx,wy), and --keep-level and rejects malformed usage", () => {
+    const rigParsed = parsePatchArgs([
+      "rig.vstudio.json",
+      "--set-translate-lock",
+      "head=true",
+      "--set-translate-lock",
+      "left_leg=false",
+      "--set-translate-lock",
+      "torso=default",
+    ]);
+    expect(rigParsed.ops).toEqual([
+      { kind: "set-translate-lock", nodeId: "head", lockTranslate: true },
+      { kind: "set-translate-lock", nodeId: "left_leg", lockTranslate: false },
+      { kind: "set-translate-lock", nodeId: "torso", lockTranslate: null },
+    ]);
+
+    const poseParsed = parsePatchArgs([
+      "crouch.pose.json",
+      "--move-with-pins",
+      "body_root=0,24",
+      "--pin-ik",
+      "left_leg_ik",
+      "--pin-ik",
+      "right_leg_ik@276,398",
+      "--keep-level",
+    ]);
+    expect(poseParsed.ops).toEqual([
+      {
+        kind: "move-with-pins",
+        nodeId: "body_root",
+        target: { x: 0, y: 24 },
+        pins: [
+          { chainId: "left_leg_ik" },
+          { chainId: "right_leg_ik", targetWorld: { x: 276, y: 398 } },
+        ],
+        keepLevel: true,
+      },
+    ]);
+
+    const animParsed = parsePatchArgs([
+      "celebrate.anim.json",
+      "--move-with-pins",
+      "body_root=0,18",
+      "--pin-ik",
+      "left_leg_ik@224,398",
+      "--keep-level",
+      "--time",
+      "0.28",
+      "--easing",
+      "easeInOut",
+    ]);
+    expect(animParsed.ops).toEqual([
+      {
+        kind: "move-with-pins",
+        nodeId: "body_root",
+        target: { x: 0, y: 18 },
+        pins: [{ chainId: "left_leg_ik", targetWorld: { x: 224, y: 398 } }],
+        keepLevel: true,
+        time: 0.28,
+        easing: "easeInOut",
+      },
+    ]);
+
+    // Exit 2 usage errors
+    expectUsageError(() => parsePatchArgs(["r.vstudio.json", "--set-translate-lock", "head"]));
+    expectUsageError(() => parsePatchArgs(["r.vstudio.json", "--set-translate-lock", "head=yes"]));
+    expectUsageError(() => parsePatchArgs(["r.vstudio.json", "--set-translate-lock", "=true"]));
+    expectUsageError(() => parsePatchArgs(["p.pose.json", "--move-with-pins", "body_root=0,24"])); // zero --pin-ik
+    expectUsageError(() => parsePatchArgs(["p.pose.json", "--move-with-pins", "body_root=abc,24", "--pin-ik", "l"]));
+    expectUsageError(() => parsePatchArgs(["p.pose.json", "--pin-ik", "left_leg_ik"])); // without --move-with-pins
+    expectUsageError(() => parsePatchArgs(["p.pose.json", "--keep-level", "--set-transform", "head", "rotation=5"])); // without --move-with-pins
+    expectUsageError(() =>
+      parsePatchArgs(["p.pose.json", "--move-with-pins", "body_root=0,10", "--pin-ik", "left_leg_ik@bad"]),
+    );
+    expectUsageError(() =>
+      parsePatchArgs(["p.pose.json", "--move-with-pins", "body_root=0,10", "--pin-ik", "left_leg_ik@10,NaN"]),
+    );
+  });
 });
 
 

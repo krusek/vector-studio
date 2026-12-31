@@ -132,6 +132,7 @@ export const RotationConstraintSchema = z
 export const NodeConstraintsSchema = z
   .object({
     rotation: RotationConstraintSchema.optional(),
+    lockTranslate: z.any().optional(),
   })
   .passthrough();
 
@@ -254,6 +255,17 @@ export const RigDocumentSchema = z
               message: `[INVALID_ROTATION_LIMIT] Rotation constraint on group "${node.id}" has min (${min}) > max (${max}).`,
             });
           }
+        }
+
+        if (
+          node.constraints?.lockTranslate !== undefined &&
+          typeof node.constraints.lockTranslate !== "boolean"
+        ) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [...path, "constraints", "lockTranslate"],
+            message: `[INVALID_TRANSLATE_LOCK] constraints.lockTranslate must be a boolean on group "${node.id}".`,
+          });
         }
 
         if (node.activeVariant !== undefined && node.slot !== true) {

@@ -102,6 +102,8 @@ Rig operations:
   --set-clip <nodeId>=<shapeId|none>   Set or clear clipBy vector clip mask on a node
   --set-rotation-limit <nodeId>=<min>,<max>|none
                                        Set or clear joint rotation limits on a group node
+  --set-translate-lock <nodeId>=<true|false|default>
+                                       Set or clear Pose/Animation translation lock on a group node
   --add-ik <id>:<upper>:<lower>:<effector>[:1|-1]
                                        Add a 2-bone analytical IK chain (default bend: 1)
   --remove-ik <id>                     Remove an IK chain by id
@@ -120,6 +122,8 @@ Pose operations:
   --mirror                             Mirror pose left↔right using referenced rig
   --solve-ik <chainId>=<x>,<y> [--bend 1|-1]
                                        Solve 2-bone IK to world target and write FK rotation overrides
+  --move-with-pins <nodeId>=<x>,<y> --pin-ik <chainId>[@<wx>,<wy>] [--keep-level]
+                                       Move node while re-solving pinned IK chains (and optional level effectors)
 
 Animation operations:
   --set-keyframe node=<id>,prop=<p>,time=<t>,value=<v>[,easing=<e>]
@@ -130,7 +134,9 @@ Animation operations:
   --mirror --time <seconds>            Mirror evaluated animation frame left↔right at <seconds>
   --solve-ik <chainId>=<x>,<y> [--bend 1|-1] --time <seconds>
                                        Solve 2-bone IK at <seconds> and write FK rotation keyframes
-  --easing <e>                         Override numeric easing for preceding --apply-pose, --mirror, or --solve-ik
+  --move-with-pins <nodeId>=<x>,<y> --pin-ik <chainId>[@<wx>,<wy>] [--keep-level] --time <seconds>
+                                       Move node at <seconds> while re-solving pinned IK chains
+  --easing <e>                         Override numeric easing for preceding --apply-pose, --mirror, --solve-ik, or --move-with-pins
 
 Options:
   --dry-run            Validate and report changes without writing to disk

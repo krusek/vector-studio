@@ -287,6 +287,8 @@ export function App() {
       tool={store.tool}
       showAllPivots={store.showAllPivots}
       showBones={store.showBones}
+      pinnedIkTargets={store.pinnedIkTargets}
+      isEffectivelyTranslateLocked={store.isEffectivelyTranslateLocked}
       selectedNodeId={store.selectedNodeId}
       pathSelection={store.pathSelection}
       penDraft={store.penDraft}
@@ -295,6 +297,7 @@ export function App() {
       onToggleShowAllPivots={store.toggleShowAllPivots}
       onToggleShowBones={store.toggleShowBones}
       onApplyIkSolve={store.applyIkSolve}
+      onShiftPinnedTargets={store.shiftPinnedTargets}
       onSelectNode={store.setSelectedNodeId}
       onSelectPathAnchor={store.setPathSelection}
       onSetPenDraft={store.setPenDraft}
@@ -326,6 +329,9 @@ export function App() {
       selectedNodeId={store.selectedNodeId}
       pathSelection={store.pathSelection}
       evaluation={store.evaluation}
+      pinnedIkTargets={store.pinnedIkTargets}
+      unlockedTranslateNodes={store.unlockedTranslateNodes}
+      isEffectivelyTranslateLocked={store.isEffectivelyTranslateLocked}
       onSetTool={store.setTool}
       onSelectPathAnchor={store.setPathSelection}
       onRenameNode={store.renameNode}
@@ -336,6 +342,12 @@ export function App() {
       onUpdateTransform={store.updateNodeTransform}
       onUpdateNodeClipBy={store.updateNodeClipBy}
       onSetRotationConstraint={store.setRotationConstraint}
+      onSetNodeTranslateLock={store.setNodeTranslateLockAction}
+      onToggleNodeTranslateUnlock={store.toggleNodeTranslateUnlock}
+      onPinIkChain={store.pinIkChain}
+      onUnpinIkChain={store.unpinIkChain}
+      onSetPinKeepLevel={store.setPinKeepLevel}
+      onUnpinAllIk={store.unpinAllIk}
       onSetNodeDeformer={store.setNodeDeformer}
       onAddRigIkChain={store.addRigIkChain}
       onToggleRigIkChain={store.toggleRigIkChain}
@@ -396,6 +408,8 @@ export function App() {
         hasActiveAnimation={Boolean(store.activeAnimation)}
         poseLibrary={store.poseLibrary}
         showBones={store.showBones}
+        hasLegIkChains={store.legIkChains.length > 0}
+        areFeetPinned={store.areFeetPinned}
         isDirty={store.isDirty}
         dirtyFiles={store.dirtyFiles}
         canUndo={store.canUndo}
@@ -410,6 +424,7 @@ export function App() {
         onSaveCurrentFrameAsPose={store.saveCurrentFrameAsPose}
         onMirrorActivePoseOrFrame={store.mirrorActivePoseOrFrame}
         onToggleShowBones={store.toggleShowBones}
+        onTogglePinFeet={store.togglePinFeet}
         onUndo={store.undo}
         onRedo={store.redo}
         onSave={() => void store.saveActive()}

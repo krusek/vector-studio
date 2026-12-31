@@ -93,6 +93,11 @@ export type RawPatchOp =
       limit: { min: number; max: number } | null;
     }
   | {
+      kind: "set-translate-lock";
+      nodeId: string;
+      lockTranslate: boolean | null;
+    }
+  | {
       kind: "add-ik";
       id: string;
       upperId: string;
@@ -112,6 +117,15 @@ export type RawPatchOp =
       chainId: string;
       target: { x: number; y: number };
       bendDirection?: IkBendDirection;
+      time?: number;
+      easing?: EasingType;
+    }
+  | {
+      kind: "move-with-pins";
+      nodeId: string;
+      target: { x: number; y: number };
+      pins: Array<{ chainId: string; targetWorld?: { x: number; y: number } }>;
+      keepLevel: boolean;
       time?: number;
       easing?: EasingType;
     };
@@ -657,8 +671,14 @@ export function parsePatchArgs(argv: string[]): PatchArgs {
   let lastTimeTargetOpIndex = -1;
   let lastEasingTargetOpIndex = -1;
   let lastSolveIkOpIndex = -1;
+  let lastMoveWithPinsOpIndex = -1;
   let pendingTime: number | undefined;
   let pendingEasing: EasingType | undefined;
+  let pendingPinIks: Array<{
+    chainId: string;
+    targetWorld?: { x: number; y: number };
+  }> = [];
+  let pendingKeepLevel = false;
   const easingSet = new Set<string>(EASING_TYPES);
 
   const requireArg = (flag: string, idx: number, argLabel: string): string => {
@@ -753,7 +773,9 @@ export function parsePatchArgs(argv: string[]): PatchArgs {
         lastTimeTargetOpIndex >= 0 ? ops[lastTimeTargetOpIndex] : undefined;
       if (
         lastOp &&
-        (lastOp.kind === "mirror" || lastOp.kind === "solve-ik") &&
+        (lastOp.kind === "mirror" ||
+          lastOp.kind === "solve-ik" ||
+          lastOp.kind === "move-with-pins") &&
         lastOp.time === undefined
       ) {
         lastOp.time = time;
@@ -772,7 +794,7 @@ export function parsePatchArgs(argv: string[]): PatchArgs {
       } else {
         throw new CliError(
           EXIT_USAGE_ERROR,
-          "Duplicate --time option without a corresponding --mirror or --solve-ik operation.",
+          "Duplicate --time option without a corresponding --mirror, --solve-ik, or --move-with-pins operation.",
           usage,
         );
       }
@@ -797,7 +819,8 @@ export function parsePatchArgs(argv: string[]): PatchArgs {
         if (
           op.kind === "apply-pose" ||
           op.kind === "mirror" ||
-          op.kind === "solve-ik"
+          op.kind === "solve-ik" ||
+          op.kind === "move-with-pins"
         ) {
           op.easing = easing;
           if (op.kind === "solve-ik") {
@@ -816,7 +839,7 @@ export function parsePatchArgs(argv: string[]): PatchArgs {
       } else {
         throw new CliError(
           EXIT_USAGE_ERROR,
-          "Duplicate --easing option without a corresponding --apply-pose, --mirror, or --solve-ik operation.",
+          "Duplicate --easing option without a corresponding --apply-pose, --mirror, --solve-ik, or --move-with-pins operation.",
           usage,
         );
       }
@@ -1265,6 +1288,150 @@ export function parsePatchArgs(argv: string[]): PatchArgs {
       targetOp.bendDirection = rawBend === "1" ? 1 : -1;
       continue;
     }
+    if (token === "--set-translate-lock") {
+      const rawPair = requireArg(token, ++i, "<nodeId>=<true|false|default>");
+      const eqIdx = rawPair.indexOf("=");
+      if (eqIdx <= 0 || eqIdx === rawPair.length - 1) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          `Invalid --set-translate-lock argument "${rawPair}". Expected <nodeId>=true|false|default.`,
+          usage,
+        );
+      }
+      const nodeId = rawPair.slice(0, eqIdx).trim();
+      const rhs = rawPair.slice(eqIdx + 1).trim();
+      if (!nodeId || !rhs) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          `Invalid --set-translate-lock argument "${rawPair}". Expected non-empty <nodeId>=true|false|default.`,
+          usage,
+        );
+      }
+      let lockTranslate: boolean | null;
+      if (rhs === "true") {
+        lockTranslate = true;
+      } else if (rhs === "false") {
+        lockTranslate = false;
+      } else if (rhs === "default") {
+        lockTranslate = null;
+      } else {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          `Invalid --set-translate-lock value "${rhs}". Expected true, false, or default.`,
+          usage,
+        );
+      }
+      ops.push({ kind: "set-translate-lock", nodeId, lockTranslate });
+      lastSolveIkOpIndex = -1;
+      continue;
+    }
+    if (token === "--move-with-pins") {
+      const rawPair = requireArg(token, ++i, "<nodeId>=<x>,<y>");
+      const eqIdx = rawPair.indexOf("=");
+      if (eqIdx <= 0 || eqIdx === rawPair.length - 1) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          `Invalid --move-with-pins argument "${rawPair}". Expected <nodeId>=<x>,<y>.`,
+          usage,
+        );
+      }
+      const nodeId = rawPair.slice(0, eqIdx).trim();
+      const rhs = rawPair.slice(eqIdx + 1).trim();
+      const coords = rhs.split(",");
+      if (!nodeId || coords.length !== 2) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          `Invalid --move-with-pins target "${rawPair}". Expected <nodeId>=<x>,<y>.`,
+          usage,
+        );
+      }
+      const x = parseFiniteNumber(coords[0].trim(), "--move-with-pins x");
+      const y = parseFiniteNumber(coords[1].trim(), "--move-with-pins y");
+      lastMoveWithPinsOpIndex = ops.length;
+      lastTimeTargetOpIndex = ops.length;
+      lastEasingTargetOpIndex = ops.length;
+      lastSolveIkOpIndex = -1;
+      ops.push({
+        kind: "move-with-pins",
+        nodeId,
+        target: { x, y },
+        pins: [...pendingPinIks],
+        keepLevel: pendingKeepLevel,
+        ...(pendingTime !== undefined ? { time: pendingTime } : {}),
+        ...(pendingEasing !== undefined ? { easing: pendingEasing } : {}),
+      });
+      pendingPinIks = [];
+      pendingKeepLevel = false;
+      pendingTime = undefined;
+      pendingEasing = undefined;
+      continue;
+    }
+    if (token === "--pin-ik") {
+      const rawSpec = requireArg(token, ++i, "<chainId>[@<wx>,<wy>]").trim();
+      if (!rawSpec) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          "--pin-ik requires a non-empty <chainId>[@<wx>,<wy>].",
+          usage,
+        );
+      }
+      const atIdx = rawSpec.indexOf("@");
+      let chainId: string;
+      let targetWorld: { x: number; y: number } | undefined;
+      if (atIdx !== -1) {
+        if (atIdx === 0 || atIdx === rawSpec.length - 1 || rawSpec.indexOf("@", atIdx + 1) !== -1) {
+          throw new CliError(
+            EXIT_USAGE_ERROR,
+            `Invalid --pin-ik argument "${rawSpec}". Expected <chainId>[@<wx>,<wy>].`,
+            usage,
+          );
+        }
+        chainId = rawSpec.slice(0, atIdx).trim();
+        const rhs = rawSpec.slice(atIdx + 1).trim();
+        const coords = rhs.split(",");
+        if (!chainId || coords.length !== 2) {
+          throw new CliError(
+            EXIT_USAGE_ERROR,
+            `Invalid --pin-ik coordinates "${rawSpec}". Expected <chainId>@<wx>,<wy>.`,
+            usage,
+          );
+        }
+        const x = parseFiniteNumber(coords[0].trim(), "--pin-ik wx");
+        const y = parseFiniteNumber(coords[1].trim(), "--pin-ik wy");
+        targetWorld = { x, y };
+      } else {
+        chainId = rawSpec;
+      }
+
+      const pinEntry = {
+        chainId,
+        ...(targetWorld !== undefined ? { targetWorld } : {}),
+      };
+      if (lastMoveWithPinsOpIndex >= 0) {
+        const targetOp = ops[lastMoveWithPinsOpIndex];
+        if (targetOp && targetOp.kind === "move-with-pins") {
+          targetOp.pins.push(pinEntry);
+        } else {
+          pendingPinIks.push(pinEntry);
+        }
+      } else {
+        pendingPinIks.push(pinEntry);
+      }
+      continue;
+    }
+    if (token === "--keep-level") {
+      if (lastMoveWithPinsOpIndex >= 0) {
+        const targetOp = ops[lastMoveWithPinsOpIndex];
+        if (targetOp && targetOp.kind === "move-with-pins") {
+          targetOp.keepLevel = true;
+        } else {
+          pendingKeepLevel = true;
+        }
+      } else {
+        pendingKeepLevel = true;
+      }
+      continue;
+    }
     if (token.startsWith("-")) {
       throw new CliError(
         EXIT_USAGE_ERROR,
@@ -1313,10 +1480,36 @@ export function parsePatchArgs(argv: string[]): PatchArgs {
     );
   }
 
+  if (pendingPinIks.length > 0) {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      "--pin-ik requires a --move-with-pins operation.",
+      usage,
+    );
+  }
+
+  if (pendingKeepLevel) {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      "--keep-level requires a --move-with-pins operation.",
+      usage,
+    );
+  }
+
+  for (const op of ops) {
+    if (op.kind === "move-with-pins" && op.pins.length === 0) {
+      throw new CliError(
+        EXIT_USAGE_ERROR,
+        "--move-with-pins requires at least one --pin-ik <chainId>[@<wx>,<wy>] option.",
+        usage,
+      );
+    }
+  }
+
   if (pendingTime !== undefined) {
     throw new CliError(
       EXIT_USAGE_ERROR,
-      "--time requires a --mirror or --solve-ik operation.",
+      "--time requires a --mirror, --solve-ik, or --move-with-pins operation.",
       usage,
     );
   }
@@ -1324,7 +1517,7 @@ export function parsePatchArgs(argv: string[]): PatchArgs {
   if (pendingEasing !== undefined) {
     throw new CliError(
       EXIT_USAGE_ERROR,
-      "--easing requires a --apply-pose, --mirror, or --solve-ik operation.",
+      "--easing requires a --apply-pose, --mirror, --solve-ik, or --move-with-pins operation.",
       usage,
     );
   }

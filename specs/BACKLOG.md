@@ -18,15 +18,17 @@ Queued feature specs for future iterations. Pull any item into `/speckit-specify
   Pure onion-skin ghost-frame engine (`src/core/onionSkin.ts`) and pose/symmetry mirroring helpers (`src/core/pose.ts`); Animation-mode canvas onion skinning (`O` shortcut, settings popover, sRGB `<feColorMatrix>` tint filters, per-ghost `<clipPath>` scoping); **Pose Library** browser with live isolated-prefix SVG thumbnails, **Apply at Playhead**, **Open Pose**, **Save Frame as Pose**, and **Mirror L↔R**; and full CLI parity (`vstudio render --onion-skin`, `vstudio patch --apply-pose` / `--mirror`).
 - **`007-ik-constraints-deformers`** *(Completed — see [spec.md](./007-ik-constraints-deformers/spec.md))*
   Joint rotation limits (`GroupNode.constraints.rotation`), pure parent-space 2-bone analytical IK (`src/core/ik.ts`, `RigDocument.ikChains`, writing standard FK `rotation` overrides/keyframes), Linear Blend Skinning curve/bone deformers (`src/core/deformer.ts`, `ShapeNode.deformer`, `EvaluatedNode.deformedPathD` across Canvas/SVG/PNG/contact-sheet/onion-skin/clipPath renderers), full `vstudio` CLI parity (`validate`, `inspect`, `patch --set-rotation-limit`/`--add-ik`/`--remove-ik`/`--set-deformer`/`--solve-ik`, `render`), visual editor **Bones & IK (`B`)** overlay with live IK Target dragging and Rig-mode Inspector controls, and upgraded Pip the Bot & MonkeySee arm IK rigs.
+- **`008-pinned-ik-and-pose-locks`** *(Completed — see [spec.md](./008-pinned-ik-and-pose-locks/spec.md))*
+  Pose/Animation joint translation locks (`GroupNode.constraints.lockTranslate` + smart defaults via `isNodeTranslateLocked`), world-space pinned IK targets (`solvePinnedIkAfterParentMove`, `keepEffectorLevel` flat-foot counter-rotation, mirrored parent support), full `vstudio` CLI parity (`validate` `INVALID_TRANSLATE_LOCK`, `inspect`, `patch --set-translate-lock`/`--move-with-pins`/`--pin-ik`/`--keep-level`), visual editor **Pin Feet** toggle, always-visible emerald/cyan canvas pin badges, locked-joint drag routing, `Shift` rigid translation, Inspector **Pinned IK** & **Translate Lock** controls, and upgraded bent-knee flat-footed crouch demos on MonkeySee & Monkey Main.
 
 ---
 
 ## Queued Specs (Prioritized)
 
-### 008 — Animation Polish & Multi-Format Export
+### 009 — Animation Polish & Multi-Format Export
 - Visual easing curve editor (cubic-bezier handles, "animate on 2s" stepping helpers for snappy cartoon timing).
 - Animated export formats: WebM/MP4 video, GIF, spritesheet + JSON metadata, and Lottie / standalone lightweight JS/SVG runtime.
 - Secondary motion / follow-through helpers (spring/lag for hair, ears, tails, capes).
 
-### 009 — Antigravity Plugin / Skill Integration
+### 010 — Antigravity Plugin / Skill Integration
 - Package Vector Studio's schema guide, CLI commands, and visual feedback workflow as a dedicated Antigravity skill/plugin so agents know how to author, rig, inspect, and animate mascots out of the box.

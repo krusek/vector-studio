@@ -485,7 +485,7 @@
         },
         {
           "time": 0.28,
-          "value": 18,
+          "value": 38.3987,
           "easing": "easeInOut"
         },
         {
@@ -516,7 +516,7 @@
         },
         {
           "time": 0.28,
-          "value": -18,
+          "value": -38.3987,
           "easing": "easeInOut"
         },
         {
@@ -642,6 +642,121 @@
           "time": 1.44,
           "value": 22,
           "easing": "easeInOut"
+        },
+        {
+          "time": 1.8,
+          "value": 0,
+          "easing": "easeInOut"
+        }
+      ]
+    },
+    {
+      "nodeId": "body_root",
+      "property": "x",
+      "keyframes": [
+        {
+          "time": 0.28,
+          "value": 0,
+          "easing": "easeInOut"
+        }
+      ]
+    },
+    {
+      "nodeId": "left_shin",
+      "property": "rotation",
+      "keyframes": [
+        {
+          "time": 0,
+          "value": 0,
+          "easing": "easeInOut"
+        },
+        {
+          "time": 0.28,
+          "value": -82.6495,
+          "easing": "easeInOut"
+        },
+        {
+          "time": 0.82,
+          "value": 0,
+          "easing": "easeOut"
+        },
+        {
+          "time": 1.8,
+          "value": 0,
+          "easing": "easeInOut"
+        }
+      ]
+    },
+    {
+      "nodeId": "left_foot",
+      "property": "rotation",
+      "keyframes": [
+        {
+          "time": 0,
+          "value": 0,
+          "easing": "easeInOut"
+        },
+        {
+          "time": 0.28,
+          "value": 38.8122,
+          "easing": "easeInOut"
+        },
+        {
+          "time": 0.82,
+          "value": 0,
+          "easing": "easeOut"
+        },
+        {
+          "time": 1.8,
+          "value": 0,
+          "easing": "easeInOut"
+        }
+      ]
+    },
+    {
+      "nodeId": "right_shin",
+      "property": "rotation",
+      "keyframes": [
+        {
+          "time": 0,
+          "value": 0,
+          "easing": "easeInOut"
+        },
+        {
+          "time": 0.28,
+          "value": 82.6495,
+          "easing": "easeInOut"
+        },
+        {
+          "time": 0.82,
+          "value": 0,
+          "easing": "easeOut"
+        },
+        {
+          "time": 1.8,
+          "value": 0,
+          "easing": "easeInOut"
+        }
+      ]
+    },
+    {
+      "nodeId": "right_foot",
+      "property": "rotation",
+      "keyframes": [
+        {
+          "time": 0,
+          "value": 0,
+          "easing": "easeInOut"
+        },
+        {
+          "time": 0.28,
+          "value": -38.8122,
+          "easing": "easeInOut"
+        },
+        {
+          "time": 0.82,
+          "value": 0,
+          "easing": "easeOut"
         },
         {
           "time": 1.8,

@@ -797,4 +797,42 @@ describe("schema validation & serialization", () => {
       expect(r7.errors.some((e) => e.message.includes("[INVALID_PATH_DATA]"))).toBe(true);
     }
   });
+
+  it("validates constraints.lockTranslate booleans and rejects non-boolean values", () => {
+    const makeRigWithGroup = (lockTranslate?: unknown) => {
+      const rig = makeValidRig();
+      rig.root.children.push({
+        id: "limb_group",
+        name: "Limb",
+        type: "group",
+        visible: true,
+        pivot: { x: 0, y: 0 },
+        transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+        ...(lockTranslate !== undefined
+          ? { constraints: { lockTranslate } }
+          : {}),
+        children: [],
+      } as unknown as RigDocument["root"]["children"][number]);
+      return rig;
+    };
+
+    expect(validateRig(makeRigWithGroup(true)).ok).toBe(true);
+    expect(validateRig(makeRigWithGroup(false)).ok).toBe(true);
+    expect(validateRig(makeRigWithGroup(undefined)).ok).toBe(true);
+
+    for (const bad of ["true", 1, null]) {
+      const res = validateRig(makeRigWithGroup(bad));
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(
+          res.errors.some(
+            (e) =>
+              e.path.endsWith(".lockTranslate") &&
+              e.message.includes("constraints.lockTranslate must be a boolean") &&
+              e.message.includes("[INVALID_TRANSLATE_LOCK]"),
+          ),
+        ).toBe(true);
+      }
+    }
+  });
 });

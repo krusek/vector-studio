@@ -1,6 +1,11 @@
 import { evaluateScene } from "./evaluate";
-import { solveTwoBoneIk } from "./ik";
-import { compensatePivotMove } from "./math";
+import {
+  getNodeWorldAngle,
+  solvePinnedIkAfterParentMove,
+  solveTwoBoneIk,
+  type PinnedIkTarget,
+} from "./ik";
+import { applyMatrixToPoint, compensatePivotMove } from "./math";
 import { parseSvgPath, primitiveToPathGeometry } from "./path";
 import {
   applyPoseToAnimation,
@@ -18,6 +23,7 @@ import {
   sanitizeIkChains,
   setNodeClipBy,
   setNodeRotationConstraint,
+  setNodeTranslateLock,
   setShapeDeformer,
   updateNode,
 } from "./tree";
@@ -87,9 +93,21 @@ export type RigPatchOp =
       nodeId: string;
       limit: RotationConstraint | null;
     }
+  | {
+      kind: "set-translate-lock";
+      nodeId: string;
+      /** `true` = lock, `false` = unlock, `null` = clear (revert to smart default). */
+      lockTranslate: boolean | null;
+    }
   | { kind: "add-ik"; chain: IkChain }
   | { kind: "remove-ik"; chainId: string }
   | { kind: "set-deformer"; nodeId: string; deformer: CurveDeformer | null };
+
+export interface MoveWithPinsTargetSpec {
+  chainId: string;
+  /** Optional explicit world-space pin override (`@<wx>,<wy>`). When omitted, captured from pre-move evaluation. */
+  targetWorld?: Point2D;
+}
 
 export type PosePatchOp =
   | { kind: "set-transform"; nodeId: string; patch: PartialTransform2D }
@@ -102,6 +120,14 @@ export type PosePatchOp =
       chainId: string;
       target: Point2D;
       bendDirection?: IkBendDirection;
+    }
+  | {
+      kind: "move-with-pins";
+      rig: RigDocument;
+      nodeId: string;
+      target: Point2D;
+      pins: MoveWithPinsTargetSpec[];
+      keepLevel: boolean;
     };
 
 export type AnimationPatchOp =
@@ -154,6 +180,16 @@ export type AnimationPatchOp =
       target: Point2D;
       time: number;
       bendDirection?: IkBendDirection;
+      easing?: EasingType;
+    }
+  | {
+      kind: "move-with-pins";
+      rig: RigDocument;
+      nodeId: string;
+      target: Point2D;
+      pins: MoveWithPinsTargetSpec[];
+      keepLevel: boolean;
+      time: number;
       easing?: EasingType;
     };
 
@@ -561,6 +597,33 @@ export function applyRigPatches(
         break;
       }
 
+      case "set-translate-lock": {
+        const res = setNodeTranslateLock(
+          currentRoot,
+          op.nodeId,
+          op.lockTranslate,
+        );
+        if (!res.ok) {
+          errors.push({
+            path: `${op.nodeId}.constraints.lockTranslate`,
+            message:
+              res.reason ??
+              `Failed to set translate lock on "${op.nodeId}"`,
+          });
+          continue;
+        }
+        currentRoot = res.root;
+        changes.push({
+          op: "set-translate-lock",
+          target: op.nodeId,
+          summary:
+            op.lockTranslate === null
+              ? `Cleared translate lock on "${op.nodeId}" (reverted to smart default)`
+              : `Set translate lock on "${op.nodeId}" to ${op.lockTranslate}`,
+        });
+        break;
+      }
+
       case "set-deformer": {
         const res = setShapeDeformer(currentRoot, op.nodeId, op.deformer);
         if (!res.ok) {
@@ -746,6 +809,154 @@ export function applyPosePatches(
           op: "solve-ik",
           target: op.chainId,
           summary: `Solved IK "${op.chainId}" -> (${op.target.x}, ${op.target.y}) [${solved.upperId}.rotation=${solved.upperRotation}, ${solved.lowerId}.rotation=${solved.lowerRotation}]`,
+        });
+        break;
+      }
+
+      case "move-with-pins": {
+        const opErrors: PatchError[] = [];
+        if (!Number.isFinite(op.target.x) || !Number.isFinite(op.target.y)) {
+          opErrors.push({
+            path: op.nodeId,
+            message: `Move target coordinates for "${op.nodeId}" must be finite numbers.`,
+          });
+        }
+        const targetNode = findNodeById(op.rig.root, op.nodeId);
+        if (!targetNode) {
+          opErrors.push({
+            path: op.nodeId,
+            message: `Node "${op.nodeId}" not found in rig "${op.rig.name}".`,
+          });
+        }
+        if (op.pins.length === 0) {
+          opErrors.push({
+            path: "ik",
+            message: "move-with-pins requires at least one pinned IK chain.",
+          });
+        }
+        const chains = op.rig.ikChains ?? [];
+        const resolvedChains: Array<{
+          pin: MoveWithPinsTargetSpec;
+          chain: IkChain;
+        }> = [];
+        for (const pin of op.pins) {
+          const chain = chains.find((c) => c.id === pin.chainId);
+          if (!chain) {
+            opErrors.push({
+              path: `ik.${pin.chainId}`,
+              message: `IK chain "${pin.chainId}" not found in rig "${op.rig.name}".`,
+            });
+            continue;
+          }
+          if (chain.enabled === false) {
+            opErrors.push({
+              path: `ik.${pin.chainId}`,
+              message: `IK chain "${pin.chainId}" is disabled.`,
+            });
+            continue;
+          }
+          if (
+            pin.targetWorld &&
+            (!Number.isFinite(pin.targetWorld.x) ||
+              !Number.isFinite(pin.targetWorld.y))
+          ) {
+            opErrors.push({
+              path: `ik.${pin.chainId}`,
+              message: `Pinned IK target coordinates for "${pin.chainId}" must be finite numbers.`,
+            });
+            continue;
+          }
+          resolvedChains.push({ pin, chain });
+        }
+
+        if (opErrors.length > 0) {
+          errors.push(...opErrors);
+          continue;
+        }
+
+        const preEval = evaluateScene(op.rig, {
+          pose: { ...pose, nodes: nextNodes },
+        });
+        const pinnedTargets: Record<string, PinnedIkTarget> = {};
+        let missingEval = false;
+        for (const { pin, chain } of resolvedChains) {
+          const effectorEval = preEval.nodes.get(chain.effectorId);
+          if (!effectorEval) {
+            errors.push({
+              path: `ik.${chain.id}`,
+              message: `Effector node "${chain.effectorId}" for IK chain "${chain.id}" not found in evaluated scene.`,
+            });
+            missingEval = true;
+            continue;
+          }
+          const capturedWorld =
+            pin.targetWorld ??
+            applyMatrixToPoint(
+              effectorEval.worldMatrix,
+              effectorEval.node.pivot,
+            );
+          const initialEffectorWorldAngle = getNodeWorldAngle(
+            effectorEval.worldMatrix,
+          );
+          pinnedTargets[chain.id] = {
+            targetWorld: capturedWorld,
+            keepEffectorLevel: op.keepLevel,
+            initialEffectorWorldAngle,
+          };
+        }
+        if (missingEval) {
+          continue;
+        }
+
+        nextNodes[op.nodeId] = {
+          ...(nextNodes[op.nodeId] ?? {}),
+          x: op.target.x,
+          y: op.target.y,
+        };
+
+        const postEval = evaluateScene(op.rig, {
+          pose: { ...pose, nodes: nextNodes },
+        });
+        const solvedResult = solvePinnedIkAfterParentMove(
+          op.rig,
+          postEval,
+          pinnedTargets,
+        );
+        if (solvedResult.skipped.length > 0) {
+          for (const skip of solvedResult.skipped) {
+            errors.push({
+              path: `ik.${skip.chainId}`,
+              message: skip.reason,
+            });
+          }
+          continue;
+        }
+
+        const solvedSummaries: string[] = [];
+        for (const entry of solvedResult.solved) {
+          nextNodes[entry.upperId] = {
+            ...(nextNodes[entry.upperId] ?? {}),
+            rotation: entry.upperRotation,
+          };
+          nextNodes[entry.lowerId] = {
+            ...(nextNodes[entry.lowerId] ?? {}),
+            rotation: entry.lowerRotation,
+          };
+          let part = `${entry.chainId}: ${entry.upperId}.rotation=${entry.upperRotation}, ${entry.lowerId}.rotation=${entry.lowerRotation}`;
+          if (op.keepLevel && entry.effectorRotation !== undefined) {
+            nextNodes[entry.effectorId] = {
+              ...(nextNodes[entry.effectorId] ?? {}),
+              rotation: entry.effectorRotation,
+            };
+            part += `, ${entry.effectorId}.rotation=${entry.effectorRotation}`;
+          }
+          solvedSummaries.push(part);
+        }
+
+        changes.push({
+          op: "move-with-pins",
+          target: op.nodeId,
+          summary: `Moved "${op.nodeId}" -> (${op.target.x}, ${op.target.y}) with ${solvedResult.solved.length} pinned IK chain${solvedResult.solved.length === 1 ? "" : "s"}${op.keepLevel ? " (keep-level)" : ""} [${solvedSummaries.join("; ")}]`,
         });
         break;
       }
@@ -1087,6 +1298,187 @@ export function applyAnimationPatches(
           op: "solve-ik",
           target: `${op.chainId}@${op.time}`,
           summary: `Solved IK "${op.chainId}" at t=${op.time}s -> (${op.target.x}, ${op.target.y}) [${solved.upperId}.rotation=${solved.upperRotation}, ${solved.lowerId}.rotation=${solved.lowerRotation}]${op.easing ? ` (${op.easing})` : ""}`,
+        });
+        break;
+      }
+
+      case "move-with-pins": {
+        const opErrors: PatchError[] = [];
+        if (!Number.isFinite(op.time) || op.time < 0) {
+          opErrors.push({
+            path: `${op.nodeId}@${op.time}`,
+            message: `Keyframe time must be >= 0 (got ${op.time})`,
+          });
+        }
+        if (!Number.isFinite(op.target.x) || !Number.isFinite(op.target.y)) {
+          opErrors.push({
+            path: `${op.nodeId}@${op.time}`,
+            message: `Move target coordinates for "${op.nodeId}" must be finite numbers.`,
+          });
+        }
+        const targetNode = findNodeById(op.rig.root, op.nodeId);
+        if (!targetNode) {
+          opErrors.push({
+            path: op.nodeId,
+            message: `Node "${op.nodeId}" not found in rig "${op.rig.name}".`,
+          });
+        }
+        if (op.pins.length === 0) {
+          opErrors.push({
+            path: "ik",
+            message: "move-with-pins requires at least one pinned IK chain.",
+          });
+        }
+        const chains = op.rig.ikChains ?? [];
+        const resolvedChains: Array<{
+          pin: MoveWithPinsTargetSpec;
+          chain: IkChain;
+        }> = [];
+        for (const pin of op.pins) {
+          const chain = chains.find((c) => c.id === pin.chainId);
+          if (!chain) {
+            opErrors.push({
+              path: `ik.${pin.chainId}`,
+              message: `IK chain "${pin.chainId}" not found in rig "${op.rig.name}".`,
+            });
+            continue;
+          }
+          if (chain.enabled === false) {
+            opErrors.push({
+              path: `ik.${pin.chainId}`,
+              message: `IK chain "${pin.chainId}" is disabled.`,
+            });
+            continue;
+          }
+          if (
+            pin.targetWorld &&
+            (!Number.isFinite(pin.targetWorld.x) ||
+              !Number.isFinite(pin.targetWorld.y))
+          ) {
+            opErrors.push({
+              path: `ik.${pin.chainId}`,
+              message: `Pinned IK target coordinates for "${pin.chainId}" must be finite numbers.`,
+            });
+            continue;
+          }
+          resolvedChains.push({ pin, chain });
+        }
+
+        if (opErrors.length > 0) {
+          errors.push(...opErrors);
+          continue;
+        }
+
+        const preEval = evaluateScene(op.rig, {
+          animation: { ...anim, duration, fps, loop, tracks },
+          time: op.time,
+        });
+        const pinnedTargets: Record<string, PinnedIkTarget> = {};
+        let missingEval = false;
+        for (const { pin, chain } of resolvedChains) {
+          const effectorEval = preEval.nodes.get(chain.effectorId);
+          if (!effectorEval) {
+            errors.push({
+              path: `ik.${chain.id}`,
+              message: `Effector node "${chain.effectorId}" for IK chain "${chain.id}" not found in evaluated scene.`,
+            });
+            missingEval = true;
+            continue;
+          }
+          const capturedWorld =
+            pin.targetWorld ??
+            applyMatrixToPoint(
+              effectorEval.worldMatrix,
+              effectorEval.node.pivot,
+            );
+          const initialEffectorWorldAngle = getNodeWorldAngle(
+            effectorEval.worldMatrix,
+          );
+          pinnedTargets[chain.id] = {
+            targetWorld: capturedWorld,
+            keepEffectorLevel: op.keepLevel,
+            initialEffectorWorldAngle,
+          };
+        }
+        if (missingEval) {
+          continue;
+        }
+
+        const upsertNumericKf = (
+          nodeId: string,
+          property: TransformProperty,
+          value: number,
+        ) => {
+          let track = tracks.find(
+            (t): t is NumericAnimationTrack =>
+              t.nodeId === nodeId && t.property === property,
+          );
+          if (!track) {
+            track = { nodeId, property, keyframes: [] };
+            tracks.push(track);
+          }
+          const existingIdx = track.keyframes.findIndex(
+            (kf) => Math.abs(kf.time - op.time) <= KEYFRAME_TIME_EPSILON,
+          );
+          if (existingIdx >= 0) {
+            const prev = track.keyframes[existingIdx];
+            track.keyframes[existingIdx] = {
+              ...prev,
+              time: op.time,
+              value,
+              ...(op.easing !== undefined ? { easing: op.easing } : {}),
+            };
+          } else {
+            track.keyframes.push({
+              time: op.time,
+              value,
+              ...(op.easing !== undefined ? { easing: op.easing } : {}),
+            });
+          }
+        };
+
+        upsertNumericKf(op.nodeId, "x", op.target.x);
+        upsertNumericKf(op.nodeId, "y", op.target.y);
+
+        const postEval = evaluateScene(op.rig, {
+          animation: { ...anim, duration, fps, loop, tracks },
+          time: op.time,
+        });
+        const solvedResult = solvePinnedIkAfterParentMove(
+          op.rig,
+          postEval,
+          pinnedTargets,
+        );
+        if (solvedResult.skipped.length > 0) {
+          for (const skip of solvedResult.skipped) {
+            errors.push({
+              path: `ik.${skip.chainId}`,
+              message: skip.reason,
+            });
+          }
+          continue;
+        }
+
+        const solvedSummaries: string[] = [];
+        for (const entry of solvedResult.solved) {
+          upsertNumericKf(entry.upperId, "rotation", entry.upperRotation);
+          upsertNumericKf(entry.lowerId, "rotation", entry.lowerRotation);
+          let part = `${entry.chainId}: ${entry.upperId}.rotation=${entry.upperRotation}, ${entry.lowerId}.rotation=${entry.lowerRotation}`;
+          if (op.keepLevel && entry.effectorRotation !== undefined) {
+            upsertNumericKf(
+              entry.effectorId,
+              "rotation",
+              entry.effectorRotation,
+            );
+            part += `, ${entry.effectorId}.rotation=${entry.effectorRotation}`;
+          }
+          solvedSummaries.push(part);
+        }
+
+        changes.push({
+          op: "move-with-pins",
+          target: `${op.nodeId}@${op.time}`,
+          summary: `Moved "${op.nodeId}" at t=${op.time}s -> (${op.target.x}, ${op.target.y}) with ${solvedResult.solved.length} pinned IK chain${solvedResult.solved.length === 1 ? "" : "s"}${op.keepLevel ? " (keep-level)" : ""} [${solvedSummaries.join("; ")}]${op.easing ? ` (${op.easing})` : ""}`,
         });
         break;
       }

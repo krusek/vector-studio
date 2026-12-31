@@ -91,6 +91,14 @@ export interface RotationConstraint {
 
 export interface NodeConstraints {
   rotation?: RotationConstraint;
+  /**
+   * Optional Pose/Animation translation lock override for a GroupNode.
+   * - `true`: lock X/Y translation in Pose & Animation modes.
+   * - `false`: allow X/Y translation in Pose & Animation modes.
+   * - `undefined` (omitted): apply smart default via `isNodeTranslateLocked(rig, nodeId)`.
+   * Never restricts Rig mode and never alters `evaluateScene()` runtime evaluation.
+   */
+  lockTranslate?: boolean;
 }
 
 export type IkBendDirection = 1 | -1;

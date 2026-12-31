@@ -829,6 +829,202 @@ describe("vstudio patch (integration)", () => {
       (await runBin(["patch", rigPath, "--set-deformer", "scarf=left_upper_arm,left_forearm:0"])).exitCode,
     ).toBe(1);
   });
+
+  it("supports --set-translate-lock and --move-with-pins + --pin-ik + --keep-level on pose & animation with strict exit codes", async () => {
+    const dir = await makeTempCopyOfMascot();
+    const rigPath = path.join(dir, "rig.vstudio.json");
+    const posePath = path.join(dir, "poses/wave-high.pose.json");
+    const animPath = path.join(dir, "animations/wave.anim.json");
+
+    // 1. --set-translate-lock true, false, default (--dry-run and real write)
+    const dryLock = await runBin([
+      "patch",
+      rigPath,
+      "--set-translate-lock",
+      "head=true",
+      "--dry-run",
+      "--json",
+    ]);
+    expect(dryLock.exitCode).toBe(0);
+    expect((JSON.parse(dryLock.stdout) as PatchJsonOutput).written).toBe(false);
+
+    const setLock = await runBin([
+      "patch",
+      rigPath,
+      "--set-translate-lock",
+      "head=true",
+      "--set-translate-lock",
+      "body_root=false",
+      "--json",
+    ]);
+    expect(setLock.exitCode).toBe(0);
+    expect((JSON.parse(setLock.stdout) as PatchJsonOutput).written).toBe(true);
+    expect((await runBin(["validate", dir, "--strict"])).exitCode).toBe(0);
+
+    const clearLock = await runBin([
+      "patch",
+      rigPath,
+      "--set-translate-lock",
+      "head=default",
+      "--set-translate-lock",
+      "body_root=default",
+      "--json",
+    ]);
+    expect(clearLock.exitCode).toBe(0);
+
+    const rigBeforeMove = await readFile(rigPath, "utf8");
+
+    // 2. --move-with-pins on pose (--dry-run and real write) leaves rig untouched
+    const dryPoseMove = await runBin([
+      "patch",
+      posePath,
+      "--move-with-pins",
+      "body_root=0,16",
+      "--pin-ik",
+      "left_leg_ik",
+      "--pin-ik",
+      "right_leg_ik",
+      "--keep-level",
+      "--dry-run",
+      "--json",
+    ]);
+    expect(dryPoseMove.exitCode).toBe(0);
+    const dryPoseOut = JSON.parse(dryPoseMove.stdout) as PatchJsonOutput;
+    expect(dryPoseOut.written).toBe(false);
+    expect(dryPoseOut.changes[0].op).toBe("move-with-pins");
+
+    const poseMove = await runBin([
+      "patch",
+      posePath,
+      "--move-with-pins",
+      "body_root=0,16",
+      "--pin-ik",
+      "left_leg_ik",
+      "--pin-ik",
+      "right_leg_ik",
+      "--keep-level",
+      "--json",
+    ]);
+    expect(poseMove.exitCode).toBe(0);
+    expect(await readFile(rigPath, "utf8")).toBe(rigBeforeMove);
+    const updatedPose = JSON.parse(await readFile(posePath, "utf8")) as {
+      nodes: Record<string, { x?: number; y?: number; rotation?: number }>;
+    };
+    expect(updatedPose.nodes.body_root).toMatchObject({ x: 0, y: 16 });
+    expect(typeof updatedPose.nodes.left_leg.rotation).toBe("number");
+    expect(typeof updatedPose.nodes.left_shin.rotation).toBe("number");
+    expect(typeof updatedPose.nodes.left_foot.rotation).toBe("number");
+
+    // 3. --move-with-pins on animation with explicit @wx,wy, --time, and --easing leaves rig untouched
+    const animMove = await runBin([
+      "patch",
+      animPath,
+      "--move-with-pins",
+      "body_root=0,14",
+      "--pin-ik",
+      "left_leg_ik@222,396",
+      "--pin-ik",
+      "right_leg_ik@278,396",
+      "--keep-level",
+      "--time",
+      "0.4",
+      "--easing",
+      "easeInOut",
+      "--json",
+    ]);
+    expect(animMove.exitCode).toBe(0);
+    expect(await readFile(rigPath, "utf8")).toBe(rigBeforeMove);
+    expect((await runBin(["validate", dir, "--strict"])).exitCode).toBe(0);
+
+    // 4. Exit 2 usage guards
+    expect(
+      (await runBin(["patch", posePath, "--set-translate-lock", "head=true"])).exitCode,
+    ).toBe(2);
+    expect(
+      (await runBin(["patch", animPath, "--set-translate-lock", "head=true"])).exitCode,
+    ).toBe(2);
+    expect(
+      (
+        await runBin([
+          "patch",
+          rigPath,
+          "--move-with-pins",
+          "body_root=0,10",
+          "--pin-ik",
+          "left_leg_ik",
+        ])
+      ).exitCode,
+    ).toBe(2);
+    expect(
+      (
+        await runBin([
+          "patch",
+          animPath,
+          "--move-with-pins",
+          "body_root=0,10",
+          "--pin-ik",
+          "left_leg_ik",
+        ])
+      ).exitCode,
+    ).toBe(2);
+    expect(
+      (
+        await runBin([
+          "patch",
+          posePath,
+          "--move-with-pins",
+          "body_root=0,10",
+          "--pin-ik",
+          "left_leg_ik",
+          "--time",
+          "0.5",
+        ])
+      ).exitCode,
+    ).toBe(2);
+    expect(
+      (
+        await runBin([
+          "patch",
+          posePath,
+          "--move-with-pins",
+          "body_root=0,10",
+          "--pin-ik",
+          "left_leg_ik",
+          "--easing",
+          "easeIn",
+        ])
+      ).exitCode,
+    ).toBe(2);
+
+    // 5. Exit 1 domain errors: missing node, shape node on set-translate-lock, missing IK chain
+    expect(
+      (await runBin(["patch", rigPath, "--set-translate-lock", "nonexistent=true"])).exitCode,
+    ).toBe(1);
+    expect(
+      (
+        await runBin([
+          "patch",
+          posePath,
+          "--move-with-pins",
+          "body_root=0,10",
+          "--pin-ik",
+          "no_such_chain",
+        ])
+      ).exitCode,
+    ).toBe(1);
+    expect(
+      (
+        await runBin([
+          "patch",
+          posePath,
+          "--move-with-pins",
+          "no_such_node=0,10",
+          "--pin-ik",
+          "left_leg_ik",
+        ])
+      ).exitCode,
+    ).toBe(1);
+  });
 });
 
 

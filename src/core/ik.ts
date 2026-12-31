@@ -5,13 +5,15 @@ import {
   invertMatrix,
   multiplyMatrices,
 } from "./math";
-import { findNodeById } from "./tree";
+import { findNodeById, findParentOf, isDescendant } from "./tree";
 import type {
   EvaluationResult,
   IkBendDirection,
   IkChain,
+  Matrix2D,
   Point2D,
   RigDocument,
+  RigNode,
   RotationConstraint,
 } from "./types";
 
@@ -80,7 +82,7 @@ function normalizeDeg(deg: number): number {
   if (a <= -180) {
     a += 360;
   }
-  return a;
+  return Object.is(a, -0) || a === 0 ? 0 : a;
 }
 
 function round4(value: number): number {
@@ -399,4 +401,255 @@ export function solveTwoBoneIk(
       y: round4(effectorWorld.y),
     },
   };
+}
+
+/**
+ * Transient runtime pin descriptor for a single IkChain.
+ * Stored in editor state or constructed ephemerally during CLI `--move-with-pins`.
+ * NEVER serialized to rig.vstudio.json, *.pose.json, or *.anim.json.
+ */
+export interface PinnedIkTarget {
+  /** World-space (canvas SVG) anchor position where the chain's effector should stay planted. */
+  targetWorld: Point2D;
+  /** When true, counter-rotate `chain.effectorId` to preserve `initialEffectorWorldAngle`. */
+  keepEffectorLevel: boolean;
+  /** Target world-space angle (degrees in (-180, 180]) for `chain.effectorId` when `keepEffectorLevel` is true. */
+  initialEffectorWorldAngle: number;
+}
+
+export interface PinnedIkSolveEntry {
+  chainId: string;
+  upperId: string;
+  lowerId: string;
+  effectorId: string;
+  /** Solved local rotation for upperId (degrees, rounded to 4 decimals, no -0). */
+  upperRotation: number;
+  /** Solved local rotation for lowerId (degrees, rounded to 4 decimals, no -0). */
+  lowerRotation: number;
+  /** Solved local rotation for effectorId when `keepEffectorLevel === true` (clamped & rounded to 4 decimals, no -0). */
+  effectorRotation?: number;
+  /** True when targetWorld was within [|L1 - L2|, L1 + L2]. */
+  reachable: boolean;
+  /** True when upperRotation or lowerRotation was clamped by constraints.rotation. */
+  clamped: boolean;
+  /** True when effectorRotation was clamped by effectorId.constraints.rotation (false when keepEffectorLevel is false). */
+  effectorClamped: boolean;
+  /** Resulting effector world pivot after applying solved rotations. */
+  effectorWorld: Point2D;
+}
+
+export interface PinnedIkSkippedEntry {
+  chainId: string;
+  reason: string;
+}
+
+export interface SolvePinnedIkResult {
+  solved: PinnedIkSolveEntry[];
+  skipped: PinnedIkSkippedEntry[];
+}
+
+/**
+ * Deterministic Pose/Animation translation lock resolution:
+ * - Returns `false` for missing nodes, `rig.root`, and `ShapeNode`s.
+ * - Honors explicit boolean `GroupNode.constraints.lockTranslate` when set.
+ * - Smart default when omitted: `false` for direct children of `rig.root` and `slot: true` groups;
+ *   `true` for all other nested `GroupNode`s.
+ */
+export function isNodeTranslateLocked(
+  rig: RigDocument,
+  nodeId: string,
+): boolean {
+  const node = findNodeById(rig.root, nodeId);
+  if (!node || node.id === rig.root.id || node.type !== "group") {
+    return false;
+  }
+  if (typeof node.constraints?.lockTranslate === "boolean") {
+    return node.constraints.lockTranslate;
+  }
+  const parent = findParentOf(rig.root, nodeId);
+  if (parent?.id === rig.root.id || node.slot === true) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Computes the world-space rotation angle in degrees in (-180, 180] from a 2D affine matrix.
+ */
+export function getNodeWorldAngle(worldMatrix: Matrix2D): number {
+  return normalizeDeg(radToDeg(Math.atan2(worldMatrix.b, worldMatrix.a)));
+}
+
+const LEG_TOKEN_RE = /(?:^|[^a-z])(leg|foot|feet|shin|ankle)(?:$|[^a-z])/i;
+
+/**
+ * Deterministically classifies whether an `IkChain` represents a leg/foot chain.
+ */
+export function isLegIkChain(chain: IkChain): boolean {
+  return (
+    LEG_TOKEN_RE.test(chain.id) ||
+    LEG_TOKEN_RE.test(chain.name) ||
+    LEG_TOKEN_RE.test(chain.effectorId)
+  );
+}
+
+function buildNodeDepthMap(root: RigNode): Map<string, number> {
+  const depths = new Map<string, number>();
+  const walk = (node: RigNode, depth: number) => {
+    depths.set(node.id, depth);
+    if (node.type === "group") {
+      for (const child of node.children) {
+        walk(child, depth + 1);
+      }
+    }
+  };
+  walk(root, 0);
+  return depths;
+}
+
+/**
+ * Re-solves every affected pinned IK chain in deterministic top-down hierarchy order
+ * after an ancestor (e.g. `body_root`) moves or rotates.
+ * Never mutates `rig`, `evaluatedAfterMove`, or `pinnedTargets`.
+ */
+export function solvePinnedIkAfterParentMove(
+  rig: RigDocument,
+  evaluatedAfterMove: EvaluationResult,
+  pinnedTargets: Record<string, PinnedIkTarget>,
+  movedNodeIds?: readonly string[],
+): SolvePinnedIkResult {
+  const solved: PinnedIkSolveEntry[] = [];
+  const skipped: PinnedIkSkippedEntry[] = [];
+
+  const entries = Object.entries(pinnedTargets);
+  if (entries.length === 0) {
+    return { solved, skipped };
+  }
+
+  const chains = rig.ikChains ?? [];
+  const chainById = new Map<string, IkChain>();
+  const chainOrder = new Map<string, number>();
+  chains.forEach((chain, idx) => {
+    chainById.set(chain.id, chain);
+    chainOrder.set(chain.id, idx);
+  });
+
+  const depthMap = buildNodeDepthMap(rig.root);
+
+  const orderedEntries = entries
+    .map(([chainId, pin], inputIdx) => {
+      const chain = chainById.get(chainId);
+      const upperDepth = chain
+        ? (depthMap.get(chain.upperId) ?? Number.MAX_SAFE_INTEGER)
+        : Number.MAX_SAFE_INTEGER;
+      const rigIdx = chainOrder.get(chainId) ?? Number.MAX_SAFE_INTEGER;
+      return { chainId, pin, chain, upperDepth, rigIdx, inputIdx };
+    })
+    .sort((a, b) => {
+      if (a.upperDepth !== b.upperDepth) return a.upperDepth - b.upperDepth;
+      if (a.rigIdx !== b.rigIdx) return a.rigIdx - b.rigIdx;
+      return a.inputIdx - b.inputIdx;
+    });
+
+  const hasMovedFilter = movedNodeIds !== undefined && movedNodeIds.length > 0;
+
+  for (const { chainId, pin, chain } of orderedEntries) {
+    if (!chain) {
+      skipped.push({
+        chainId,
+        reason: `IK chain "${chainId}" not found in rig.`,
+      });
+      continue;
+    }
+    if (chain.enabled === false) {
+      skipped.push({
+        chainId,
+        reason: `IK chain "${chainId}" is disabled.`,
+      });
+      continue;
+    }
+
+    if (hasMovedFilter) {
+      const affected = movedNodeIds.some(
+        (movedId) =>
+          movedId === chain.upperId ||
+          isDescendant(rig.root, movedId, chain.upperId),
+      );
+      if (!affected) {
+        continue;
+      }
+    }
+
+    const res = solveTwoBoneIk(rig, evaluatedAfterMove, chain.id, pin.targetWorld);
+    if (!res.ok) {
+      skipped.push({
+        chainId,
+        reason: res.error,
+      });
+      continue;
+    }
+
+    let effectorRotation: number | undefined;
+    let effectorClamped = false;
+
+    if (pin.keepEffectorLevel === true) {
+      const upperEval = evaluatedAfterMove.nodes.get(chain.upperId);
+      const lowerEval = evaluatedAfterMove.nodes.get(chain.lowerId);
+      const effectorEval = evaluatedAfterMove.nodes.get(chain.effectorId);
+
+      if (
+        upperEval &&
+        lowerEval &&
+        effectorEval &&
+        effectorEval.node.type === "group"
+      ) {
+        const parentWorldMatrix = upperEval.parentId
+          ? (evaluatedAfterMove.nodes.get(upperEval.parentId)?.worldMatrix ??
+            IDENTITY_MATRIX)
+          : IDENTITY_MATRIX;
+        const mUpper = composeLocalMatrix(
+          { ...upperEval.localTransform, rotation: res.upperRotation },
+          upperEval.node.pivot,
+        );
+        const mLower = composeLocalMatrix(
+          { ...lowerEval.localTransform, rotation: res.lowerRotation },
+          lowerEval.node.pivot,
+        );
+        const wLowerNew = multiplyMatrices(
+          parentWorldMatrix,
+          multiplyMatrices(mUpper, mLower),
+        );
+        const lowerWorldAngle = getNodeWorldAngle(wLowerNew);
+        const det =
+          wLowerNew.a * wLowerNew.d - wLowerNew.b * wLowerNew.c;
+        const rawDelta = normalizeDeg(
+          pin.initialEffectorWorldAngle - lowerWorldAngle,
+        );
+        const rawEffectorDeg =
+          det < 0 ? normalizeDeg(-rawDelta) : rawDelta;
+        const clampedEff = clampRotationToConstraint(
+          rawEffectorDeg,
+          effectorEval.node.constraints?.rotation,
+        );
+        effectorRotation = round4(clampedEff.value);
+        effectorClamped = clampedEff.clamped;
+      }
+    }
+
+    solved.push({
+      chainId: res.chainId,
+      upperId: res.upperId,
+      lowerId: res.lowerId,
+      effectorId: res.effectorId,
+      upperRotation: res.upperRotation,
+      lowerRotation: res.lowerRotation,
+      ...(effectorRotation !== undefined ? { effectorRotation } : {}),
+      reachable: res.reachable,
+      clamped: res.clamped,
+      effectorClamped,
+      effectorWorld: res.effectorWorld,
+    });
+  }
+
+  return { solved, skipped };
 }

@@ -131,6 +131,7 @@ const BRACKETED_SCHEMA_CODES: readonly DiagnosticCode[] = [
   "INVALID_CLIP_TARGET",
   "CLIP_CYCLE",
   "INVALID_ROTATION_LIMIT",
+  "INVALID_TRANSLATE_LOCK",
   "DUPLICATE_IK_CHAIN_ID",
   "INVALID_IK_CHAIN",
   "INVALID_DEFORMER_TARGET",
@@ -169,6 +170,14 @@ function classifySchemaIssue(
         message: message.slice(prefix.length),
       };
     }
+  }
+  if (pathStr.endsWith(".lockTranslate") || message.includes("lockTranslate")) {
+    return {
+      severity: "error",
+      code: "INVALID_TRANSLATE_LOCK",
+      path: pathStr,
+      message,
+    };
   }
   return {
     severity: "error",

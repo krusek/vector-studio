@@ -270,4 +270,45 @@ describe("src/core/inspect", () => {
       expect(zTrack?.valueRange).toEqual([0, 1]);
     }
   });
+
+  it("preserves explicit constraints.lockTranslate in inspectRig and inspectNode", async () => {
+    const rawRig = await readFile(
+      path.join(REPO_ROOT, "characters/monkeysee/rig.vstudio.json"),
+      "utf8",
+    );
+    const parsedRig = parseRigJson(rawRig);
+    expect(parsedRig.ok).toBe(true);
+    if (!parsedRig.ok) return;
+
+    const rig = structuredClone(parsedRig.data);
+    const bodyRoot = rig.root.children.find((c) => c.id === "body_root");
+    if (bodyRoot && bodyRoot.type === "group") {
+      bodyRoot.constraints = { ...(bodyRoot.constraints ?? {}), lockTranslate: false };
+      const head = bodyRoot.children.find((c) => c.id === "head");
+      if (head && head.type === "group") {
+        head.constraints = { ...(head.constraints ?? {}), lockTranslate: true };
+      }
+    }
+
+    const summary = inspectRig(rig, "rig.vstudio.json");
+    const findSummary = (
+      node: typeof summary.tree,
+      id: string,
+    ): typeof summary.tree | null => {
+      if (node.id === id) return node;
+      for (const child of node.children ?? []) {
+        const found = findSummary(child, id);
+        if (found) return found;
+      }
+      return null;
+    };
+
+    expect(findSummary(summary.tree, "body_root")?.constraints?.lockTranslate).toBe(false);
+    expect(findSummary(summary.tree, "head")?.constraints?.lockTranslate).toBe(true);
+    expect(findSummary(summary.tree, "torso")?.constraints?.lockTranslate).toBeUndefined();
+
+    expect(inspectNode(rig, "body_root")?.constraints?.lockTranslate).toBe(false);
+    expect(inspectNode(rig, "head")?.constraints?.lockTranslate).toBe(true);
+    expect(inspectNode(rig, "torso")?.constraints?.lockTranslate).toBeUndefined();
+  });
 });

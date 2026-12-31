@@ -366,4 +366,80 @@ describe("vstudio inspect (integration)", () => {
       falloff: 1.5,
     });
   });
+
+  it("displays explicit lockTranslate=true|false in human & JSON inspect output and omits when auto", async () => {
+    const dir = await makeTempDir();
+    const lockRig = path.join(dir, "rig.vstudio.json");
+    await writeFile(
+      lockRig,
+      JSON.stringify({
+        schemaVersion: "1.0",
+        type: "rig",
+        name: "LockInspect",
+        canvas: { width: 200, height: 200, background: "transparent" },
+        root: {
+          id: "root",
+          name: "Root",
+          type: "group",
+          visible: true,
+          pivot: { x: 0, y: 0 },
+          transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+          children: [
+            {
+              id: "locked_grp",
+              name: "Locked",
+              type: "group",
+              visible: true,
+              pivot: { x: 0, y: 0 },
+              transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+              constraints: { lockTranslate: true },
+              children: [],
+            },
+            {
+              id: "unlocked_grp",
+              name: "Unlocked",
+              type: "group",
+              visible: true,
+              pivot: { x: 0, y: 0 },
+              transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+              constraints: { lockTranslate: false },
+              children: [],
+            },
+            {
+              id: "auto_grp",
+              name: "Auto",
+              type: "group",
+              visible: true,
+              pivot: { x: 0, y: 0 },
+              transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+              children: [],
+            },
+          ],
+        },
+      }),
+    );
+
+    const human = await runBin(["inspect", lockRig]);
+    expect(human.exitCode).toBe(0);
+    expect(human.stdout).toContain('locked_grp (group(0)) "Locked" lockTranslate=true');
+    expect(human.stdout).toContain('unlocked_grp (group(0)) "Unlocked" lockTranslate=false');
+    expect(human.stdout).not.toContain('auto_grp (group(0)) "Auto" lockTranslate=');
+
+    const lockedNode = await runBin(["inspect", lockRig, "--node", "locked_grp"]);
+    expect(lockedNode.exitCode).toBe(0);
+    expect(lockedNode.stdout).toContain("Translate lock: locked");
+
+    const unlockedNode = await runBin(["inspect", lockRig, "--node", "unlocked_grp"]);
+    expect(unlockedNode.exitCode).toBe(0);
+    expect(unlockedNode.stdout).toContain("Translate lock: unlocked");
+
+    const autoNode = await runBin(["inspect", lockRig, "--node", "auto_grp"]);
+    expect(autoNode.exitCode).toBe(0);
+    expect(autoNode.stdout).not.toContain("Translate lock:");
+
+    const nodeJson = await runBin(["inspect", lockRig, "--node", "locked_grp", "--json"]);
+    expect(nodeJson.exitCode).toBe(0);
+    const parsed = JSON.parse(nodeJson.stdout) as InspectNodeJsonOutput;
+    expect(parsed.node.constraints?.lockTranslate).toBe(true);
+  });
 });

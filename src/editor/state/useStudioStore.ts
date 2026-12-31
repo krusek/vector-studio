@@ -2,7 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { evaluateScene } from "../../core/evaluate";
 import {
   clampRotationToConstraint,
+  getNodeWorldAngle,
+  isLegIkChain,
+  isNodeTranslateLocked,
+  solvePinnedIkAfterParentMove,
   solveTwoBoneIk,
+  type PinnedIkTarget,
 } from "../../core/ik";
 import {
   IDENTITY_MATRIX,
@@ -48,6 +53,7 @@ import {
   flipIkChainBend,
   generateUniqueId,
   groupNodes,
+  isDescendant,
   moveNodePivot,
   removeIkChain,
   reorderNode,
@@ -57,6 +63,7 @@ import {
   setGroupSlot,
   setNodeClipBy,
   setNodeRotationConstraint,
+  setNodeTranslateLock,
   setShapeDeformer,
   toggleIkChain,
   ungroupNode,
@@ -406,6 +413,14 @@ export function useStudioStore() {
     () => ({ ...DEFAULT_ONION_SKIN_CONFIG }),
   );
 
+  // Transient Pose/Animation pinned IK targets & session-only translate unlocks (never serialized)
+  const [pinnedIkTargets, setPinnedIkTargets] = useState<
+    Record<string, PinnedIkTarget>
+  >({});
+  const [unlockedTranslateNodes, setUnlockedTranslateNodes] = useState<
+    Set<string>
+  >(() => new Set());
+
   // Preloaded/cached Pose Library entries for the active character
   const [poseLibrary, setPoseLibrary] = useState<PoseLibraryItem[]>([]);
   const poseLibraryReqIdRef = useRef<number>(0);
@@ -440,6 +455,35 @@ export function useStudioStore() {
     );
   }, [selectedNodeId]);
 
+  // Prune stale or disabled IK chain pins whenever the rig updates (e.g. hot-reload)
+  useEffect(() => {
+    if (!rig) {
+      setPinnedIkTargets((prev) =>
+        Object.keys(prev).length === 0 ? prev : {},
+      );
+      return;
+    }
+    const enabledIds = new Set(
+      (rig.ikChains ?? [])
+        .filter((c) => c.enabled !== false)
+        .map((c) => c.id),
+    );
+    setPinnedIkTargets((prev) => {
+      const keys = Object.keys(prev);
+      if (keys.length === 0) return prev;
+      let changed = false;
+      const next: Record<string, PinnedIkTarget> = {};
+      for (const k of keys) {
+        if (enabledIds.has(k)) {
+          next[k] = prev[k];
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [rig]);
+
   // Refs for latest state inside SSE handler and callbacks
   const stateRef = useRef({
     rig,
@@ -459,6 +503,8 @@ export function useStudioStore() {
     currentTime,
     activeCharacterId,
     characters,
+    pinnedIkTargets,
+    unlockedTranslateNodes,
   });
 
   stateRef.current = {
@@ -479,6 +525,8 @@ export function useStudioStore() {
     currentTime,
     activeCharacterId,
     characters,
+    pinnedIkTargets,
+    unlockedTranslateNodes,
   };
 
   const showToast = useCallback((msg: string) => {
@@ -729,6 +777,8 @@ export function useStudioStore() {
       setSelectedKeyframe(null);
       setPathSelection(null);
       setPenDraft(null);
+      setPinnedIkTargets({});
+      setUnlockedTranslateNodes(new Set());
       setActivePose(null);
       setActivePosePath(null);
       setPoseDirty(false);
@@ -912,6 +962,8 @@ export function useStudioStore() {
         setPenDraft(null);
       } else if (nextMode === "rig") {
         setToolState((t) => (t === "rotate" ? "move" : t));
+        setPinnedIkTargets({});
+        setUnlockedTranslateNodes(new Set());
       }
       const s = stateRef.current;
       const char = s.characters.find((c) => c.id === s.activeCharacterId);
@@ -974,6 +1026,8 @@ export function useStudioStore() {
       setIsPlaying(false);
       setPathSelection(null);
       setPenDraft(null);
+      setPinnedIkTargets({});
+      setUnlockedTranslateNodes(new Set());
       if (prevMode === "rig") {
         setToolState("rotate");
       } else {
@@ -992,6 +1046,8 @@ export function useStudioStore() {
       setModeState("animation");
       setPathSelection(null);
       setPenDraft(null);
+      setPinnedIkTargets({});
+      setUnlockedTranslateNodes(new Set());
       if (prevMode === "rig") {
         setToolState("rotate");
       } else {
@@ -1037,6 +1093,8 @@ export function useStudioStore() {
         setToolState("rotate");
         setPathSelection(null);
         setPenDraft(null);
+        setPinnedIkTargets({});
+        setUnlockedTranslateNodes(new Set());
         setIsPlaying(false);
         setBrokenRigError(null);
         showToast(`Created ${relPath}`);
@@ -1083,6 +1141,8 @@ export function useStudioStore() {
         setToolState("rotate");
         setPathSelection(null);
         setPenDraft(null);
+        setPinnedIkTargets({});
+        setUnlockedTranslateNodes(new Set());
         setBrokenRigError(null);
         showToast(`Created ${relPath}`);
         return true;
@@ -1095,22 +1155,26 @@ export function useStudioStore() {
     [showToast],
   );
 
-  // Mode-isolated transform editing
+  // Mode-isolated transform editing (with live pinned IK re-solving in Pose/Animation modes)
   const updateNodeTransform = useCallback(
     (
       nodeId: string,
       patch: PartialTransform2D,
-      options?: { recordUndo?: boolean },
+      options?: { recordUndo?: boolean; suspendPins?: boolean },
     ) => {
       const recordUndo = options?.recordUndo ?? true;
+      const suspendPins = options?.suspendPins ?? false;
       const s = stateRef.current;
       if (!s.rig) return;
+      const rigSnap = s.rig;
+      const pinsSnap = s.pinnedIkTargets;
+      const hasActivePins = !suspendPins && Object.keys(pinsSnap).length > 0;
 
       if (recordUndo) {
         pushUndoSnapshot();
       }
 
-      const targetNode = findNodeById(s.rig.root, nodeId);
+      const targetNode = findNodeById(rigSnap.root, nodeId);
       const effectivePatch: PartialTransform2D =
         patch.rotation !== undefined &&
         targetNode?.type === "group" &&
@@ -1199,13 +1263,43 @@ export function useStudioStore() {
             );
           if (effectivePatch.zIndex !== undefined)
             nextOverride.zIndex = roundNumber(effectivePatch.zIndex);
-          return {
-            ...prev,
-            nodes: {
-              ...prev.nodes,
-              [nodeId]: nextOverride,
-            },
+
+          const nextNodes: Record<string, PoseNodeOverride> = {
+            ...prev.nodes,
+            [nodeId]: nextOverride,
           };
+          const nextPose: PoseDocument = {
+            ...prev,
+            nodes: nextNodes,
+          };
+
+          if (hasActivePins) {
+            const postEval = evaluateScene(rigSnap, { pose: nextPose });
+            const pinRes = solvePinnedIkAfterParentMove(
+              rigSnap,
+              postEval,
+              pinsSnap,
+              [nodeId],
+            );
+            for (const entry of pinRes.solved) {
+              nextNodes[entry.upperId] = {
+                ...(nextNodes[entry.upperId] ?? {}),
+                rotation: entry.upperRotation,
+              };
+              nextNodes[entry.lowerId] = {
+                ...(nextNodes[entry.lowerId] ?? {}),
+                rotation: entry.lowerRotation,
+              };
+              if (entry.effectorRotation !== undefined) {
+                nextNodes[entry.effectorId] = {
+                  ...(nextNodes[entry.effectorId] ?? {}),
+                  rotation: entry.effectorRotation,
+                };
+              }
+            }
+          }
+
+          return nextPose;
         });
         setPoseDirty(true);
         return;
@@ -1227,6 +1321,45 @@ export function useStudioStore() {
               next = upsertTrackKeyframe(next, nodeId, prop, t, val);
             }
           }
+
+          if (hasActivePins) {
+            const postEval = evaluateScene(rigSnap, {
+              animation: next,
+              time: t,
+            });
+            const pinRes = solvePinnedIkAfterParentMove(
+              rigSnap,
+              postEval,
+              pinsSnap,
+              [nodeId],
+            );
+            for (const entry of pinRes.solved) {
+              next = upsertTrackKeyframe(
+                next,
+                entry.upperId,
+                "rotation",
+                t,
+                entry.upperRotation,
+              );
+              next = upsertTrackKeyframe(
+                next,
+                entry.lowerId,
+                "rotation",
+                t,
+                entry.lowerRotation,
+              );
+              if (entry.effectorRotation !== undefined) {
+                next = upsertTrackKeyframe(
+                  next,
+                  entry.effectorId,
+                  "rotation",
+                  t,
+                  entry.effectorRotation,
+                );
+              }
+            }
+          }
+
           return next;
         });
         setAnimDirty(true);
@@ -2166,31 +2299,83 @@ export function useStudioStore() {
             : null;
       if (!currentEval) return false;
 
-      const solved = solveTwoBoneIk(s.rig, currentEval, chainId, targetWorld);
-      if (!solved.ok) return false;
+      const activePin = s.pinnedIkTargets[chainId];
+      let upperId: string;
+      let lowerId: string;
+      let effectorId: string;
+      let upperRotation: number;
+      let lowerRotation: number;
+      let effectorRotation: number | undefined;
+      let effectorWorld: Point2D;
+
+      if (activePin) {
+        const pinRes = solvePinnedIkAfterParentMove(s.rig, currentEval, {
+          [chainId]: {
+            ...activePin,
+            targetWorld,
+          },
+        });
+        const entry = pinRes.solved[0];
+        if (!entry) return false;
+        upperId = entry.upperId;
+        lowerId = entry.lowerId;
+        effectorId = entry.effectorId;
+        upperRotation = entry.upperRotation;
+        lowerRotation = entry.lowerRotation;
+        effectorRotation = entry.effectorRotation;
+        effectorWorld = entry.effectorWorld;
+      } else {
+        const solved = solveTwoBoneIk(s.rig, currentEval, chainId, targetWorld);
+        if (!solved.ok) return false;
+        upperId = solved.upperId;
+        lowerId = solved.lowerId;
+        effectorId = solved.effectorId;
+        upperRotation = solved.upperRotation;
+        lowerRotation = solved.lowerRotation;
+        effectorWorld = solved.effectorWorld;
+      }
 
       if (recordUndo) {
         pushUndoSnapshot();
       }
 
+      if (activePin) {
+        setPinnedIkTargets((prev) => {
+          const existing = prev[chainId];
+          if (!existing) return prev;
+          return {
+            ...prev,
+            [chainId]: {
+              ...existing,
+              targetWorld: effectorWorld,
+            },
+          };
+        });
+      }
+
       if (s.mode === "pose" && s.activePose) {
         setActivePose((prev) => {
           if (!prev) return prev;
-          const upperExisting = prev.nodes[solved.upperId] ?? {};
-          const lowerExisting = prev.nodes[solved.lowerId] ?? {};
+          const nextNodes: Record<string, PoseNodeOverride> = {
+            ...prev.nodes,
+            [upperId]: {
+              ...(prev.nodes[upperId] ?? {}),
+              rotation: upperRotation,
+            },
+            [lowerId]: {
+              ...(prev.nodes[lowerId] ?? {}),
+              rotation: lowerRotation,
+            },
+          };
+          if (effectorRotation !== undefined) {
+            nextNodes[effectorId] = {
+              ...(prev.nodes[effectorId] ?? {}),
+              rotation: effectorRotation,
+            };
+          }
           return {
             ...prev,
-            nodes: {
-              ...prev.nodes,
-              [solved.upperId]: {
-                ...upperExisting,
-                rotation: solved.upperRotation,
-              },
-              [solved.lowerId]: {
-                ...lowerExisting,
-                rotation: solved.lowerRotation,
-              },
-            },
+            nodes: nextNodes,
           };
         });
         setPoseDirty(true);
@@ -2203,18 +2388,27 @@ export function useStudioStore() {
           if (!prev) return prev;
           let next = upsertTrackKeyframe(
             prev,
-            solved.upperId,
+            upperId,
             "rotation",
             t,
-            solved.upperRotation,
+            upperRotation,
           );
           next = upsertTrackKeyframe(
             next,
-            solved.lowerId,
+            lowerId,
             "rotation",
             t,
-            solved.lowerRotation,
+            lowerRotation,
           );
+          if (effectorRotation !== undefined) {
+            next = upsertTrackKeyframe(
+              next,
+              effectorId,
+              "rotation",
+              t,
+              effectorRotation,
+            );
+          }
           return next;
         });
         setAnimDirty(true);
@@ -2224,6 +2418,265 @@ export function useStudioStore() {
       return false;
     },
     [pushUndoSnapshot],
+  );
+
+  // Pinned IK Targets & Pose Joint Translation Locks (Feature 008)
+  const isEffectivelyTranslateLocked = useCallback(
+    (nodeId: string): boolean => {
+      if (!rig || mode === "rig") return false;
+      return isNodeTranslateLocked(rig, nodeId) && !unlockedTranslateNodes.has(nodeId);
+    },
+    [rig, mode, unlockedTranslateNodes],
+  );
+
+  const legIkChains = useMemo(
+    () =>
+      (rig?.ikChains ?? []).filter(
+        (c) => c.enabled !== false && isLegIkChain(c),
+      ),
+    [rig],
+  );
+
+  const areFeetPinned = useMemo(
+    () =>
+      legIkChains.length > 0 &&
+      legIkChains.every((c) => Boolean(pinnedIkTargets[c.id])),
+    [legIkChains, pinnedIkTargets],
+  );
+
+  const pinIkChain = useCallback(
+    (chainId: string, keepEffectorLevel?: boolean): boolean => {
+      const s = stateRef.current;
+      if (!s.rig || s.mode === "rig") return false;
+      const chain = (s.rig.ikChains ?? []).find((c) => c.id === chainId);
+      if (!chain || chain.enabled === false) return false;
+
+      const currentEval =
+        s.mode === "pose" && s.activePose
+          ? evaluateScene(s.rig, { pose: s.activePose })
+          : s.mode === "animation" && s.activeAnimation
+            ? evaluateScene(s.rig, {
+                animation: s.activeAnimation,
+                time: s.currentTime,
+              })
+            : evaluateScene(s.rig);
+      const effEv = currentEval.nodes.get(chain.effectorId);
+      if (!effEv) return false;
+
+      const rawWorld = applyMatrixToPoint(effEv.worldMatrix, effEv.node.pivot);
+      const targetWorld: Point2D = {
+        x: roundNumber(rawWorld.x, 4),
+        y: roundNumber(rawWorld.y, 4),
+      };
+      const initialEffectorWorldAngle = getNodeWorldAngle(effEv.worldMatrix);
+      const keepLevel = keepEffectorLevel ?? isLegIkChain(chain);
+
+      setPinnedIkTargets((prev) => ({
+        ...prev,
+        [chain.id]: {
+          targetWorld,
+          keepEffectorLevel: keepLevel,
+          initialEffectorWorldAngle,
+        },
+      }));
+      return true;
+    },
+    [],
+  );
+
+  const unpinIkChain = useCallback((chainId: string) => {
+    setPinnedIkTargets((prev) => {
+      if (!(chainId in prev)) return prev;
+      const next = { ...prev };
+      delete next[chainId];
+      return next;
+    });
+  }, []);
+
+  const setPinKeepLevel = useCallback(
+    (chainId: string, keepEffectorLevel: boolean) => {
+      const s = stateRef.current;
+      if (!s.rig) return;
+      const chain = (s.rig.ikChains ?? []).find((c) => c.id === chainId);
+      let recapturedAngle: number | undefined;
+      if (keepEffectorLevel && chain) {
+        const currentEval =
+          s.mode === "pose" && s.activePose
+            ? evaluateScene(s.rig, { pose: s.activePose })
+            : s.mode === "animation" && s.activeAnimation
+              ? evaluateScene(s.rig, {
+                  animation: s.activeAnimation,
+                  time: s.currentTime,
+                })
+              : evaluateScene(s.rig);
+        const effEv = currentEval.nodes.get(chain.effectorId);
+        if (effEv) {
+          recapturedAngle = getNodeWorldAngle(effEv.worldMatrix);
+        }
+      }
+
+      setPinnedIkTargets((prev) => {
+        const existing = prev[chainId];
+        if (!existing) return prev;
+        return {
+          ...prev,
+          [chainId]: {
+            ...existing,
+            keepEffectorLevel,
+            initialEffectorWorldAngle:
+              recapturedAngle ?? existing.initialEffectorWorldAngle,
+          },
+        };
+      });
+    },
+    [],
+  );
+
+  const togglePinFeet = useCallback(() => {
+    const s = stateRef.current;
+    if (!s.rig || s.mode === "rig") return;
+    const enabledLegs = (s.rig.ikChains ?? []).filter(
+      (c) => c.enabled !== false && isLegIkChain(c),
+    );
+    if (enabledLegs.length === 0) return;
+
+    const allPinned = enabledLegs.every((c) => Boolean(s.pinnedIkTargets[c.id]));
+    if (allPinned) {
+      setPinnedIkTargets((prev) => {
+        const next = { ...prev };
+        for (const leg of enabledLegs) {
+          delete next[leg.id];
+        }
+        return next;
+      });
+      showToast("Unpinned feet");
+      return;
+    }
+
+    const currentEval =
+      s.mode === "pose" && s.activePose
+        ? evaluateScene(s.rig, { pose: s.activePose })
+        : s.mode === "animation" && s.activeAnimation
+          ? evaluateScene(s.rig, {
+              animation: s.activeAnimation,
+              time: s.currentTime,
+            })
+          : evaluateScene(s.rig);
+
+    setPinnedIkTargets((prev) => {
+      const next = { ...prev };
+      for (const leg of enabledLegs) {
+        const effEv = currentEval.nodes.get(leg.effectorId);
+        if (!effEv) continue;
+        const rawWorld = applyMatrixToPoint(effEv.worldMatrix, effEv.node.pivot);
+        next[leg.id] = {
+          targetWorld: {
+            x: roundNumber(rawWorld.x, 4),
+            y: roundNumber(rawWorld.y, 4),
+          },
+          keepEffectorLevel: true,
+          initialEffectorWorldAngle: getNodeWorldAngle(effEv.worldMatrix),
+        };
+      }
+      return next;
+    });
+    showToast("Feet pinned — drag body to crouch");
+  }, [showToast]);
+
+  const unpinAllIk = useCallback(() => {
+    setPinnedIkTargets({});
+  }, []);
+
+  const updatePinnedTargetWorld = useCallback(
+    (chainId: string, targetWorld: Point2D) => {
+      setPinnedIkTargets((prev) => {
+        const existing = prev[chainId];
+        if (!existing) return prev;
+        return {
+          ...prev,
+          [chainId]: {
+            ...existing,
+            targetWorld: {
+              x: roundNumber(targetWorld.x, 4),
+              y: roundNumber(targetWorld.y, 4),
+            },
+          },
+        };
+      });
+    },
+    [],
+  );
+
+  const shiftPinnedTargets = useCallback(
+    (movedNodeId: string, deltaWorld: Point2D) => {
+      const s = stateRef.current;
+      if (!s.rig) return;
+      if (
+        !Number.isFinite(deltaWorld.x) ||
+        !Number.isFinite(deltaWorld.y) ||
+        (Math.abs(deltaWorld.x) < 1e-6 && Math.abs(deltaWorld.y) < 1e-6)
+      ) {
+        return;
+      }
+      const rigRoot = s.rig.root;
+      const chains = s.rig.ikChains ?? [];
+      setPinnedIkTargets((prev) => {
+        const keys = Object.keys(prev);
+        if (keys.length === 0) return prev;
+        let changed = false;
+        const next: Record<string, PinnedIkTarget> = { ...prev };
+        for (const chainId of keys) {
+          const chain = chains.find((c) => c.id === chainId);
+          if (!chain) continue;
+          if (
+            chain.upperId === movedNodeId ||
+            isDescendant(rigRoot, movedNodeId, chain.upperId)
+          ) {
+            const pin = prev[chainId];
+            next[chainId] = {
+              ...pin,
+              targetWorld: {
+                x: roundNumber(pin.targetWorld.x + deltaWorld.x, 4),
+                y: roundNumber(pin.targetWorld.y + deltaWorld.y, 4),
+              },
+            };
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    },
+    [],
+  );
+
+  const toggleNodeTranslateUnlock = useCallback((nodeId: string) => {
+    setUnlockedTranslateNodes((prev) => {
+      const next = new Set(prev);
+      if (next.has(nodeId)) {
+        next.delete(nodeId);
+      } else {
+        next.add(nodeId);
+      }
+      return next;
+    });
+  }, []);
+
+  const setNodeTranslateLockAction = useCallback(
+    (nodeId: string, lockTranslate: boolean | null | undefined): boolean => {
+      const s = stateRef.current;
+      if (!s.rig || s.mode !== "rig") return false;
+      const res = setNodeTranslateLock(s.rig.root, nodeId, lockTranslate);
+      if (!res.ok) {
+        if (res.reason) showToast(res.reason);
+        return false;
+      }
+      if (res.root === s.rig.root) return true;
+      pushUndoSnapshot();
+      setRig((prev) => (prev ? { ...prev, root: res.root } : prev));
+      setRigDirty(true);
+      return true;
+    },
+    [pushUndoSnapshot, showToast],
   );
 
   const commitPenPath = useCallback(
@@ -2630,6 +3083,22 @@ export function useStudioStore() {
     onionSkinOptions,
     toggleOnionSkin,
     updateOnionSkinOptions,
+
+    // Transient pinned IK targets & pose joint translation locks (never persisted)
+    pinnedIkTargets,
+    unlockedTranslateNodes,
+    isEffectivelyTranslateLocked,
+    legIkChains,
+    areFeetPinned,
+    pinIkChain,
+    unpinIkChain,
+    setPinKeepLevel,
+    togglePinFeet,
+    unpinAllIk,
+    updatePinnedTargetWorld,
+    shiftPinnedTargets,
+    toggleNodeTranslateUnlock,
+    setNodeTranslateLockAction,
 
     // Pose Library & Symmetry Mirroring
     poseLibrary,

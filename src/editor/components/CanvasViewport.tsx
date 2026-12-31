@@ -15,6 +15,7 @@ import {
   Bone,
   Check,
   Crosshair,
+  Lock,
   Maximize2,
   Move,
   PenTool,
@@ -28,7 +29,10 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { evaluateScene } from "../../core/evaluate";
-import { clampRotationToConstraint } from "../../core/ik";
+import {
+  clampRotationToConstraint,
+  type PinnedIkTarget,
+} from "../../core/ik";
 import {
   IDENTITY_MATRIX,
   applyMatrixToPoint,
@@ -125,6 +129,8 @@ export interface CanvasViewportProps {
   tool: CanvasTool;
   showAllPivots: boolean;
   showBones: boolean;
+  pinnedIkTargets?: Record<string, PinnedIkTarget>;
+  isEffectivelyTranslateLocked?: (nodeId: string) => boolean;
   selectedNodeId: string | null;
   pathSelection: PathEditSelection | null;
   penDraft: PenDraftState | null;
@@ -137,6 +143,7 @@ export interface CanvasViewportProps {
     targetWorld: Point2D,
     recordUndo?: boolean,
   ) => boolean;
+  onShiftPinnedTargets?: (movedNodeId: string, deltaWorld: Point2D) => void;
   onSelectNode: (id: string | null) => void;
   onSelectPathAnchor: (sel: PathEditSelection | null) => void;
   onSetPenDraft: Dispatch<SetStateAction<PenDraftState | null>>;
@@ -146,7 +153,7 @@ export interface CanvasViewportProps {
   onUpdateTransform: (
     nodeId: string,
     patch: PartialTransform2D,
-    options?: { recordUndo?: boolean },
+    options?: { recordUndo?: boolean; suspendPins?: boolean },
   ) => void;
   onMovePivot: (
     nodeId: string,
@@ -178,11 +185,14 @@ type DragSession =
       nodeId: string;
       invParentWorld: Matrix2D;
       startParentPt: Point2D;
+      startWorld: Point2D;
+      lastWorld: Point2D;
       startX: number;
       startY: number;
       startClientX: number;
       startClientY: number;
       hasMoved: boolean;
+      usedShiftRigid: boolean;
     }
   | {
       kind: "rotate";
@@ -397,6 +407,8 @@ export function CanvasViewport({
   tool,
   showAllPivots,
   showBones,
+  pinnedIkTargets = {},
+  isEffectivelyTranslateLocked,
   selectedNodeId,
   pathSelection,
   penDraft,
@@ -405,6 +417,7 @@ export function CanvasViewport({
   onToggleShowAllPivots,
   onToggleShowBones,
   onApplyIkSolve,
+  onShiftPinnedTargets,
   onSelectNode,
   onSelectPathAnchor,
   onSetPenDraft,
@@ -428,8 +441,29 @@ export function CanvasViewport({
   const [spacePressed, setSpacePressed] = useState(false);
   const [shapeMenuOpen, setShapeMenuOpen] = useState(false);
   const [liveAngleReadout, setLiveAngleReadout] = useState<number | null>(null);
+  const [lockedJointHint, setLockedJointHint] = useState<string | null>(null);
+  const lockedHintTimerRef = useRef<number | null>(null);
   const dragRef = useRef<DragSession | null>(null);
   const userAdjustedViewportRef = useRef(false);
+
+  const showLockedJointHint = useCallback((message: string) => {
+    setLockedJointHint(message);
+    if (lockedHintTimerRef.current !== null) {
+      window.clearTimeout(lockedHintTimerRef.current);
+    }
+    lockedHintTimerRef.current = window.setTimeout(() => {
+      setLockedJointHint(null);
+      lockedHintTimerRef.current = null;
+    }, 2600);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (lockedHintTimerRef.current !== null) {
+        window.clearTimeout(lockedHintTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!shapeMenuOpen) return;
@@ -640,11 +674,14 @@ export function CanvasViewport({
       nodeId,
       invParentWorld,
       startParentPt,
+      startWorld,
+      lastWorld: startWorld,
       startX: evNode.localTransform.x,
       startY: evNode.localTransform.y,
       startClientX: e.clientX,
       startClientY: e.clientY,
       hasMoved: immediate,
+      usedShiftRigid: false,
     };
   };
 
@@ -748,6 +785,28 @@ export function CanvasViewport({
     };
     const worldPt = clientToWorld(e.clientX, e.clientY);
     onApplyIkSolve(chainId, worldPt, false);
+  };
+
+  const startSmartMoveOrLockedDrag = (
+    targetNodeId: string,
+    e: ReactPointerEvent<SVGElement>,
+    immediate: boolean,
+  ) => {
+    const isLocked =
+      mode !== "rig" && Boolean(isEffectivelyTranslateLocked?.(targetNodeId));
+    if (isLocked) {
+      const effectorChain = (rig?.ikChains ?? []).find(
+        (c) => c.enabled !== false && c.effectorId === targetNodeId,
+      );
+      if (effectorChain) {
+        startIkTargetDrag(effectorChain.id, e);
+        return;
+      }
+      showLockedJointHint("Joint locked to pivot — unlock in Inspector to move");
+      startRotateDragForNode(targetNodeId, e, immediate);
+      return;
+    }
+    startMoveDrag(targetNodeId, e, immediate);
   };
 
   // Edit Path mode derived state
@@ -1039,7 +1098,7 @@ export function CanvasViewport({
     onSelectNode(targetNodeId);
 
     if (tool === "move") {
-      startMoveDrag(targetNodeId, e, false);
+      startSmartMoveOrLockedDrag(targetNodeId, e, false);
     } else if (tool === "rotate") {
       startRotateDragForNode(targetNodeId, e, false);
     }
@@ -1255,16 +1314,22 @@ export function CanvasViewport({
         capturePointer(e.pointerId);
       }
 
+      session.lastWorld = curWorld;
       const curParent = applyMatrixToPoint(session.invParentWorld, curWorld);
       const dx = curParent.x - session.startParentPt.x;
       const dy = curParent.y - session.startParentPt.y;
+      const suspendPins =
+        e.shiftKey && mode !== "rig" && Object.keys(pinnedIkTargets).length > 0;
+      if (suspendPins) {
+        session.usedShiftRigid = true;
+      }
       onUpdateTransform(
         session.nodeId,
         {
           x: session.startX + dx,
           y: session.startY + dy,
         },
-        { recordUndo: false },
+        { recordUndo: false, suspendPins },
       );
       return;
     }
@@ -1354,7 +1419,19 @@ export function CanvasViewport({
   };
 
   const handlePointerUp = (e: ReactPointerEvent<SVGSVGElement>) => {
-    if (dragRef.current) {
+    const finished = dragRef.current;
+    if (finished) {
+      if (
+        finished.kind === "move" &&
+        finished.hasMoved &&
+        finished.usedShiftRigid &&
+        onShiftPinnedTargets
+      ) {
+        onShiftPinnedTargets(finished.nodeId, {
+          x: finished.lastWorld.x - finished.startWorld.x,
+          y: finished.lastWorld.y - finished.startWorld.y,
+        });
+      }
       dragRef.current = null;
       setLiveAngleReadout(null);
       releasePointer(e.pointerId);
@@ -1761,6 +1838,16 @@ export function CanvasViewport({
           role="status"
         >
           Cannot draw with Pen inside a group with zero scale.
+        </div>
+      )}
+      {lockedJointHint && (
+        <div
+          className="canvas-hint-banner canvas-hint-banner--lock"
+          role="status"
+          aria-live="polite"
+        >
+          <Lock size={12} />
+          <span>{lockedJointHint}</span>
         </div>
       )}
 
@@ -2251,6 +2338,71 @@ export function CanvasViewport({
               );
             })()}
 
+            {/* Pinned IK Target Badges (always visible in Pose/Anim when any chain is pinned) */}
+            {mode !== "rig" &&
+              evaluation &&
+              Object.keys(pinnedIkTargets).length > 0 && (
+                <g className="ik-pins-overlay">
+                  {Object.entries(pinnedIkTargets).map(([chainId, pin]) => {
+                    const chain = (rig.ikChains ?? []).find(
+                      (c) => c.id === chainId && c.enabled !== false,
+                    );
+                    if (!chain) return null;
+                    const pinR = 8.5 * invZoom;
+                    const { x, y } = pin.targetWorld;
+                    const tooltip = `${chain.name} — Pinned${pin.keepEffectorLevel ? " (Keep Flat)" : ""} · Drag to reposition`;
+                    return (
+                      <g
+                        key={`ik-pin-${chainId}`}
+                        data-ik-pin={chainId}
+                        transform={`translate(${x} ${y})`}
+                        className="ik-pin-badge"
+                        pointerEvents="auto"
+                        style={{ cursor: "grab" }}
+                        onPointerDown={(e) => startIkTargetDrag(chainId, e)}
+                      >
+                        <title>{tooltip}</title>
+                        {/* Enlarged hit target for comfortable drag */}
+                        <circle r={pinR * 1.9} fill="transparent" />
+                        {/* Outer emerald/cyan dashed anchor halo */}
+                        <circle
+                          r={pinR * 1.38}
+                          className="ik-pin-badge__halo"
+                          strokeWidth={1.6 * invZoom}
+                          strokeDasharray={`${3.2 * invZoom} ${2.2 * invZoom}`}
+                          pointerEvents="none"
+                        />
+                        {/* Solid anchor ring */}
+                        <circle
+                          r={pinR}
+                          className="ik-pin-badge__ring"
+                          strokeWidth={2.1 * invZoom}
+                        />
+                        {/* Crisp thumbtack / diamond anchor icon */}
+                        <polygon
+                          points={`0,${-pinR * 0.62} ${pinR * 0.55},0 0,${pinR * 0.62} ${-pinR * 0.55},0`}
+                          className="ik-pin-badge__diamond"
+                          pointerEvents="none"
+                        />
+                        {/* Ground-flat underline bar when keepEffectorLevel is active */}
+                        {pin.keepEffectorLevel && (
+                          <line
+                            x1={-pinR * 1.1}
+                            y1={pinR * 1.25}
+                            x2={pinR * 1.1}
+                            y2={pinR * 1.25}
+                            className="ik-pin-badge__level-bar"
+                            strokeWidth={2 * invZoom}
+                            strokeLinecap="round"
+                            pointerEvents="none"
+                          />
+                        )}
+                      </g>
+                    );
+                  })}
+                </g>
+              )}
+
             {/* Selected Node Gizmos */}
             {selectedEval &&
               selectedWorldPivot &&
@@ -2288,7 +2440,7 @@ export function CanvasViewport({
                       style={{ cursor: "move" }}
                       onPointerDown={(e) => {
                         e.stopPropagation();
-                        startMoveDrag(selectedEval.id, e);
+                        startSmartMoveOrLockedDrag(selectedEval.id, e, true);
                       }}
                     />
                   </g>

@@ -8,6 +8,7 @@ import {
 import { createDefaultShapeNode, findNodeById } from "../../src/core/tree";
 import type {
   AnimationDocument,
+  GroupNode,
   PoseDocument,
   RigDocument,
   ShapeNode,
@@ -770,6 +771,274 @@ describe("src/core/patch", () => {
     expect(
       applyRigPatches(patchedRig.document, [
         { kind: "remove-ik", chainId: "missing_ik" },
+      ]).ok,
+    ).toBe(false);
+  });
+
+  it("supports set-translate-lock on rig and move-with-pins on pose & animation", () => {
+    const rig: RigDocument = {
+      schemaVersion: "1.0",
+      type: "rig",
+      name: "Pinned Patch Rig",
+      canvas: { width: 400, height: 400, background: "transparent" },
+      root: {
+        id: "root",
+        name: "Root",
+        type: "group",
+        visible: true,
+        pivot: { x: 0, y: 0 },
+        transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+        children: [
+          {
+            id: "body_root",
+            name: "Body Root",
+            type: "group",
+            visible: true,
+            pivot: { x: 200, y: 200 },
+            transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+            children: [
+              {
+                id: "left_leg",
+                name: "Left Leg",
+                type: "group",
+                visible: true,
+                pivot: { x: 180, y: 240 },
+                transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+                children: [
+                  {
+                    id: "left_shin",
+                    name: "Left Shin",
+                    type: "group",
+                    visible: true,
+                    pivot: { x: 180, y: 300 },
+                    transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+                    children: [
+                      {
+                        id: "left_foot",
+                        name: "Left Foot",
+                        type: "group",
+                        visible: true,
+                        pivot: { x: 180, y: 360 },
+                        transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+                        children: [],
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                id: "marker_shape",
+                name: "Marker",
+                type: "shape",
+                visible: true,
+                pivot: { x: 200, y: 200 },
+                transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+                geometry: { kind: "circle", cx: 200, cy: 200, r: 10 },
+                style: { fill: "#fff", stroke: "none", strokeWidth: 0 },
+              },
+            ],
+          },
+        ],
+      },
+      ikChains: [
+        {
+          id: "left_leg_ik",
+          name: "Left Leg IK",
+          upperId: "left_leg",
+          lowerId: "left_shin",
+          effectorId: "left_foot",
+          bendDirection: -1,
+          enabled: true,
+        },
+        {
+          id: "disabled_ik",
+          name: "Disabled IK",
+          upperId: "left_leg",
+          lowerId: "left_shin",
+          effectorId: "left_foot",
+          bendDirection: -1,
+          enabled: false,
+        },
+      ],
+    };
+
+    // set-translate-lock true -> false -> null (pruning empty constraints)
+    const locked = applyRigPatches(rig, [
+      { kind: "set-translate-lock", nodeId: "left_leg", lockTranslate: true },
+    ]);
+    expect(locked.ok).toBe(true);
+    if (!locked.ok) return;
+    expect(
+      (findNodeById(locked.document.root, "left_leg") as GroupNode).constraints
+        ?.lockTranslate,
+    ).toBe(true);
+
+    const unlocked = applyRigPatches(locked.document, [
+      { kind: "set-translate-lock", nodeId: "left_leg", lockTranslate: false },
+    ]);
+    expect(unlocked.ok).toBe(true);
+    if (!unlocked.ok) return;
+    expect(
+      (findNodeById(unlocked.document.root, "left_leg") as GroupNode).constraints
+        ?.lockTranslate,
+    ).toBe(false);
+
+    const cleared = applyRigPatches(unlocked.document, [
+      { kind: "set-translate-lock", nodeId: "left_leg", lockTranslate: null },
+    ]);
+    expect(cleared.ok).toBe(true);
+    if (!cleared.ok) return;
+    expect(
+      (findNodeById(cleared.document.root, "left_leg") as GroupNode).constraints,
+    ).toBeUndefined();
+
+    // Reject shape node & missing node
+    expect(
+      applyRigPatches(rig, [
+        { kind: "set-translate-lock", nodeId: "marker_shape", lockTranslate: true },
+      ]).ok,
+    ).toBe(false);
+    expect(
+      applyRigPatches(rig, [
+        { kind: "set-translate-lock", nodeId: "unknown", lockTranslate: true },
+      ]).ok,
+    ).toBe(false);
+
+    // Pose move-with-pins with keepLevel=true
+    const poseRes = applyPosePatches(
+      {
+        schemaVersion: "1.0",
+        type: "pose",
+        name: "Crouch",
+        rig: "../rig.vstudio.json",
+        nodes: {},
+      },
+      [
+        {
+          kind: "move-with-pins",
+          rig,
+          nodeId: "body_root",
+          target: { x: 0, y: 24 },
+          pins: [{ chainId: "left_leg_ik" }],
+          keepLevel: true,
+        },
+      ],
+    );
+    expect(poseRes.ok).toBe(true);
+    if (!poseRes.ok) return;
+    expect(poseRes.document.nodes.body_root).toEqual({ x: 0, y: 24 });
+    expect(poseRes.document.nodes.left_leg.rotation).not.toBe(0);
+    expect(poseRes.document.nodes.left_shin.rotation).not.toBe(0);
+    expect(typeof poseRes.document.nodes.left_foot.rotation).toBe("number");
+
+    // Pose move-with-pins with explicit @wx,wy and keepLevel=false omits effector rotation
+    const poseExplicit = applyPosePatches(
+      {
+        schemaVersion: "1.0",
+        type: "pose",
+        name: "ExplicitPin",
+        rig: "../rig.vstudio.json",
+        nodes: {},
+      },
+      [
+        {
+          kind: "move-with-pins",
+          rig,
+          nodeId: "body_root",
+          target: { x: 5, y: 20 },
+          pins: [{ chainId: "left_leg_ik", targetWorld: { x: 180, y: 360 } }],
+          keepLevel: false,
+        },
+      ],
+    );
+    expect(poseExplicit.ok).toBe(true);
+    if (poseExplicit.ok) {
+      expect(poseExplicit.document.nodes.left_foot).toBeUndefined();
+    }
+
+    // Animation move-with-pins with easing
+    const animRes = applyAnimationPatches(
+      {
+        schemaVersion: "1.0",
+        type: "animation",
+        name: "CrouchAnim",
+        rig: "../rig.vstudio.json",
+        duration: 1,
+        fps: 24,
+        loop: false,
+        tracks: [],
+      },
+      [
+        {
+          kind: "move-with-pins",
+          rig,
+          nodeId: "body_root",
+          target: { x: 0, y: 20 },
+          pins: [{ chainId: "left_leg_ik" }],
+          keepLevel: true,
+          time: 0.28,
+          easing: "easeInOut",
+        },
+      ],
+    );
+    expect(animRes.ok).toBe(true);
+    if (animRes.ok) {
+      const propKeys = animRes.document.tracks.map(
+        (t) => `${t.nodeId}.${t.property}`,
+      );
+      expect(propKeys).toContain("body_root.x");
+      expect(propKeys).toContain("body_root.y");
+      expect(propKeys).toContain("left_leg.rotation");
+      expect(propKeys).toContain("left_shin.rotation");
+      expect(propKeys).toContain("left_foot.rotation");
+      for (const tr of animRes.document.tracks) {
+        expect(tr.keyframes[0].time).toBe(0.28);
+        expect(tr.keyframes[0].easing).toBe("easeInOut");
+      }
+    }
+
+    // Domain errors: unknown node, missing chain, disabled chain
+    const badPoseBase = {
+      schemaVersion: "1.0" as const,
+      type: "pose" as const,
+      name: "Err",
+      rig: "../rig.vstudio.json",
+      nodes: {},
+    };
+    expect(
+      applyPosePatches(badPoseBase, [
+        {
+          kind: "move-with-pins",
+          rig,
+          nodeId: "no_such_node",
+          target: { x: 0, y: 10 },
+          pins: [{ chainId: "left_leg_ik" }],
+          keepLevel: false,
+        },
+      ]).ok,
+    ).toBe(false);
+    expect(
+      applyPosePatches(badPoseBase, [
+        {
+          kind: "move-with-pins",
+          rig,
+          nodeId: "body_root",
+          target: { x: 0, y: 10 },
+          pins: [{ chainId: "missing_ik" }],
+          keepLevel: false,
+        },
+      ]).ok,
+    ).toBe(false);
+    expect(
+      applyPosePatches(badPoseBase, [
+        {
+          kind: "move-with-pins",
+          rig,
+          nodeId: "body_root",
+          target: { x: 0, y: 10 },
+          pins: [{ chainId: "disabled_ik" }],
+          keepLevel: false,
+        },
       ]).ok,
     ).toBe(false);
   });

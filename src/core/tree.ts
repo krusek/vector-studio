@@ -1250,6 +1250,59 @@ export function setNodeRotationConstraint(
 }
 
 /**
+ * Sets or clears `constraints.lockTranslate` on a `GroupNode`.
+ * - `true` / `false`: writes `constraints.lockTranslate`.
+ * - `null` / `undefined`: removes `constraints.lockTranslate` and prunes empty `constraints: {}`.
+ * Rejects missing nodes or `ShapeNode` targets with `{ ok: false, reason }`.
+ */
+export function setNodeTranslateLock(
+  root: GroupNode,
+  nodeId: string,
+  lockTranslate: boolean | null | undefined,
+): TreeMutationResult {
+  const target = findNodeById(root, nodeId);
+  if (!target) {
+    return { root, ok: false, reason: `Node "${nodeId}" not found.` };
+  }
+  if (target.type !== "group") {
+    return {
+      root,
+      ok: false,
+      reason: `Translate lock constraints can only be set on group nodes (got "${target.type}" for "${nodeId}").`,
+    };
+  }
+
+  if (lockTranslate === null || lockTranslate === undefined) {
+    const nextRoot = updateNode(root, nodeId, (node) => {
+      if (node.type !== "group" || node.constraints?.lockTranslate === undefined) {
+        return node;
+      }
+      const { lockTranslate: _removed, ...otherConstraints } = node.constraints;
+      if (Object.keys(otherConstraints).length === 0) {
+        const { constraints: _dropped, ...rest } = node;
+        return rest;
+      }
+      return { ...node, constraints: otherConstraints };
+    });
+    return { root: nextRoot, ok: true };
+  }
+
+  const nextRoot = updateNode(root, nodeId, (node) => {
+    if (node.type !== "group") {
+      return node;
+    }
+    return {
+      ...node,
+      constraints: {
+        ...(node.constraints ?? {}),
+        lockTranslate,
+      },
+    };
+  });
+  return { root: nextRoot, ok: true };
+}
+
+/**
  * Sets or clears `deformer` on a `path` `ShapeNode`.
  * Passing `null` or `undefined` clears `deformer`.
  */

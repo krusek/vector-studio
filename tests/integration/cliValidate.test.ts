@@ -730,4 +730,44 @@ describe("vstudio validate (integration)", () => {
     expect(charsOut.summary.errors).toBe(0);
     expect(charsOut.summary.warnings).toBe(0);
   });
+
+  it("reports INVALID_TRANSLATE_LOCK with exit 1 when constraints.lockTranslate is non-boolean", async () => {
+    const dir = await makeTempDir();
+    const badRig = path.join(dir, "bad-lock.vstudio.json");
+    await writeFile(
+      badRig,
+      JSON.stringify({
+        schemaVersion: "1.0",
+        type: "rig",
+        name: "BadLock",
+        canvas: { width: 200, height: 200, background: "transparent" },
+        root: {
+          id: "root",
+          name: "Root",
+          type: "group",
+          visible: true,
+          pivot: { x: 0, y: 0 },
+          transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+          children: [
+            {
+              id: "head",
+              name: "Head",
+              type: "group",
+              visible: true,
+              pivot: { x: 0, y: 0 },
+              transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+              constraints: { lockTranslate: "true" },
+              children: [],
+            },
+          ],
+        },
+      }),
+    );
+
+    const res = await runBin(["validate", badRig, "--json"]);
+    expect(res.exitCode).toBe(1);
+    const out = JSON.parse(res.stdout) as ValidateJsonOutput;
+    expect(out.ok).toBe(false);
+    expect(out.files[0].diagnostics.some((d) => d.code === "INVALID_TRANSLATE_LOCK")).toBe(true);
+  });
 });

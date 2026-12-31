@@ -5,6 +5,7 @@
   "rig": "../rig.vstudio.json",
   "nodes": {
     "body_root": {
+      "x": 0,
       "y": 24,
       "scaleX": 1.07,
       "scaleY": 0.92
@@ -18,28 +19,14 @@
       "rotation": 6
     },
     "head": {
-      "rotation": -6,
-      "y": 4
+      "y": 4,
+      "rotation": -6
     },
     "eyes": {
       "variant": "eyes_blink"
     },
     "mouth": {
       "variant": "mouth_smile"
-    },
-    "left_leg": {
-      "rotation": 24,
-      "y": -6
-    },
-    "left_foot": {
-      "rotation": -24
-    },
-    "right_leg": {
-      "rotation": -24,
-      "y": -6
-    },
-    "right_foot": {
-      "rotation": 24
     },
     "left_upper_arm": {
       "rotation": 34
@@ -61,6 +48,24 @@
     },
     "tail_tip": {
       "rotation": 24
+    },
+    "left_leg": {
+      "rotation": 48.9608
+    },
+    "left_shin": {
+      "rotation": -103.549
+    },
+    "left_foot": {
+      "rotation": 50.4129
+    },
+    "right_leg": {
+      "rotation": -48.9608
+    },
+    "right_shin": {
+      "rotation": 103.549
+    },
+    "right_foot": {
+      "rotation": -50.4129
     }
   }
 }

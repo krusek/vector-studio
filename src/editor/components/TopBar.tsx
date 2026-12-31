@@ -6,6 +6,7 @@ import {
   Download,
   FlipHorizontal2,
   Layers,
+  Pin,
   Plus,
   Redo2,
   Save,
@@ -31,6 +32,8 @@ export interface TopBarProps {
   hasActiveAnimation: boolean;
   poseLibrary: PoseLibraryItem[];
   showBones: boolean;
+  hasLegIkChains?: boolean;
+  areFeetPinned?: boolean;
   isDirty: boolean;
   dirtyFiles: string[];
   canUndo: boolean;
@@ -45,6 +48,7 @@ export interface TopBarProps {
   onSaveCurrentFrameAsPose: (name: string) => Promise<boolean>;
   onMirrorActivePoseOrFrame: () => boolean;
   onToggleShowBones: () => void;
+  onTogglePinFeet?: () => void;
   onUndo: () => void;
   onRedo: () => void;
   onSave: () => void;
@@ -70,6 +74,8 @@ export function TopBar({
   hasActiveAnimation,
   poseLibrary,
   showBones,
+  hasLegIkChains = false,
+  areFeetPinned = false,
   isDirty,
   dirtyFiles,
   canUndo,
@@ -84,6 +90,7 @@ export function TopBar({
   onSaveCurrentFrameAsPose,
   onMirrorActivePoseOrFrame,
   onToggleShowBones,
+  onTogglePinFeet,
   onUndo,
   onRedo,
   onSave,
@@ -331,6 +338,23 @@ export function TopBar({
             >
               <Bone size={13} />
             </button>
+
+            {mode !== "rig" && hasLegIkChains && onTogglePinFeet && (
+              <button
+                type="button"
+                className={`icon-btn icon-btn--sm ${areFeetPinned ? "is-active-pin" : ""}`}
+                onClick={onTogglePinFeet}
+                aria-pressed={areFeetPinned}
+                title={
+                  areFeetPinned
+                    ? "Unpin feet IK targets"
+                    : "Pin feet to floor (1-drag crouch)"
+                }
+                aria-label={areFeetPinned ? "Unpin feet" : "Pin feet"}
+              >
+                <Pin size={13} />
+              </button>
+            )}
 
             <button
               type="button"
@@ -610,6 +634,23 @@ export function TopBar({
             <span>Bones</span>
             <span className="onion-kbd">B</span>
           </button>
+
+          {mode !== "rig" && hasLegIkChains && onTogglePinFeet && (
+            <button
+              type="button"
+              className={`btn btn--sm ${areFeetPinned ? "btn--pin-active" : "btn--subtle"}`}
+              onClick={onTogglePinFeet}
+              aria-pressed={areFeetPinned}
+              title={
+                areFeetPinned
+                  ? "Unpin feet IK targets"
+                  : "Pin feet to floor (1-drag crouch & weight shift)"
+              }
+            >
+              <Pin size={13} />
+              <span>{areFeetPinned ? "Feet Pinned" : "Pin Feet"}</span>
+            </button>
+          )}
         </div>
 
         {creatingKind && (
