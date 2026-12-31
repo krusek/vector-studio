@@ -38,17 +38,19 @@ const SUBCOMMAND_HELP: Record<SubcommandName, string> = {
 
 Validate a single file, character folder, or workspace directory against
 Vector Studio v1.0 schemas, duplicate node IDs, swap-slot invariants,
-clipBy targets/cycles, relative rig paths, and orphaned nodeId/variant references.
+clipBy targets/cycles, rotation limits, IK chains, curve deformers,
+relative rig paths, and orphaned nodeId/variant references.
 
 Options:
-  --strict             Promote warnings (orphaned nodeIds, empty slots, invalid slot targets, orphaned variants, degenerate/inactive clip targets) to errors (exit 1)
+  --strict             Promote warnings (orphaned nodeIds, empty slots, invalid slot targets, orphaned variants, degenerate/inactive clip targets, degenerate IK bones, inactive deformer bones) to errors (exit 1)
   --json               Emit ValidateJsonOutput on stdout
   -h, --help           Show this help message
 `,
   inspect: `Usage: vstudio inspect <target> [--node <id>] [--full-geometry] [--json]
 
 Print a compact, token-efficient summary of a character folder, rig (with swap
-slots and variants), pose, or animation without dumping raw SVG path data.
+slots, variants, rotation limits, deformers, and IK chains), pose, or animation
+without dumping raw SVG path data.
 
 Options:
   --node <id>          Inspect a single rig node in detail (rig/character targets only)
@@ -98,17 +100,26 @@ Rig operations:
   --rename <nodeId> <newName>          Update node name
   --set-variant <nodeId>=<variantId>   Update activeVariant on a swap-slot group
   --set-clip <nodeId>=<shapeId|none>   Set or clear clipBy vector clip mask on a node
+  --set-rotation-limit <nodeId>=<min>,<max>|none
+                                       Set or clear joint rotation limits on a group node
+  --add-ik <id>:<upper>:<lower>:<effector>[:1|-1]
+                                       Add a 2-bone analytical IK chain (default bend: 1)
+  --remove-ik <id>                     Remove an IK chain by id
+  --set-deformer <shapeId>=<b1,b2,...>[:<falloff>]|none
+                                       Attach or clear a curve/bone LBS deformer on a path shape
   --set-path <nodeId>=<d>              Replace SVG path data on a path shape node (validated)
   --convert-to-path <nodeId>           Convert a primitive shape node to an equivalent path
   --add-shape <parent>:<kind>:<id>[:<k=v,...>]
                                        Add a shape (rect|circle|ellipse|polygon|line|path) under a group
-  --delete-node <nodeId>               Delete a non-root node/subtree (repairs slots & clipBy)
+  --delete-node <nodeId>               Delete a non-root node/subtree (repairs slots, clipBy, IK, deformers)
 
 Pose operations:
   --set-transform <nodeId> <k=v,...>   Upsert sparse transform override (including zIndex)
   --set-variant <nodeId>=<variantId>   Upsert swap-slot variant override
   --remove-node <nodeId>               Remove node override entry
   --mirror                             Mirror pose left↔right using referenced rig
+  --solve-ik <chainId>=<x>,<y> [--bend 1|-1]
+                                       Solve 2-bone IK to world target and write FK rotation overrides
 
 Animation operations:
   --set-keyframe node=<id>,prop=<p>,time=<t>,value=<v>[,easing=<e>]
@@ -117,7 +128,9 @@ Animation operations:
   --set-meta <k=v,...>                 Update duration, fps, loop
   --apply-pose <posePath>@<time>       Stamp a saved .pose.json into animation at <time> (repeatable)
   --mirror --time <seconds>            Mirror evaluated animation frame left↔right at <seconds>
-  --easing <e>                         Override numeric easing for preceding --apply-pose or --mirror
+  --solve-ik <chainId>=<x>,<y> [--bend 1|-1] --time <seconds>
+                                       Solve 2-bone IK at <seconds> and write FK rotation keyframes
+  --easing <e>                         Override numeric easing for preceding --apply-pose, --mirror, or --solve-ik
 
 Options:
   --dry-run            Validate and report changes without writing to disk

@@ -1,10 +1,12 @@
 import { z } from "zod";
+import { parseSvgPath } from "./path";
 import type {
   AnimationDocument,
   GroupNode,
   PoseDocument,
   RigDocument,
   RigNode,
+  ShapeNode,
   ValidationIssue,
   ValidationResult,
 } from "./types";
@@ -120,12 +122,48 @@ const BaseNodeFields = {
   clipBy: z.string().min(1, "clipBy must be a non-empty node id").optional(),
 };
 
+export const RotationConstraintSchema = z
+  .object({
+    min: finiteNumber,
+    max: finiteNumber,
+  })
+  .passthrough();
+
+export const NodeConstraintsSchema = z
+  .object({
+    rotation: RotationConstraintSchema.optional(),
+  })
+  .passthrough();
+
+export const IkBendDirectionSchema = z.union([z.literal(1), z.literal(-1)]);
+
+export const IkChainSchema = z
+  .object({
+    id: z.string().min(1, "IK chain id must be a non-empty string"),
+    name: z.string().min(1, "IK chain name must be a non-empty string"),
+    upperId: z.string().min(1, "IK chain upperId must be a non-empty string"),
+    lowerId: z.string().min(1, "IK chain lowerId must be a non-empty string"),
+    effectorId: z.string().min(1, "IK chain effectorId must be a non-empty string"),
+    bendDirection: IkBendDirectionSchema,
+    enabled: z.boolean().optional(),
+  })
+  .passthrough();
+
+export const CurveDeformerSchema = z
+  .object({
+    type: z.literal("curve"),
+    boneIds: z.array(z.string().min(1)),
+    falloff: finiteNumber.optional(),
+  })
+  .passthrough();
+
 export const ShapeNodeSchema = z
   .object({
     ...BaseNodeFields,
     type: z.literal("shape"),
     geometry: ShapeGeometrySchema,
     style: StyleSchema.default({ fill: "none", stroke: "none", strokeWidth: 0 }),
+    deformer: CurveDeformerSchema.optional(),
   })
   .passthrough();
 
@@ -145,6 +183,7 @@ export const GroupNodeSchema: z.ZodType<GroupNode, z.ZodTypeDef, unknown> =
           .string()
           .min(1, "activeVariant must be a non-empty string")
           .optional(),
+        constraints: NodeConstraintsSchema.optional(),
       })
       .passthrough(),
   );
@@ -164,18 +203,23 @@ export const RigDocumentSchema = z
     name: z.string().min(1),
     canvas: CanvasConfigSchema,
     root: GroupNodeSchema,
+    ikChains: z.array(IkChainSchema).optional(),
   })
   .passthrough()
   .superRefine((doc, ctx) => {
     const seen = new Map<string, (string | number)[]>();
     const nodeById = new Map<string, RigNode>();
+    const parentById = new Map<string, string | null>();
     const ancestorsById = new Map<string, Set<string>>();
     const clippedEntries: Array<{ node: RigNode; path: (string | number)[] }> =
+      [];
+    const deformedEntries: Array<{ node: ShapeNode; path: (string | number)[] }> =
       [];
 
     const walk = (
       node: RigNode,
       path: (string | number)[],
+      parentId: string | null,
       ancestors: Set<string>,
     ) => {
       const existing = seen.get(node.id);
@@ -188,6 +232,7 @@ export const RigDocumentSchema = z
       } else {
         seen.set(node.id, path);
         nodeById.set(node.id, node);
+        parentById.set(node.id, parentId);
         ancestorsById.set(node.id, new Set(ancestors));
       }
 
@@ -195,7 +240,22 @@ export const RigDocumentSchema = z
         clippedEntries.push({ node, path });
       }
 
+      if (node.type === "shape" && node.deformer !== undefined) {
+        deformedEntries.push({ node, path });
+      }
+
       if (node.type === "group") {
+        if (node.constraints?.rotation !== undefined) {
+          const { min, max } = node.constraints.rotation;
+          if (min > max) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: [...path, "constraints", "rotation"],
+              message: `[INVALID_ROTATION_LIMIT] Rotation constraint on group "${node.id}" has min (${min}) > max (${max}).`,
+            });
+          }
+        }
+
         if (node.activeVariant !== undefined && node.slot !== true) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
@@ -216,12 +276,12 @@ export const RigDocumentSchema = z
         const nextAncestors = new Set(ancestors);
         nextAncestors.add(node.id);
         node.children.forEach((child, index) => {
-          walk(child, [...path, "children", index], nextAncestors);
+          walk(child, [...path, "children", index], node.id, nextAncestors);
         });
       }
     };
 
-    walk(doc.root, ["root"], new Set<string>());
+    walk(doc.root, ["root"], null, new Set<string>());
 
     for (const { node, path } of clippedEntries) {
       const targetId = node.clipBy!;
@@ -260,6 +320,153 @@ export const RigDocumentSchema = z
           message: `[CLIP_CYCLE] clipBy "${targetId}" on node "${node.id}" creates a clipping cycle because "${targetId}" is a descendant of "${node.id}".`,
         });
       }
+    }
+
+    // Validate curve deformers
+    for (const { node, path } of deformedEntries) {
+      const deformer = node.deformer!;
+      if (node.geometry.kind !== "path") {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [...path, "deformer"],
+          message: `[INVALID_DEFORMER_TARGET] Deformer on shape "${node.id}" is only supported on "path" shapes (got "${node.geometry.kind}").`,
+        });
+      } else {
+        const parsed = parseSvgPath(node.geometry.d);
+        if (!parsed.ok) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [...path, "geometry", "d"],
+            message: `[INVALID_PATH_DATA] Deformed path shape "${node.id}" has invalid SVG path data: ${parsed.error}`,
+          });
+        }
+      }
+
+      if (
+        deformer.falloff !== undefined &&
+        (!Number.isFinite(deformer.falloff) || deformer.falloff <= 0)
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [...path, "deformer", "falloff"],
+          message: `[INVALID_DEFORMER_FALLOFF] Deformer falloff on shape "${node.id}" must be a positive finite number (got ${deformer.falloff}).`,
+        });
+      }
+
+      if (deformer.boneIds.length < 2) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [...path, "deformer", "boneIds"],
+          message: `[INVALID_DEFORMER_BONE] Deformer on shape "${node.id}" requires at least 2 boneIds (got ${deformer.boneIds.length}).`,
+        });
+      }
+
+      const seenBones = new Set<string>();
+      deformer.boneIds.forEach((boneId, idx) => {
+        if (seenBones.has(boneId)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [...path, "deformer", "boneIds", idx],
+            message: `[INVALID_DEFORMER_BONE] Deformer on shape "${node.id}" contains duplicate boneId "${boneId}".`,
+          });
+          return;
+        }
+        seenBones.add(boneId);
+
+        const boneNode = nodeById.get(boneId);
+        if (!boneNode) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [...path, "deformer", "boneIds", idx],
+            message: `[INVALID_DEFORMER_BONE] Deformer boneId "${boneId}" on shape "${node.id}" does not match any node in rig.`,
+          });
+        } else if (boneNode.type !== "group") {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [...path, "deformer", "boneIds", idx],
+            message: `[INVALID_DEFORMER_BONE] Deformer boneId "${boneId}" on shape "${node.id}" must reference a group node (got "${boneNode.type}").`,
+          });
+        }
+      });
+    }
+
+    // Validate 2-bone IK chains
+    if (doc.ikChains !== undefined) {
+      const seenChainIds = new Set<string>();
+      doc.ikChains.forEach((chain, index) => {
+        if (seenChainIds.has(chain.id)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["ikChains", index, "id"],
+            message: `[DUPLICATE_IK_CHAIN_ID] Duplicate IK chain id "${chain.id}".`,
+          });
+        } else {
+          seenChainIds.add(chain.id);
+        }
+
+        const { upperId, lowerId, effectorId } = chain;
+        if (
+          upperId === lowerId ||
+          lowerId === effectorId ||
+          upperId === effectorId
+        ) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["ikChains", index],
+            message: `[INVALID_IK_CHAIN] IK chain "${chain.id}" must reference 3 distinct group nodes (got upperId="${upperId}", lowerId="${lowerId}", effectorId="${effectorId}").`,
+          });
+          return;
+        }
+
+        const upper = nodeById.get(upperId);
+        const lower = nodeById.get(lowerId);
+        const effector = nodeById.get(effectorId);
+
+        if (!upper || upper.type !== "group") {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["ikChains", index, "upperId"],
+            message: `[INVALID_IK_CHAIN] IK chain "${chain.id}" upperId "${upperId}" must reference an existing group node.`,
+          });
+        }
+        if (!lower || lower.type !== "group") {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["ikChains", index, "lowerId"],
+            message: `[INVALID_IK_CHAIN] IK chain "${chain.id}" lowerId "${lowerId}" must reference an existing group node.`,
+          });
+        }
+        if (!effector || effector.type !== "group") {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["ikChains", index, "effectorId"],
+            message: `[INVALID_IK_CHAIN] IK chain "${chain.id}" effectorId "${effectorId}" must reference an existing group node.`,
+          });
+        }
+
+        if (
+          upper?.type === "group" &&
+          lower?.type === "group" &&
+          parentById.get(lowerId) !== upperId
+        ) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["ikChains", index, "lowerId"],
+            message: `[INVALID_IK_CHAIN] IK chain "${chain.id}" lowerId "${lowerId}" must be a direct child of upperId "${upperId}".`,
+          });
+        }
+        if (
+          lower?.type === "group" &&
+          effector?.type === "group" &&
+          parentById.get(effectorId) !== lowerId
+        ) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["ikChains", index, "effectorId"],
+            message: `[INVALID_IK_CHAIN] IK chain "${chain.id}" effectorId "${effectorId}" must be a direct child of lowerId "${lowerId}".`,
+          });
+        }
+      });
     }
   });
 

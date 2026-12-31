@@ -1,27 +1,41 @@
 import { describe, expect, it } from "vitest";
 import { applyMatrixToPoint, composeLocalMatrix, multiplyMatrices } from "../../src/core/math";
 import {
+  addIkChain,
   addNode,
   collectNodeIds,
   createDefaultShapeNode,
   deleteNode,
   findNodeById,
   findParentOf,
+  flipIkChainBend,
   generateUniqueId,
   groupNodes,
   isDescendant,
   listValidClipTargets,
   moveNodePivot,
+  removeIkChain,
   reorderNode,
   reparentNode,
   sanitizeClipReferences,
+  sanitizeDeformerReferences,
+  sanitizeIkChains,
   setActiveVariant,
   setGroupSlot,
   setNodeClipBy,
+  setNodeRotationConstraint,
+  setShapeDeformer,
+  toggleIkChain,
   ungroupNode,
+  upsertIkChain,
   type ShapeKind,
 } from "../../src/core/tree";
-import { DEFAULT_TRANSFORM, type GroupNode, type ShapeNode } from "../../src/core/types";
+import {
+  DEFAULT_TRANSFORM,
+  type GroupNode,
+  type RigDocument,
+  type ShapeNode,
+} from "../../src/core/types";
 
 function makeShape(id: string, x = 0, y = 0, rotation = 0): ShapeNode {
   return {
@@ -458,6 +472,214 @@ describe("immutable rig tree helpers", () => {
       pivot: { x: 0, y: 0 },
     });
     expect(explicitPivot.pivot).toEqual({ x: 0, y: 0 });
+  });
+
+  it("sanitizes deformer references on deleteNode/ungroupNode and prunes broken IK chains via sanitizeIkChains", () => {
+    const root: GroupNode = {
+      id: "root",
+      name: "Root",
+      type: "group",
+      visible: true,
+      pivot: { x: 0, y: 0 },
+      transform: { ...DEFAULT_TRANSFORM },
+      children: [
+        {
+          id: "upper",
+          name: "Upper",
+          type: "group",
+          visible: true,
+          pivot: { x: 0, y: 0 },
+          transform: { ...DEFAULT_TRANSFORM },
+          children: [
+            {
+              id: "lower",
+              name: "Lower",
+              type: "group",
+              visible: true,
+              pivot: { x: 0, y: 50 },
+              transform: { ...DEFAULT_TRANSFORM },
+              children: [
+                {
+                  id: "hand",
+                  name: "Hand",
+                  type: "group",
+                  visible: true,
+                  pivot: { x: 0, y: 100 },
+                  transform: { ...DEFAULT_TRANSFORM },
+                  children: [],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          id: "sleeve_3",
+          name: "Sleeve 3",
+          type: "shape",
+          visible: true,
+          pivot: { x: 0, y: 50 },
+          transform: { ...DEFAULT_TRANSFORM },
+          geometry: { kind: "path", d: "M 0 0 L 0 100" },
+          style: { fill: "none", stroke: "#000", strokeWidth: 4 },
+          deformer: { type: "curve", boneIds: ["upper", "lower", "hand"] },
+        },
+        {
+          id: "sleeve_2",
+          name: "Sleeve 2",
+          type: "shape",
+          visible: true,
+          pivot: { x: 0, y: 25 },
+          transform: { ...DEFAULT_TRANSFORM },
+          geometry: { kind: "path", d: "M 0 0 L 0 50" },
+          style: { fill: "none", stroke: "#000", strokeWidth: 4 },
+          deformer: { type: "curve", boneIds: ["lower", "hand"] },
+        },
+      ],
+    };
+
+    const chains = [
+      {
+        id: "arm_ik",
+        name: "Arm IK",
+        upperId: "upper",
+        lowerId: "lower",
+        effectorId: "hand",
+        bendDirection: 1 as const,
+      },
+    ];
+
+    expect(sanitizeIkChains(root, chains)).toHaveLength(1);
+
+    // Deleting hand removes it from sleeve_3 (2 bones remain) and drops deformer on sleeve_2 (< 2 remain)
+    const afterDelete = deleteNode(root, "hand");
+    const s3 = findNodeById(afterDelete, "sleeve_3") as ShapeNode;
+    const s2 = findNodeById(afterDelete, "sleeve_2") as ShapeNode;
+    expect(s3.deformer?.boneIds).toEqual(["upper", "lower"]);
+    expect(s2.deformer).toBeUndefined();
+    expect(sanitizeIkChains(afterDelete, chains)).toBeUndefined();
+
+    // Ungrouping lower removes lower from sleeve_3 (upper, hand remain) and drops deformer on sleeve_2
+    const afterUngroup = ungroupNode(root, "lower");
+    const s3u = findNodeById(afterUngroup, "sleeve_3") as ShapeNode;
+    const s2u = findNodeById(afterUngroup, "sleeve_2") as ShapeNode;
+    expect(s3u.deformer?.boneIds).toEqual(["upper", "hand"]);
+    expect(s2u.deformer).toBeUndefined();
+    expect(sanitizeIkChains(afterUngroup, chains)).toBeUndefined();
+
+    // Reparenting hand directly under root breaks upper -> lower -> hand ancestry
+    const reparented = reparentNode(root, "hand", "root");
+    expect(reparented.ok).toBe(true);
+    expect(sanitizeIkChains(reparented.root, chains)).toBeUndefined();
+    expect(sanitizeDeformerReferences(reparented.root)).toBeDefined();
+  });
+
+  it("mutates rotation constraints, curve deformers, and IK chains with validation", () => {
+    const rig: RigDocument = {
+      schemaVersion: "1.0",
+      type: "rig",
+      name: "Mutator Rig",
+      canvas: { width: 200, height: 200, background: "transparent" },
+      root: {
+        id: "root",
+        name: "Root",
+        type: "group",
+        visible: true,
+        pivot: { x: 0, y: 0 },
+        transform: { ...DEFAULT_TRANSFORM },
+        children: [
+          {
+            id: "upper",
+            name: "Upper",
+            type: "group",
+            visible: true,
+            pivot: { x: 0, y: 0 },
+            transform: { ...DEFAULT_TRANSFORM },
+            children: [
+              {
+                id: "lower",
+                name: "Lower",
+                type: "group",
+                visible: true,
+                pivot: { x: 0, y: 40 },
+                transform: { ...DEFAULT_TRANSFORM },
+                children: [
+                  {
+                    id: "hand",
+                    name: "Hand",
+                    type: "group",
+                    visible: true,
+                    pivot: { x: 0, y: 80 },
+                    transform: { ...DEFAULT_TRANSFORM },
+                    children: [],
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            id: "ribbon",
+            name: "Ribbon",
+            type: "shape",
+            visible: true,
+            pivot: { x: 0, y: 40 },
+            transform: { ...DEFAULT_TRANSFORM },
+            geometry: { kind: "path", d: "M 0 0 L 0 80" },
+            style: { fill: "none", stroke: "#000", strokeWidth: 3 },
+          },
+        ],
+      },
+    };
+
+    // Rotation constraint set, reject invalid, clear
+    const setLim = setNodeRotationConstraint(rig.root, "lower", { min: -45, max: 145 });
+    expect(setLim.ok).toBe(true);
+    expect((findNodeById(setLim.root, "lower") as GroupNode).constraints?.rotation).toEqual({
+      min: -45,
+      max: 145,
+    });
+    expect(setNodeRotationConstraint(rig.root, "lower", { min: 50, max: 10 }).ok).toBe(false);
+    expect(setNodeRotationConstraint(rig.root, "ribbon", { min: 0, max: 10 }).ok).toBe(false);
+    const clearedLim = setNodeRotationConstraint(setLim.root, "lower", null);
+    expect((findNodeById(clearedLim.root, "lower") as GroupNode).constraints).toBeUndefined();
+
+    // Curve deformer set, reject invalid, clear
+    const setDef = setShapeDeformer(rig.root, "ribbon", {
+      type: "curve",
+      boneIds: ["upper", "lower"],
+      falloff: 1.2,
+    });
+    expect(setDef.ok).toBe(true);
+    expect((findNodeById(setDef.root, "ribbon") as ShapeNode).deformer).toEqual({
+      type: "curve",
+      boneIds: ["upper", "lower"],
+      falloff: 1.2,
+    });
+    expect(setShapeDeformer(rig.root, "ribbon", { type: "curve", boneIds: ["upper"] }).ok).toBe(false);
+    const clearedDef = setShapeDeformer(setDef.root, "ribbon", null);
+    expect((findNodeById(clearedDef.root, "ribbon") as ShapeNode).deformer).toBeUndefined();
+
+    // IK chain add, duplicate reject, upsert, flip, toggle, remove
+    const chain = {
+      id: "arm_ik",
+      name: "Arm IK",
+      upperId: "upper",
+      lowerId: "lower",
+      effectorId: "hand",
+      bendDirection: 1 as const,
+    };
+    const added = addIkChain(rig, chain);
+    expect(added.ok).toBe(true);
+    expect(addIkChain(added.rig, chain).ok).toBe(false);
+    const upserted = upsertIkChain(added.rig, { ...chain, name: "Updated Arm IK" });
+    expect(upserted.ok).toBe(true);
+    expect(upserted.rig.ikChains?.[0].name).toBe("Updated Arm IK");
+    const flipped = flipIkChainBend(upserted.rig, "arm_ik");
+    expect(flipped.rig.ikChains?.[0].bendDirection).toBe(-1);
+    const toggled = toggleIkChain(flipped.rig, "arm_ik");
+    expect(toggled.rig.ikChains?.[0].enabled).toBe(false);
+    const removed = removeIkChain(toggled.rig, "arm_ik");
+    expect(removed.ok).toBe(true);
+    expect(removed.rig.ikChains).toBeUndefined();
   });
 });
 

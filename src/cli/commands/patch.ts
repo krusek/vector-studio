@@ -561,6 +561,47 @@ function toRigOps(ops: RawPatchOp[]): {
           nodeId: op.nodeId,
         });
         break;
+      case "set-rotation-limit":
+        rigOps.push({
+          kind: "set-rotation-limit",
+          nodeId: op.nodeId,
+          limit: op.limit,
+        });
+        break;
+      case "add-ik":
+        rigOps.push({
+          kind: "add-ik",
+          chain: {
+            id: op.id,
+            name: op.id,
+            upperId: op.upperId,
+            lowerId: op.lowerId,
+            effectorId: op.effectorId,
+            bendDirection: op.bendDirection,
+            enabled: true,
+          },
+        });
+        break;
+      case "remove-ik":
+        rigOps.push({
+          kind: "remove-ik",
+          chainId: op.chainId,
+        });
+        break;
+      case "set-deformer":
+        rigOps.push({
+          kind: "set-deformer",
+          nodeId: op.nodeId,
+          deformer:
+            op.boneIds === null
+              ? null
+              : {
+                  type: "curve",
+                  boneIds: op.boneIds,
+                  ...(op.falloff !== undefined ? { falloff: op.falloff } : {}),
+                },
+        });
+        break;
       default:
         throw new CliError(
           EXIT_USAGE_ERROR,
@@ -592,6 +633,20 @@ function validatePoseOpsCompatibility(ops: RawPatchOp[]): void {
           throw new CliError(
             EXIT_USAGE_ERROR,
             "--easing cannot be used with --mirror on pose files.",
+          );
+        }
+        break;
+      case "solve-ik":
+        if (op.time !== undefined) {
+          throw new CliError(
+            EXIT_USAGE_ERROR,
+            "--time cannot be used with --solve-ik on pose files.",
+          );
+        }
+        if (op.easing !== undefined) {
+          throw new CliError(
+            EXIT_USAGE_ERROR,
+            "--easing cannot be used with --solve-ik on pose files.",
           );
         }
         break;
@@ -635,6 +690,19 @@ function toPoseOps(
           kind: "mirror",
           rig: referencedRig,
         };
+      case "solve-ik":
+        if (!referencedRig) {
+          throw new Error("Referenced rig required for --solve-ik on pose.");
+        }
+        return {
+          kind: "solve-ik",
+          rig: referencedRig,
+          chainId: op.chainId,
+          target: op.target,
+          ...(op.bendDirection !== undefined
+            ? { bendDirection: op.bendDirection }
+            : {}),
+        };
       default:
         throw new CliError(
           EXIT_USAGE_ERROR,
@@ -657,6 +725,14 @@ function validateAnimationOpsCompatibility(ops: RawPatchOp[]): void {
           throw new CliError(
             EXIT_USAGE_ERROR,
             "--mirror on animation files requires --time <seconds>.",
+          );
+        }
+        break;
+      case "solve-ik":
+        if (op.time === undefined) {
+          throw new CliError(
+            EXIT_USAGE_ERROR,
+            "--solve-ik on animation files requires --time <seconds>.",
           );
         }
         break;
@@ -815,6 +891,28 @@ function toAnimationOps(
           rig: referencedRig,
           time: op.time,
           easing: op.easing,
+        };
+      }
+      case "solve-ik": {
+        if (op.time === undefined) {
+          throw new CliError(
+            EXIT_USAGE_ERROR,
+            "--solve-ik on animation files requires --time <seconds>.",
+          );
+        }
+        if (!referencedRig) {
+          throw new Error("Referenced rig required for --solve-ik on animation.");
+        }
+        return {
+          kind: "solve-ik",
+          rig: referencedRig,
+          chainId: op.chainId,
+          target: op.target,
+          time: op.time,
+          ...(op.bendDirection !== undefined
+            ? { bendDirection: op.bendDirection }
+            : {}),
+          ...(op.easing !== undefined ? { easing: op.easing } : {}),
         };
       }
       default:
@@ -1074,7 +1172,9 @@ export async function runPatchCommand(
       );
     }
 
-    const needsRig = args.ops.some((op) => op.kind === "mirror");
+    const needsRig = args.ops.some(
+      (op) => op.kind === "mirror" || op.kind === "solve-ik",
+    );
     let referencedRig: import("../../core/types").RigDocument | null = null;
     if (needsRig) {
       const loadedRig = await loadReferencedRigDocument(
@@ -1213,7 +1313,10 @@ export async function runPatchCommand(
   }
 
   const needsRig = args.ops.some(
-    (op) => op.kind === "apply-pose" || op.kind === "mirror",
+    (op) =>
+      op.kind === "apply-pose" ||
+      op.kind === "mirror" ||
+      op.kind === "solve-ik",
   );
   let referencedRig: import("../../core/types").RigDocument | null = null;
   if (needsRig) {

@@ -609,4 +609,192 @@ describe("schema validation & serialization", () => {
       expect(cycleMsgs).toHaveLength(2);
     }
   });
+
+  it("validates constraints.rotation, ikChains, and curve deformers and emits all 7 new bracketed error codes", () => {
+    const makeRigWithLimb = (): RigDocument => ({
+      schemaVersion: "1.0",
+      type: "rig",
+      name: "IK & Deformer Rig",
+      canvas: { width: 400, height: 400, background: "transparent" },
+      root: {
+        id: "root",
+        name: "Root",
+        type: "group",
+        visible: true,
+        pivot: { x: 0, y: 0 },
+        transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+        children: [
+          {
+            id: "upper",
+            name: "Upper",
+            type: "group",
+            visible: true,
+            pivot: { x: 100, y: 100 },
+            transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+            children: [
+              {
+                id: "lower",
+                name: "Lower",
+                type: "group",
+                visible: true,
+                pivot: { x: 100, y: 150 },
+                transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+                constraints: { rotation: { min: -45, max: 145 } },
+                children: [
+                  {
+                    id: "hand",
+                    name: "Hand",
+                    type: "group",
+                    visible: true,
+                    pivot: { x: 100, y: 200 },
+                    transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+                    children: [],
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            id: "sleeve_path",
+            name: "Sleeve",
+            type: "shape",
+            visible: true,
+            pivot: { x: 100, y: 150 },
+            transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+            geometry: { kind: "path", d: "M 100 100 L 100 200" },
+            style: { fill: "none", stroke: "#000", strokeWidth: 4 },
+            deformer: {
+              type: "curve",
+              boneIds: ["upper", "lower", "hand"],
+              falloff: 1.0,
+            },
+          },
+          {
+            id: "box_rect",
+            name: "Box",
+            type: "shape",
+            visible: true,
+            pivot: { x: 0, y: 0 },
+            transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+            geometry: { kind: "rect", x: 0, y: 0, width: 20, height: 20 },
+            style: { fill: "#fff", stroke: "none", strokeWidth: 0 },
+          },
+        ],
+      },
+      ikChains: [
+        {
+          id: "arm_ik",
+          name: "Arm IK",
+          upperId: "upper",
+          lowerId: "lower",
+          effectorId: "hand",
+          bendDirection: 1,
+          enabled: true,
+        },
+      ],
+    });
+
+    // Valid rig passes
+    expect(validateRig(makeRigWithLimb()).ok).toBe(true);
+
+    // 1. [INVALID_ROTATION_LIMIT] min > max
+    const badLimit = makeRigWithLimb();
+    const upperGroup = badLimit.root.children[0];
+    if (upperGroup.type === "group" && upperGroup.children[0].type === "group") {
+      upperGroup.children[0].constraints = { rotation: { min: 90, max: 10 } };
+    }
+    const r1 = validateRig(badLimit);
+    expect(r1.ok).toBe(false);
+    if (!r1.ok) {
+      expect(r1.errors.some((e) => e.message.includes("[INVALID_ROTATION_LIMIT]"))).toBe(true);
+    }
+
+    // 2. [DUPLICATE_IK_CHAIN_ID]
+    const dupIk = makeRigWithLimb();
+    dupIk.ikChains!.push({ ...dupIk.ikChains![0] });
+    const r2 = validateRig(dupIk);
+    expect(r2.ok).toBe(false);
+    if (!r2.ok) {
+      expect(r2.errors.some((e) => e.message.includes("[DUPLICATE_IK_CHAIN_ID]"))).toBe(true);
+    }
+
+    // 3. [INVALID_IK_CHAIN] broken ancestry
+    const badIk = makeRigWithLimb();
+    badIk.ikChains![0].effectorId = "upper";
+    const r3 = validateRig(badIk);
+    expect(r3.ok).toBe(false);
+    if (!r3.ok) {
+      expect(r3.errors.some((e) => e.message.includes("[INVALID_IK_CHAIN]"))).toBe(true);
+    }
+
+    // 4. [INVALID_DEFORMER_TARGET] non-path shape
+    const badDeformTarget = makeRigWithLimb();
+    const rectShape = badDeformTarget.root.children[2];
+    if (rectShape.type === "shape") {
+      rectShape.deformer = { type: "curve", boneIds: ["upper", "lower"] };
+    }
+    const r4 = validateRig(badDeformTarget);
+    expect(r4.ok).toBe(false);
+    if (!r4.ok) {
+      expect(r4.errors.some((e) => e.message.includes("[INVALID_DEFORMER_TARGET]"))).toBe(true);
+    }
+
+    // 5. [INVALID_DEFORMER_BONE] < 2 bones, duplicate, missing, or non-group
+    const badDeformBones = makeRigWithLimb();
+    const pathShape = badDeformBones.root.children[1];
+    if (pathShape.type === "shape") {
+      pathShape.deformer = { type: "curve", boneIds: ["upper"] };
+    }
+    const r5 = validateRig(badDeformBones);
+    expect(r5.ok).toBe(false);
+    if (!r5.ok) {
+      expect(r5.errors.some((e) => e.message.includes("[INVALID_DEFORMER_BONE]"))).toBe(true);
+    }
+
+    const dupBone = makeRigWithLimb();
+    if (dupBone.root.children[1].type === "shape") {
+      dupBone.root.children[1].deformer = { type: "curve", boneIds: ["upper", "upper"] };
+    }
+    const r5b = validateRig(dupBone);
+    expect(r5b.ok).toBe(false);
+    if (!r5b.ok) {
+      expect(r5b.errors.some((e) => e.message.includes("[INVALID_DEFORMER_BONE]"))).toBe(true);
+    }
+
+    const shapeBone = makeRigWithLimb();
+    if (shapeBone.root.children[1].type === "shape") {
+      shapeBone.root.children[1].deformer = { type: "curve", boneIds: ["upper", "box_rect"] };
+    }
+    const r5c = validateRig(shapeBone);
+    expect(r5c.ok).toBe(false);
+    if (!r5c.ok) {
+      expect(r5c.errors.some((e) => e.message.includes("[INVALID_DEFORMER_BONE]"))).toBe(true);
+    }
+
+    // 6. [INVALID_DEFORMER_FALLOFF] <= 0
+    const badFalloff = makeRigWithLimb();
+    if (badFalloff.root.children[1].type === "shape") {
+      badFalloff.root.children[1].deformer = {
+        type: "curve",
+        boneIds: ["upper", "lower"],
+        falloff: 0,
+      };
+    }
+    const r6 = validateRig(badFalloff);
+    expect(r6.ok).toBe(false);
+    if (!r6.ok) {
+      expect(r6.errors.some((e) => e.message.includes("[INVALID_DEFORMER_FALLOFF]"))).toBe(true);
+    }
+
+    // 7. [INVALID_PATH_DATA] unparseable d on deformed path
+    const badPath = makeRigWithLimb();
+    if (badPath.root.children[1].type === "shape") {
+      badPath.root.children[1].geometry = { kind: "path", d: "NOT_VALID_SVG" };
+    }
+    const r7 = validateRig(badPath);
+    expect(r7.ok).toBe(false);
+    if (!r7.ok) {
+      expect(r7.errors.some((e) => e.message.includes("[INVALID_PATH_DATA]"))).toBe(true);
+    }
+  });
 });

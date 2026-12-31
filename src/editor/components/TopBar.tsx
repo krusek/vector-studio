@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
+  Bone,
   BookOpen,
   Clapperboard,
   Download,
@@ -29,6 +30,7 @@ export interface TopBarProps {
   hasActivePose: boolean;
   hasActiveAnimation: boolean;
   poseLibrary: PoseLibraryItem[];
+  showBones: boolean;
   isDirty: boolean;
   dirtyFiles: string[];
   canUndo: boolean;
@@ -42,6 +44,7 @@ export interface TopBarProps {
   onApplyPoseAtPlayhead: (pose: PoseDocument) => boolean;
   onSaveCurrentFrameAsPose: (name: string) => Promise<boolean>;
   onMirrorActivePoseOrFrame: () => boolean;
+  onToggleShowBones: () => void;
   onUndo: () => void;
   onRedo: () => void;
   onSave: () => void;
@@ -66,6 +69,7 @@ export function TopBar({
   hasActivePose,
   hasActiveAnimation,
   poseLibrary,
+  showBones,
   isDirty,
   dirtyFiles,
   canUndo,
@@ -79,6 +83,7 @@ export function TopBar({
   onApplyPoseAtPlayhead,
   onSaveCurrentFrameAsPose,
   onMirrorActivePoseOrFrame,
+  onToggleShowBones,
   onUndo,
   onRedo,
   onSave,
@@ -315,6 +320,17 @@ export function TopBar({
               </button>
               {poseLibraryPopoverEl}
             </div>
+
+            <button
+              type="button"
+              className={`icon-btn icon-btn--sm ${showBones ? "is-active-ik" : ""}`}
+              onClick={onToggleShowBones}
+              aria-pressed={showBones}
+              title="Toggle Bones & IK overlay (B)"
+              aria-label="Bones and IK"
+            >
+              <Bone size={13} />
+            </button>
 
             <button
               type="button"
@@ -581,6 +597,18 @@ export function TopBar({
           >
             <FlipHorizontal2 size={13} />
             <span>Mirror L↔R</span>
+          </button>
+
+          <button
+            type="button"
+            className={`btn btn--sm ${showBones ? "btn--ik-active" : "btn--subtle"}`}
+            onClick={onToggleShowBones}
+            aria-pressed={showBones}
+            title="Toggle Bones & IK overlay (B)"
+          >
+            <Bone size={13} />
+            <span>Bones</span>
+            <span className="onion-kbd">B</span>
           </button>
         </div>
 

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { composeContactSheetSvg } from "../../src/core/contactSheet";
 import { evaluateScene } from "../../src/core/evaluate";
 import {
   parseAnimationJson,
@@ -669,6 +670,121 @@ describe("bundled monkeysee character", () => {
     const allIds = Array.from(svg.matchAll(/\bid="([^"]+)"/g), (m) => m[1]);
     expect(allIds.length).toBeGreaterThan(10);
     expect(new Set(allIds).size).toBe(allIds.length);
+  });
+
+  it("emits deformedPathD across exportFrameToSvg, deformed <clipPath>, composeContactSheetSvg, and onion-skin ghosts", () => {
+    const restD = "M 0 100 L 100 100";
+    const rig: RigDocument = {
+      schemaVersion: "1.0",
+      type: "rig",
+      name: "Deformed Export Rig",
+      canvas: { width: 200, height: 200, background: "#0f172a" },
+      root: {
+        id: "root",
+        name: "Root",
+        type: "group",
+        visible: true,
+        pivot: { x: 0, y: 0 },
+        transform: { ...DEFAULT_TRANSFORM },
+        children: [
+          {
+            id: "b0",
+            name: "B0",
+            type: "group",
+            visible: true,
+            pivot: { x: 0, y: 100 },
+            transform: { ...DEFAULT_TRANSFORM },
+            children: [
+              {
+                id: "b1",
+                name: "B1",
+                type: "group",
+                visible: true,
+                pivot: { x: 100, y: 100 },
+                transform: { ...DEFAULT_TRANSFORM },
+                children: [],
+              },
+            ],
+          },
+          {
+            id: "deformed_ribbon",
+            name: "Deformed Ribbon",
+            type: "shape",
+            visible: true,
+            pivot: { x: 50, y: 100 },
+            transform: { ...DEFAULT_TRANSFORM },
+            geometry: { kind: "path", d: restD },
+            style: { fill: "none", stroke: "#38bdf8", strokeWidth: 6 },
+            deformer: { type: "curve", boneIds: ["b0", "b1"], falloff: 1.0 },
+          },
+          {
+            id: "clipped_box",
+            name: "Clipped Box",
+            type: "shape",
+            visible: true,
+            clipBy: "deformed_ribbon",
+            pivot: { x: 50, y: 100 },
+            transform: { ...DEFAULT_TRANSFORM },
+            geometry: { kind: "rect", x: 0, y: 50, width: 100, height: 100 },
+            style: { fill: "#f43f5e", stroke: "none", strokeWidth: 0 },
+          },
+        ],
+      },
+    };
+
+    const anim: AnimationDocument = {
+      schemaVersion: "1.0",
+      type: "animation",
+      name: "Wag",
+      rig: "rig.vstudio.json",
+      duration: 1,
+      fps: 10,
+      loop: false,
+      tracks: [
+        {
+          nodeId: "b1",
+          property: "y",
+          keyframes: [
+            { time: 0, value: 0 },
+            { time: 1, value: 50 },
+          ],
+        },
+      ],
+    };
+
+    const evAt1 = evaluateScene(rig, { animation: anim, time: 1 });
+    const deformedD = evAt1.nodes.get("deformed_ribbon")?.deformedPathD;
+    expect(deformedD).toBeDefined();
+    expect(deformedD).not.toBe(restD);
+
+    // 1. Single frame SVG + deformed <clipPath>
+    const svg = exportFrameToSvg(rig, { animation: anim, time: 1 });
+    expect(svg).toContain(`id="deformed_ribbon"`);
+    expect(svg).toContain(`d="${deformedD}"`);
+    const clipSection = svg.slice(svg.indexOf("<clipPath"), svg.indexOf("</clipPath>"));
+    expect(clipSection).toContain(`d="${deformedD}"`);
+
+    // 2. Contact sheet contains deformed path at t=1
+    const sheet = composeContactSheetSvg(
+      rig,
+      [
+        { index: 0, time: 0, animation: anim },
+        { index: 1, time: 1, animation: anim },
+      ],
+      { cols: 2, tileWidth: 160 },
+    );
+    expect(sheet.svg).toContain(`d="${deformedD}"`);
+
+    // 3. Onion-skin ghost at t=0.5 with before/after includes deformed curves
+    const evAt05 = evaluateScene(rig, { animation: anim, time: 0.5 });
+    const deformedAt05 = evAt05.nodes.get("deformed_ribbon")?.deformedPathD;
+    const onionSvg = exportFrameToSvg(rig, {
+      animation: anim,
+      time: 0.5,
+      onionSkin: { beforeCount: 1, afterCount: 1, mode: "keyframes", opacity: 0.35 },
+    });
+    expect(onionSvg).toContain(`d="${deformedAt05}"`);
+    expect(onionSvg).toContain(`d="${deformedD}"`);
   });
 });
 

@@ -503,6 +503,93 @@ describe("CLI argument parsing", () => {
       parsePatchArgs(["a.anim.json", "--easing", "linear", "--set-meta", "fps=30"]),
     );
   });
+
+  it("parses --set-rotation-limit, --add-ik, --remove-ik, --set-deformer, --solve-ik, and --bend and rejects malformed syntax", () => {
+    const rigParsed = parsePatchArgs([
+      "rig.vstudio.json",
+      "--set-rotation-limit",
+      "left_forearm=-45,145",
+      "--set-rotation-limit",
+      "right_forearm=none",
+      "--add-ik",
+      "left_arm_ik:left_upper_arm:left_forearm:left_hand:1",
+      "--add-ik",
+      "right_arm_ik:right_upper_arm:right_forearm:right_hand:-1",
+      "--remove-ik",
+      "old_ik",
+      "--set-deformer",
+      "tail_path=tail_base,tail_mid,tail_tip:1.25",
+      "--set-deformer",
+      "cape_path=none",
+    ]);
+    expect(rigParsed.ops).toEqual([
+      { kind: "set-rotation-limit", nodeId: "left_forearm", limit: { min: -45, max: 145 } },
+      { kind: "set-rotation-limit", nodeId: "right_forearm", limit: null },
+      {
+        kind: "add-ik",
+        id: "left_arm_ik",
+        upperId: "left_upper_arm",
+        lowerId: "left_forearm",
+        effectorId: "left_hand",
+        bendDirection: 1,
+      },
+      {
+        kind: "add-ik",
+        id: "right_arm_ik",
+        upperId: "right_upper_arm",
+        lowerId: "right_forearm",
+        effectorId: "right_hand",
+        bendDirection: -1,
+      },
+      { kind: "remove-ik", chainId: "old_ik" },
+      {
+        kind: "set-deformer",
+        nodeId: "tail_path",
+        boneIds: ["tail_base", "tail_mid", "tail_tip"],
+        falloff: 1.25,
+      },
+      { kind: "set-deformer", nodeId: "cape_path", boneIds: null },
+    ]);
+
+    const animParsed = parsePatchArgs([
+      "wave.anim.json",
+      "--solve-ik",
+      "left_arm_ik=150,260",
+      "--bend",
+      "-1",
+      "--time",
+      "0.5",
+      "--easing",
+      "easeOut",
+    ]);
+    expect(animParsed.ops).toEqual([
+      {
+        kind: "solve-ik",
+        chainId: "left_arm_ik",
+        target: { x: 150, y: 260 },
+        bendDirection: -1,
+        time: 0.5,
+        easing: "easeOut",
+      },
+    ]);
+
+    // Exit 2 usage errors
+    expectUsageError(() => parsePatchArgs(["r.vstudio.json", "--set-rotation-limit", "bad"]));
+    expectUsageError(() => parsePatchArgs(["r.vstudio.json", "--set-rotation-limit", "n=abc,10"]));
+    expectUsageError(() => parsePatchArgs(["r.vstudio.json", "--add-ik", "a:b:c"]));
+    expectUsageError(() => parsePatchArgs(["r.vstudio.json", "--add-ik", "a:b:c:d:2"]));
+    expectUsageError(() => parsePatchArgs(["r.vstudio.json", "--remove-ik", "  "]));
+    expectUsageError(() => parsePatchArgs(["r.vstudio.json", "--set-deformer", "no_eq"]));
+    expectUsageError(() => parsePatchArgs(["r.vstudio.json", "--set-deformer", "s=b1,b2:notnum"]));
+    expectUsageError(() => parsePatchArgs(["p.pose.json", "--solve-ik", "chain=100"]));
+    expectUsageError(() => parsePatchArgs(["p.pose.json", "--bend", "1"]));
+    expectUsageError(() =>
+      parsePatchArgs(["p.pose.json", "--solve-ik", "c=10,20", "--bend", "1", "--bend", "-1"]),
+    );
+    expectUsageError(() =>
+      parsePatchArgs(["p.pose.json", "--solve-ik", "c=10,20", "--bend", "0"]),
+    );
+  });
 });
 
 

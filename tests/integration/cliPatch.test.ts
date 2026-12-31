@@ -725,6 +725,110 @@ describe("vstudio patch (integration)", () => {
       (await runBin(["patch", posePath, "--mirror", "--time", "0.5"])).exitCode,
     ).toBe(2);
   });
+
+  it("supports --set-rotation-limit, --add-ik, --remove-ik, --set-deformer, and --solve-ik with strict exit codes and rig immutability", async () => {
+    const dir = await makeTempCopyOfMascot();
+    const rigPath = path.join(dir, "rig.vstudio.json");
+    const posePath = path.join(dir, "poses/wave-high.pose.json");
+    const animPath = path.join(dir, "animations/wave.anim.json");
+
+    // 1. Rig mutations: --set-rotation-limit, --remove-ik, --add-ik, --set-deformer
+    const rigPatch = await runBin([
+      "patch",
+      rigPath,
+      "--set-rotation-limit",
+      "left_forearm=-40,140",
+      "--remove-ik",
+      "right_arm_ik",
+      "--add-ik",
+      "right_arm_ik:right_upper_arm:right_forearm:right_hand:-1",
+      "--add-shape",
+      "torso:path:scarf:d=M 186 248 L 186 344",
+      "--set-deformer",
+      "scarf=left_upper_arm,left_forearm,left_hand:1.2",
+      "--json",
+    ]);
+    expect(rigPatch.exitCode).toBe(0);
+    const rigPatchOut = JSON.parse(rigPatch.stdout) as PatchJsonOutput;
+    expect(rigPatchOut.ok).toBe(true);
+    expect(rigPatchOut.written).toBe(true);
+    expect((await runBin(["validate", dir, "--strict"])).exitCode).toBe(0);
+
+    const rigBeforeSolve = await readFile(rigPath, "utf8");
+
+    // 2. --solve-ik on pose (--dry-run and real write) leaves rig untouched
+    const dryPoseIk = await runBin([
+      "patch",
+      posePath,
+      "--solve-ik",
+      "right_arm_ik=360,290",
+      "--dry-run",
+      "--json",
+    ]);
+    expect(dryPoseIk.exitCode).toBe(0);
+    expect((JSON.parse(dryPoseIk.stdout) as PatchJsonOutput).written).toBe(false);
+
+    const poseIk = await runBin([
+      "patch",
+      posePath,
+      "--solve-ik",
+      "right_arm_ik=360,290",
+      "--bend",
+      "-1",
+      "--json",
+    ]);
+    expect(poseIk.exitCode).toBe(0);
+    const poseIkOut = JSON.parse(poseIk.stdout) as PatchJsonOutput;
+    expect(poseIkOut.changes[0].op).toBe("solve-ik");
+    expect(await readFile(rigPath, "utf8")).toBe(rigBeforeSolve);
+
+    // 3. --solve-ik on animation with --time and --easing leaves rig untouched
+    const animIk = await runBin([
+      "patch",
+      animPath,
+      "--solve-ik",
+      "left_arm_ik=140,290",
+      "--time",
+      "0.5",
+      "--easing",
+      "easeOut",
+      "--json",
+    ]);
+    expect(animIk.exitCode).toBe(0);
+    expect(await readFile(rigPath, "utf8")).toBe(rigBeforeSolve);
+    expect((await runBin(["validate", dir, "--strict"])).exitCode).toBe(0);
+
+    // 4. Exit 2 usage guards: rig-only flags on pose/anim, --solve-ik on rig, missing/forbidden --time
+    expect(
+      (await runBin(["patch", posePath, "--set-rotation-limit", "left_forearm=-10,10"])).exitCode,
+    ).toBe(2);
+    expect(
+      (await runBin(["patch", animPath, "--remove-ik", "left_arm_ik"])).exitCode,
+    ).toBe(2);
+    expect(
+      (await runBin(["patch", rigPath, "--solve-ik", "left_arm_ik=150,250"])).exitCode,
+    ).toBe(2);
+    expect(
+      (await runBin(["patch", animPath, "--solve-ik", "left_arm_ik=150,250"])).exitCode,
+    ).toBe(2);
+    expect(
+      (await runBin(["patch", posePath, "--solve-ik", "left_arm_ik=150,250", "--time", "0.5"])).exitCode,
+    ).toBe(2);
+    expect(
+      (await runBin(["patch", posePath, "--solve-ik", "left_arm_ik=150,250", "--easing", "linear"])).exitCode,
+    ).toBe(2);
+
+    // 5. Exit 1 domain errors: unknown chain, min > max, non-positive falloff
+    expect(
+      (await runBin(["patch", posePath, "--solve-ik", "unknown_ik=100,100"])).exitCode,
+    ).toBe(1);
+    expect(
+      (await runBin(["patch", rigPath, "--set-rotation-limit", "left_forearm=90,10"])).exitCode,
+    ).toBe(1);
+    expect(
+      (await runBin(["patch", rigPath, "--set-deformer", "scarf=left_upper_arm,left_forearm:0"])).exitCode,
+    ).toBe(1);
+  });
 });
 
 

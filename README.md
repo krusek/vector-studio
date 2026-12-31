@@ -38,7 +38,7 @@ See [`characters/starter-mascot/`](characters/starter-mascot/) for a complete wo
 
 All three file formats use `"schemaVersion": "1.0"`, UTF-8 JSON with 2-space indentation, and preserve unknown metadata fields on round-trip save. Full contract details are documented in [`specs/001-core-rig-editor/data-model.md`](specs/001-core-rig-editor/data-model.md).
 
-- **Rig (`rig.vstudio.json`)**: Defines `canvas` (`width`, `height`, `background`) and a `root` group tree of `"group"` and `"shape"` nodes. Every node has a tree-wide unique semantic `id`, `name`, `visible`, `pivot` (`{ x, y }`), and `transform` (`x`, `y`, `rotation`, `scaleX`, `scaleY`, `opacity`, plus optional sibling-scoped `zIndex`). Any node can also specify `clipBy: "<shapeId>"` to mask itself using any non-descendant `ShapeNode` in the rig (rendered via SVG `<defs><clipPath>`). Any `"group"` can act as a **Swap Slot** (`slot: true`, `activeVariant: "<childId>"`) whose direct children are mutually exclusive drawing variants (e.g., `eyes`, `mouth`). Shape nodes specify `geometry` (`path`, `rect`, `circle`, `ellipse`, `polygon`, or `line`) and `style` (`fill`, `stroke`, `strokeWidth`, `strokeLinecap`, `strokeLinejoin`). Draw order is depth-first, stably sorted per group by `(zIndex, originalIndex)`.
+- **Rig (`rig.vstudio.json`)**: Defines `canvas` (`width`, `height`, `background`), an optional `ikChains` array of 2-bone analytical IK descriptors (`id`, `name`, `upperId`, `lowerId`, `effectorId`, `bendDirection`, `enabled`), and a `root` group tree of `"group"` and `"shape"` nodes. Every node has a tree-wide unique semantic `id`, `name`, `visible`, `pivot` (`{ x, y }`), and `transform` (`x`, `y`, `rotation`, `scaleX`, `scaleY`, `opacity`, plus optional sibling-scoped `zIndex`). Any `"group"` can define `constraints.rotation` (`{ min, max }` in degrees) and/or act as a **Swap Slot** (`slot: true`, `activeVariant: "<childId>"`) whose direct children are mutually exclusive drawing variants (e.g., `eyes`, `mouth`). Any node can specify `clipBy: "<shapeId>"` to mask itself using any non-descendant `ShapeNode` in the rig (rendered via SVG `<defs><clipPath>`). Shape nodes specify `geometry` (`path`, `rect`, `circle`, `ellipse`, `polygon`, or `line`), `style` (`fill`, `stroke`, `strokeWidth`, `strokeLinecap`, `strokeLinejoin`), and on `"path"` shapes an optional `deformer` (`{ type: "curve", boneIds, falloff? }`) for smooth Linear Blend Skinning across bone chains. Draw order is depth-first, stably sorted per group by `(zIndex, originalIndex)`.
 - **Pose (`poses/*.pose.json`)**: References `"rig": "../rig.vstudio.json"` and maps semantic `nodeId`s under `nodes` to sparse absolute local transform overrides (including `zIndex`) and/or `variant` slot overrides; omitted properties inherit from the rig rest pose.
 - **Animation (`animations/*.anim.json`)**: References `"rig": "../rig.vstudio.json"` with `duration`, `fps`, `loop`, and `tracks` (`nodeId`, `property`, `keyframes`). Transform tracks (including `"property": "zIndex"`) keyframe `{ time, value, easing }` (`"linear" | "easeIn" | "easeOut" | "easeInOut" | "step"`), and `"property": "variant"` tracks keyframe discrete step/hold drawing substitutions. Editing a pose or animation file never mutates `rig.vstudio.json`, and external edits on disk hot-reload live in the studio.
 
@@ -49,10 +49,10 @@ Vector Studio includes a zero-browser Node CLI (`vstudio`) for autonomous agent 
 ```bash
 npm run build:cli
 
-# 1. Validate schemas, duplicate IDs, relative rig refs, swap slots, clip masks, and orphaned nodeIds
+# 1. Validate schemas, duplicate IDs, relative rig refs, swap slots, clip masks, IK chains, deformers, and orphaned nodeIds
 node ./bin/vstudio.mjs validate characters/ --strict --json
 
-# 2. Compact semantic inspection (surfaces swap slots, clipBy masks, and zIndex without dumping raw paths)
+# 2. Compact semantic inspection (surfaces swap slots, clipBy masks, zIndex, rotation limits, deformers, and IK chains)
 node ./bin/vstudio.mjs inspect characters/monkeysee
 node ./bin/vstudio.mjs inspect characters/monkeysee --node right_upper_arm --json
 
@@ -68,6 +68,15 @@ node ./bin/vstudio.mjs patch characters/starter-mascot/rig.vstudio.json \
   --set-pivot right_upper_arm x=335,y=252 --compensate --dry-run --json
 node ./bin/vstudio.mjs patch characters/monkeysee/rig.vstudio.json \
   --set-clip left_eye_pupil=left_eye_sclera --dry-run --json
+node ./bin/vstudio.mjs patch characters/monkeysee/rig.vstudio.json \
+  --set-rotation-limit right_forearm=-145,45 \
+  --add-ik custom_arm_ik:right_upper_arm:right_forearm:right_hand:-1 --dry-run --json
+node ./bin/vstudio.mjs patch characters/monkeysee/rig.vstudio.json \
+  --set-deformer tail_curve=body,tail_base,tail_mid,tail_tip:1.2 --dry-run --json
+node ./bin/vstudio.mjs patch characters/monkeysee/poses/cheer.pose.json \
+  --solve-ik right_arm_ik=375,195 --solve-ik left_arm_ik=130,210 --dry-run --json
+node ./bin/vstudio.mjs patch characters/monkeysee/animations/jump-cheer.anim.json \
+  --solve-ik right_arm_ik=375,195 --time 0.5 --easing easeInOut --dry-run --json
 node ./bin/vstudio.mjs patch characters/monkeysee/rig.vstudio.json \
   --add-shape head:rect:brow_badge:width=24,height=10 --convert-to-path brow_badge \
   --set-path 'brow_badge=M 0 0 C 8 -6 16 -6 24 0' --dry-run --json
@@ -89,9 +98,9 @@ All subcommands support `--json` (strictly one valid JSON object on `stdout`) an
 
 ## Rig-Mode Authoring, Animation Helpers & Keyboard Shortcuts
 
-In **Rig** mode, you can author and reshape vector artwork directly on the canvas using **Edit Path (`A`)** (drag anchors/handles with `Alt` break-smooth and `Shift` angle snap, click curve segments to subdivide, double-click anchors to toggle smooth/corner), **Pen (`N`)** (click for corners, drag for smooth cubic curves, close on the start anchor or press `Enter`), **+ Shape** (`Rect`, `Ellipse`, `Circle`, `Polygon`, `Line`, `Path` in the canvas toolbar or Rig Tree), and **Convert to Path** in the Inspector.
+In **Rig** mode, you can author and reshape vector artwork directly on the canvas using **Edit Path (`A`)** (drag anchors/handles with `Alt` break-smooth and `Shift` angle snap, click curve segments to subdivide, double-click anchors to toggle smooth/corner), **Pen (`N`)** (click for corners, drag for smooth cubic curves, close on the start anchor or press `Enter`), **+ Shape** (`Rect`, `Ellipse`, `Circle`, `Polygon`, `Line`, `Path` in the canvas toolbar or Rig Tree), and **Convert to Path** in the Inspector. You can also configure **Rotation Limits**, **Curve Deformers**, and **2-Bone IK Chains** directly in the Rig-mode Inspector.
 
-In **Animation** and **Pose** modes, you can inspect motion arcs with **Onion Skinning (`O`)** (configurable `Before`/`After` ghost count, `Keyframes | Frames` sampling mode, and opacity in the timeline popover), browse live SVG thumbnails in the **Pose Library** (**Apply at Playhead**, **Open Pose**, and **Save Frame as Pose**), and flip symmetric limbs/center transforms in one click with **Mirror L↔R** (disabled in Rig mode so `rig.vstudio.json` is never mutated).
+In **Animation** and **Pose** modes, press **`B`** (or click **Bones**) to toggle the **Bones & IK** overlay and drag circular **IK Target** handles to solve 2-bone limbs live within joint rotation limits (writing clean FK `rotation` overrides/keyframes without modifying `rig.vstudio.json`). You can also inspect motion arcs with **Onion Skinning (`O`)** (configurable `Before`/`After` ghost count, `Keyframes | Frames` sampling mode, and opacity in the timeline popover), browse live SVG thumbnails in the **Pose Library** (**Apply at Playhead**, **Open Pose**, and **Save Frame as Pose**), and flip symmetric limbs/center transforms in one click with **Mirror L↔R** (disabled in Rig mode so `rig.vstudio.json` is never mutated).
 
 | Shortcut | Action |
 | --- | --- |
@@ -101,6 +110,7 @@ In **Animation** and **Pose** modes, you can inspect motion arcs with **Onion Sk
 | `P` | Pivot edit mode (Rig mode) |
 | `A` | Edit Path tool — Bezier anchors & handles (Rig mode) |
 | `N` | Pen tool — draw new Bezier paths (Rig mode) |
+| `B` | Toggle Bones & IK overlay (all modes; draggable IK targets in Pose/Animation) |
 | `O` | Toggle Onion Skinning (Animation mode) |
 | `Enter` / `Esc` | Commit open Pen path / Cancel Pen draft or exit Edit Path |
 | `Delete` / `Backspace` | Delete selected Bezier anchor (Edit Path mode) |
@@ -113,7 +123,7 @@ In **Animation** and **Pose** modes, you can inspect motion arcs with **Onion Sk
 This repository uses [GitHub Spec Kit](https://github.com/github/spec-kit) with the Antigravity (`agy`) integration:
 
 - **Constitution**: [`.specify/memory/constitution.md`](.specify/memory/constitution.md) — core architectural principles.
-- **Feature Backlog**: [`specs/BACKLOG.md`](specs/BACKLOG.md) — completed and queued specs (IK, exports, Antigravity plugin/skill).
+- **Feature Backlog**: [`specs/BACKLOG.md`](specs/BACKLOG.md) — completed and queued specs (exports, Antigravity plugin/skill).
 - **Completed Specs**:
   - [`specs/001-core-rig-editor/spec.md`](specs/001-core-rig-editor/spec.md) — Lean v1 Core Rig & Keyframe Editor.
   - [`specs/002-agent-cli-render/spec.md`](specs/002-agent-cli-render/spec.md) — Agent CLI & Visual Feedback Loop (`vstudio`).
@@ -121,3 +131,4 @@ This repository uses [GitHub Spec Kit](https://github.com/github/spec-kit) with 
   - [`specs/004-z-nudging-and-clipping/spec.md`](specs/004-z-nudging-and-clipping/spec.md) — Dynamic Draw Order (Z-Nudging) & Clipping/Masking.
   - [`specs/005-bezier-path-authoring/spec.md`](specs/005-bezier-path-authoring/spec.md) — Bezier Path & Shape Authoring Tools.
   - [`specs/006-onion-skin-and-poses/spec.md`](specs/006-onion-skin-and-poses/spec.md) — Onion Skinning & Pose Helpers.
+  - [`specs/007-ik-constraints-deformers/spec.md`](specs/007-ik-constraints-deformers/spec.md) — Inverse Kinematics (IK), Constraints & Deformers.

@@ -82,6 +82,44 @@ export interface BaseRigNode {
   clipBy?: string;
 }
 
+export interface RotationConstraint {
+  /** Minimum allowed local rotation in degrees (finite, min <= max). */
+  min: number;
+  /** Maximum allowed local rotation in degrees (finite, min <= max). */
+  max: number;
+}
+
+export interface NodeConstraints {
+  rotation?: RotationConstraint;
+}
+
+export type IkBendDirection = 1 | -1;
+
+export interface IkChain {
+  /** Unique semantic identifier within the rig (e.g. "right_arm_ik"). */
+  id: string;
+  /** Human-readable display name (e.g. "Right Arm IK"). */
+  name: string;
+  /** Semantic ID of the upper limb GroupNode (e.g. "right_upper_arm"). */
+  upperId: string;
+  /** Semantic ID of the lower limb GroupNode (must be direct child of upperId). */
+  lowerId: string;
+  /** Semantic ID of the effector GroupNode (must be direct child of lowerId). */
+  effectorId: string;
+  /** Preferred elbow/knee bend direction in SVG Y-down space: 1 = clockwise, -1 = counter-clockwise. */
+  bendDirection: IkBendDirection;
+  /** Whether the IK handle is active in the editor/CLI (defaults to true when omitted). */
+  enabled?: boolean;
+}
+
+export interface CurveDeformer {
+  type: "curve";
+  /** Ordered list of >= 2 unique GroupNode IDs forming the deforming bone chain. */
+  boneIds: string[];
+  /** Optional Gaussian falloff multiplier (> 0, defaults to 1.0). Lower = stiffer joints, higher = smoother bend. */
+  falloff?: number;
+}
+
 export interface GroupNode extends BaseRigNode {
   type: "group";
   children: RigNode[];
@@ -89,12 +127,16 @@ export interface GroupNode extends BaseRigNode {
   slot?: boolean;
   /** Semantic `id` of the default active direct child when `slot === true`. */
   activeVariant?: string;
+  /** Optional joint constraints enforced during evaluation, canvas editing, and IK solving. */
+  constraints?: NodeConstraints;
 }
 
 export interface ShapeNode extends BaseRigNode {
   type: "shape";
   geometry: ShapeGeometry;
   style: Style;
+  /** Optional curve/bone LBS deformer (valid only when geometry.kind === "path"). */
+  deformer?: CurveDeformer;
 }
 
 export type RigNode = GroupNode | ShapeNode;
@@ -111,6 +153,8 @@ export interface RigDocument {
   name: string;
   canvas: CanvasConfig;
   root: GroupNode;
+  /** Optional 2-bone analytical IK chain descriptors. */
+  ikChains?: IkChain[];
 }
 
 export interface PoseNodeOverride extends PartialTransform2D {
@@ -241,13 +285,20 @@ export interface EvaluatedNode {
    * the parent's `worldMatrix` is invertible.
    */
   resolvedClip?: ResolvedClipMask;
+  /**
+   * Present on active-branch `path` `ShapeNode`s with a valid `deformer` whose
+   * referenced bones are all in active branches and invertible.
+   * All renderers emit `evaluated.deformedPathD ?? shape.geometry.d`.
+   */
+  deformedPathD?: string;
 }
 
 export type EvaluationWarningCode =
   | "ORPHANED_NODE"
   | "INVALID_SLOT_TARGET"
   | "ORPHANED_VARIANT"
-  | "INACTIVE_CLIP_TARGET";
+  | "INACTIVE_CLIP_TARGET"
+  | "INACTIVE_DEFORMER_BONE";
 
 export interface EvaluationWarning {
   code: EvaluationWarningCode;
@@ -258,6 +309,8 @@ export interface EvaluationWarning {
   variantId?: string;
   /** Present on `INACTIVE_CLIP_TARGET` warnings. */
   clipTargetId?: string;
+  /** Present on `INACTIVE_DEFORMER_BONE` warnings. */
+  deformerBoneId?: string;
 }
 
 export interface EvaluationResult {

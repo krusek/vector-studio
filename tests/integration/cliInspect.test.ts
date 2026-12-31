@@ -246,4 +246,114 @@ describe("vstudio inspect (integration)", () => {
     expect(jumpAnim.exitCode).toBe(0);
     expect(jumpAnim.stdout).toContain("tail_base.zIndex:");
   });
+
+  it("displays rot=[min,max], IK Chains summary, and deformer annotations in human and JSON inspect output", async () => {
+    // 1. Bundled Pip the Bot exposes elbow rot limits and left_arm_ik / right_arm_ik
+    const pipHuman = await runBin(["inspect", "characters/starter-mascot"]);
+    expect(pipHuman.exitCode).toBe(0);
+    expect(pipHuman.stdout).toContain("rot=[-45,145]");
+    expect(pipHuman.stdout).toContain("rot=[-145,45]");
+    expect(pipHuman.stdout).toContain("IK Chains (2):");
+    expect(pipHuman.stdout).toContain(
+      'left_arm_ik "Left Arm IK": left_upper_arm -> left_forearm -> left_hand (bend=1, enabled=true)',
+    );
+    expect(pipHuman.stdout).toContain(
+      'right_arm_ik "Right Arm IK": right_upper_arm -> right_forearm -> right_hand (bend=-1, enabled=true)',
+    );
+
+    const pipJson = await runBin([
+      "inspect",
+      "characters/starter-mascot/rig.vstudio.json",
+      "--json",
+    ]);
+    expect(pipJson.exitCode).toBe(0);
+    const parsedPip = JSON.parse(pipJson.stdout) as {
+      rig: { ikChains?: Array<{ id: string }> };
+    };
+    expect(parsedPip.rig.ikChains?.map((c) => c.id)).toEqual([
+      "left_arm_ik",
+      "right_arm_ik",
+    ]);
+
+    // 2. --node on constrained forearm
+    const forearmNode = await runBin([
+      "inspect",
+      "characters/monkeysee",
+      "--node",
+      "left_forearm",
+    ]);
+    expect(forearmNode.exitCode).toBe(0);
+    expect(forearmNode.stdout).toContain("Constraints: rot=[-45,145]");
+
+    // 3. Rig with curve deformer
+    const dir = await makeTempDir();
+    const deformRig = path.join(dir, "rig.vstudio.json");
+    await writeFile(
+      deformRig,
+      JSON.stringify({
+        schemaVersion: "1.0",
+        type: "rig",
+        name: "DeformInspect",
+        canvas: { width: 200, height: 200, background: "transparent" },
+        root: {
+          id: "root",
+          name: "Root",
+          type: "group",
+          visible: true,
+          pivot: { x: 0, y: 0 },
+          transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+          children: [
+            {
+              id: "b0",
+              name: "B0",
+              type: "group",
+              visible: true,
+              pivot: { x: 0, y: 0 },
+              transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+              children: [],
+            },
+            {
+              id: "b1",
+              name: "B1",
+              type: "group",
+              visible: true,
+              pivot: { x: 100, y: 0 },
+              transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+              children: [],
+            },
+            {
+              id: "ribbon",
+              name: "Ribbon",
+              type: "shape",
+              visible: true,
+              pivot: { x: 50, y: 0 },
+              transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+              geometry: { kind: "path", d: "M 0 0 L 100 0" },
+              style: { fill: "none", stroke: "#000", strokeWidth: 4 },
+              deformer: { type: "curve", boneIds: ["b0", "b1"], falloff: 1.5 },
+            },
+          ],
+        },
+      }),
+    );
+
+    const deformHuman = await runBin(["inspect", deformRig]);
+    expect(deformHuman.exitCode).toBe(0);
+    expect(deformHuman.stdout).toContain("deformer=[b0,b1] falloff=1.5");
+
+    const deformNodeJson = await runBin([
+      "inspect",
+      deformRig,
+      "--node",
+      "ribbon",
+      "--json",
+    ]);
+    expect(deformNodeJson.exitCode).toBe(0);
+    const parsedDeformNode = JSON.parse(deformNodeJson.stdout) as InspectNodeJsonOutput;
+    expect(parsedDeformNode.node.deformer).toEqual({
+      type: "curve",
+      boneIds: ["b0", "b1"],
+      falloff: 1.5,
+    });
+  });
 });

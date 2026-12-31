@@ -9,10 +9,14 @@ import {
 import { computePathBounds, formatPathNumber, parseSvgPath } from "./path";
 import {
   DEFAULT_TRANSFORM,
+  type CurveDeformer,
   type GroupNode,
+  type IkChain,
   type Matrix2D,
   type Point2D,
+  type RigDocument,
   type RigNode,
+  type RotationConstraint,
   type ShapeGeometry,
   type ShapeNode,
   type Style,
@@ -203,6 +207,133 @@ export function sanitizeClipReferences(root: GroupNode): GroupNode {
   return cleaned.type === "group" ? cleaned : root;
 }
 
+/**
+ * Sanitizes curve deformer bone references across the rig tree:
+ * - removes bone IDs that no longer exist or are not `GroupNode`s (deduplicating if needed)
+ * - drops `deformer` entirely if fewer than 2 valid bones remain or if shape is not a `path`
+ */
+export function sanitizeDeformerReferences(root: GroupNode): GroupNode {
+  const groupIds = new Set<string>();
+  const index = (node: RigNode) => {
+    if (node.type === "group") {
+      groupIds.add(node.id);
+      for (const child of node.children) {
+        index(child);
+      }
+    }
+  };
+  index(root);
+
+  const clean = (node: RigNode): RigNode => {
+    if (node.type === "group") {
+      let childrenChanged = false;
+      const nextChildren = node.children.map((child) => {
+        const cleanedChild = clean(child);
+        if (cleanedChild !== child) {
+          childrenChanged = true;
+        }
+        return cleanedChild;
+      });
+      return childrenChanged ? { ...node, children: nextChildren } : node;
+    }
+
+    if (node.deformer === undefined) {
+      return node;
+    }
+
+    if (node.geometry.kind !== "path") {
+      const { deformer: _removed, ...rest } = node;
+      return rest;
+    }
+
+    const seen = new Set<string>();
+    const validBones: string[] = [];
+    for (const boneId of node.deformer.boneIds) {
+      if (groupIds.has(boneId) && !seen.has(boneId)) {
+        seen.add(boneId);
+        validBones.push(boneId);
+      }
+    }
+
+    if (validBones.length < 2) {
+      const { deformer: _removed, ...rest } = node;
+      return rest;
+    }
+
+    const same =
+      validBones.length === node.deformer.boneIds.length &&
+      validBones.every((id, i) => id === node.deformer!.boneIds[i]);
+    if (same) {
+      return node;
+    }
+
+    return {
+      ...node,
+      deformer: {
+        ...node.deformer,
+        boneIds: validBones,
+      },
+    };
+  };
+
+  const cleaned = clean(root);
+  return cleaned.type === "group" ? cleaned : root;
+}
+
+/**
+ * Prunes any IK chains whose `upperId`, `lowerId`, or `effectorId` no longer exist,
+ * are not distinct `GroupNode`s, or no longer form a direct `upperId -> lowerId -> effectorId` chain.
+ * Returns `undefined` when no valid chains remain.
+ */
+export function sanitizeIkChains(
+  root: GroupNode,
+  ikChains?: IkChain[],
+): IkChain[] | undefined {
+  if (!ikChains || ikChains.length === 0) {
+    return undefined;
+  }
+
+  const nodeById = new Map<string, RigNode>();
+  const parentById = new Map<string, string | null>();
+  const index = (node: RigNode, parentId: string | null) => {
+    nodeById.set(node.id, node);
+    parentById.set(node.id, parentId);
+    if (node.type === "group") {
+      for (const child of node.children) {
+        index(child, node.id);
+      }
+    }
+  };
+  index(root, null);
+
+  const valid = ikChains.filter((chain) => {
+    const { upperId, lowerId, effectorId } = chain;
+    if (
+      upperId === lowerId ||
+      lowerId === effectorId ||
+      upperId === effectorId
+    ) {
+      return false;
+    }
+    const upper = nodeById.get(upperId);
+    const lower = nodeById.get(lowerId);
+    const effector = nodeById.get(effectorId);
+    if (
+      upper?.type !== "group" ||
+      lower?.type !== "group" ||
+      effector?.type !== "group"
+    ) {
+      return false;
+    }
+    return (
+      parentById.get(lowerId) === upperId &&
+      parentById.get(effectorId) === lowerId
+    );
+  });
+
+  return valid.length > 0 ? valid : undefined;
+}
+
 function removeNodeWithoutClipSanitize(root: GroupNode, id: string): GroupNode {
   if (root.id === id) {
     return root;
@@ -251,7 +382,9 @@ function removeNodeWithoutClipSanitize(root: GroupNode, id: string): GroupNode {
 
 export function deleteNode(root: GroupNode, id: string): GroupNode {
   const without = removeNodeWithoutClipSanitize(root, id);
-  return without === root ? root : sanitizeClipReferences(without);
+  return without === root
+    ? root
+    : sanitizeDeformerReferences(sanitizeClipReferences(without));
 }
 
 /**
@@ -419,7 +552,7 @@ export function ungroupNode(root: GroupNode, groupId: string): GroupNode {
     };
   });
 
-  return updateNode(root, parent.id, (parentNode) => {
+  const ungrouped = updateNode(root, parent.id, (parentNode) => {
     if (parentNode.type !== "group") {
       return parentNode;
     }
@@ -445,6 +578,8 @@ export function ungroupNode(root: GroupNode, groupId: string): GroupNode {
     }
     return { ...parentNode, children: nextChildren };
   });
+
+  return sanitizeDeformerReferences(sanitizeClipReferences(ungrouped));
 }
 
 export interface ReparentResult {
@@ -527,7 +662,10 @@ export function reparentNode(
       nextChildren.splice(insertAt, 0, updatedNode);
       return { ...parentNode, children: nextChildren };
     });
-    return { root: sanitizeClipReferences(reorderedRoot), ok: true };
+    return {
+      root: sanitizeDeformerReferences(sanitizeClipReferences(reorderedRoot)),
+      ok: true,
+    };
   }
 
   const withoutNode = removeNodeWithoutClipSanitize(root, nodeId);
@@ -552,7 +690,10 @@ export function reparentNode(
     return { ...parentNode, children: nextChildren };
   });
 
-  return { root: sanitizeClipReferences(insertedRoot), ok: true };
+  return {
+    root: sanitizeDeformerReferences(sanitizeClipReferences(insertedRoot)),
+    ok: true,
+  };
 }
 
 export interface SetClipResult {
@@ -1029,4 +1170,380 @@ export function createDefaultShapeNode(
     style,
   };
 }
+
+export interface TreeMutationResult {
+  root: GroupNode;
+  ok: boolean;
+  reason?: string;
+}
+
+export interface RigIkMutationResult {
+  rig: RigDocument;
+  ok: boolean;
+  reason?: string;
+}
+
+/**
+ * Sets or clears `constraints.rotation` on a `GroupNode`.
+ * Passing `null` or `undefined` clears the rotation constraint (and omits `constraints` if empty).
+ */
+export function setNodeRotationConstraint(
+  root: GroupNode,
+  nodeId: string,
+  constraint: RotationConstraint | null | undefined,
+): TreeMutationResult {
+  const target = findNodeById(root, nodeId);
+  if (!target) {
+    return { root, ok: false, reason: `Node "${nodeId}" not found.` };
+  }
+  if (target.type !== "group") {
+    return {
+      root,
+      ok: false,
+      reason: `Rotation constraints can only be set on group nodes (got "${target.type}" for "${nodeId}").`,
+    };
+  }
+
+  if (constraint === null || constraint === undefined) {
+    const nextRoot = updateNode(root, nodeId, (node) => {
+      if (node.type !== "group" || !node.constraints?.rotation) {
+        return node;
+      }
+      const { rotation: _removed, ...otherConstraints } = node.constraints;
+      if (Object.keys(otherConstraints).length === 0) {
+        const { constraints: _dropped, ...rest } = node;
+        return rest;
+      }
+      return { ...node, constraints: otherConstraints };
+    });
+    return { root: nextRoot, ok: true };
+  }
+
+  if (!Number.isFinite(constraint.min) || !Number.isFinite(constraint.max)) {
+    return {
+      root,
+      ok: false,
+      reason: `Rotation constraint min and max must be finite numbers.`,
+    };
+  }
+  if (constraint.min > constraint.max) {
+    return {
+      root,
+      ok: false,
+      reason: `Rotation constraint min (${constraint.min}) must be <= max (${constraint.max}).`,
+    };
+  }
+
+  const nextRoot = updateNode(root, nodeId, (node) => {
+    if (node.type !== "group") {
+      return node;
+    }
+    return {
+      ...node,
+      constraints: {
+        ...(node.constraints ?? {}),
+        rotation: { min: constraint.min, max: constraint.max },
+      },
+    };
+  });
+  return { root: nextRoot, ok: true };
+}
+
+/**
+ * Sets or clears `deformer` on a `path` `ShapeNode`.
+ * Passing `null` or `undefined` clears `deformer`.
+ */
+export function setShapeDeformer(
+  root: GroupNode,
+  shapeId: string,
+  deformer: CurveDeformer | null | undefined,
+): TreeMutationResult {
+  const target = findNodeById(root, shapeId);
+  if (!target) {
+    return { root, ok: false, reason: `Node "${shapeId}" not found.` };
+  }
+  if (target.type !== "shape") {
+    return {
+      root,
+      ok: false,
+      reason: `Deformer can only be set on a shape node (got "${target.type}" for "${shapeId}").`,
+    };
+  }
+
+  if (deformer === null || deformer === undefined) {
+    const nextRoot = updateNode(root, shapeId, (node) => {
+      if (node.type !== "shape" || node.deformer === undefined) {
+        return node;
+      }
+      const { deformer: _removed, ...rest } = node;
+      return rest;
+    });
+    return { root: nextRoot, ok: true };
+  }
+
+  if (target.geometry.kind !== "path") {
+    return {
+      root,
+      ok: false,
+      reason: `Deformer on shape "${shapeId}" is only supported on "path" shapes (got "${target.geometry.kind}").`,
+    };
+  }
+
+  const parsedPath = parseSvgPath(target.geometry.d);
+  if (!parsedPath.ok) {
+    return {
+      root,
+      ok: false,
+      reason: `Deformed path shape "${shapeId}" has invalid SVG path data: ${parsedPath.error}`,
+    };
+  }
+
+  if (deformer.boneIds.length < 2) {
+    return {
+      root,
+      ok: false,
+      reason: `Deformer requires at least 2 boneIds (got ${deformer.boneIds.length}).`,
+    };
+  }
+
+  const seenBones = new Set<string>();
+  for (const boneId of deformer.boneIds) {
+    if (seenBones.has(boneId)) {
+      return {
+        root,
+        ok: false,
+        reason: `Deformer contains duplicate boneId "${boneId}".`,
+      };
+    }
+    seenBones.add(boneId);
+    const bone = findNodeById(root, boneId);
+    if (!bone) {
+      return {
+        root,
+        ok: false,
+        reason: `Deformer boneId "${boneId}" does not match any node in rig.`,
+      };
+    }
+    if (bone.type !== "group") {
+      return {
+        root,
+        ok: false,
+        reason: `Deformer boneId "${boneId}" must reference a group node (got "${bone.type}").`,
+      };
+    }
+  }
+
+  if (
+    deformer.falloff !== undefined &&
+    (!Number.isFinite(deformer.falloff) || deformer.falloff <= 0)
+  ) {
+    return {
+      root,
+      ok: false,
+      reason: `Deformer falloff must be a positive finite number (got ${deformer.falloff}).`,
+    };
+  }
+
+  const cleanDeformer: CurveDeformer = {
+    type: "curve",
+    boneIds: [...deformer.boneIds],
+    ...(deformer.falloff !== undefined ? { falloff: deformer.falloff } : {}),
+  };
+
+  const nextRoot = updateNode(root, shapeId, (node) => {
+    if (node.type !== "shape") {
+      return node;
+    }
+    return {
+      ...node,
+      deformer: cleanDeformer,
+    };
+  });
+  return { root: nextRoot, ok: true };
+}
+
+function validateIkChainAgainstRoot(
+  root: GroupNode,
+  chain: IkChain,
+): string | null {
+  if (!chain.id.trim()) {
+    return "IK chain id must be a non-empty string.";
+  }
+  if (!chain.name.trim()) {
+    return "IK chain name must be a non-empty string.";
+  }
+  if (chain.bendDirection !== 1 && chain.bendDirection !== -1) {
+    return `IK chain bendDirection must be 1 or -1 (got ${String(chain.bendDirection)}).`;
+  }
+  const { upperId, lowerId, effectorId } = chain;
+  if (
+    upperId === lowerId ||
+    lowerId === effectorId ||
+    upperId === effectorId
+  ) {
+    return `IK chain "${chain.id}" must reference 3 distinct group nodes.`;
+  }
+  const upper = findNodeById(root, upperId);
+  const lower = findNodeById(root, lowerId);
+  const effector = findNodeById(root, effectorId);
+  if (!upper || upper.type !== "group") {
+    return `IK chain "${chain.id}" upperId "${upperId}" must reference an existing group node.`;
+  }
+  if (!lower || lower.type !== "group") {
+    return `IK chain "${chain.id}" lowerId "${lowerId}" must reference an existing group node.`;
+  }
+  if (!effector || effector.type !== "group") {
+    return `IK chain "${chain.id}" effectorId "${effectorId}" must reference an existing group node.`;
+  }
+  if (findParentOf(root, lowerId)?.id !== upperId) {
+    return `IK chain "${chain.id}" lowerId "${lowerId}" must be a direct child of upperId "${upperId}".`;
+  }
+  if (findParentOf(root, effectorId)?.id !== lowerId) {
+    return `IK chain "${chain.id}" effectorId "${effectorId}" must be a direct child of lowerId "${lowerId}".`;
+  }
+  return null;
+}
+
+/**
+ * Adds a new 2-bone IK chain to `rig.ikChains`, rejecting duplicate chain IDs or broken ancestry.
+ */
+export function addIkChain(
+  rig: RigDocument,
+  chain: IkChain,
+): RigIkMutationResult {
+  const existing = rig.ikChains ?? [];
+  if (existing.some((c) => c.id === chain.id)) {
+    return {
+      rig,
+      ok: false,
+      reason: `IK chain with id "${chain.id}" already exists.`,
+    };
+  }
+  const err = validateIkChainAgainstRoot(rig.root, chain);
+  if (err) {
+    return { rig, ok: false, reason: err };
+  }
+  return {
+    rig: {
+      ...rig,
+      ikChains: [...existing, { ...chain }],
+    },
+    ok: true,
+  };
+}
+
+/**
+ * Adds or updates a 2-bone IK chain by `chain.id` after validating ancestry and node types.
+ */
+export function upsertIkChain(
+  rig: RigDocument,
+  chain: IkChain,
+): RigIkMutationResult {
+  const err = validateIkChainAgainstRoot(rig.root, chain);
+  if (err) {
+    return { rig, ok: false, reason: err };
+  }
+  const existing = rig.ikChains ?? [];
+  const idx = existing.findIndex((c) => c.id === chain.id);
+  const nextChains =
+    idx === -1
+      ? [...existing, { ...chain }]
+      : existing.map((c, i) => (i === idx ? { ...chain } : c));
+  return {
+    rig: {
+      ...rig,
+      ikChains: nextChains,
+    },
+    ok: true,
+  };
+}
+
+/**
+ * Removes an IK chain by `chainId`. Omits `rig.ikChains` when no chains remain.
+ */
+export function removeIkChain(
+  rig: RigDocument,
+  chainId: string,
+): RigIkMutationResult {
+  const existing = rig.ikChains ?? [];
+  if (!existing.some((c) => c.id === chainId)) {
+    return {
+      rig,
+      ok: false,
+      reason: `IK chain "${chainId}" not found.`,
+    };
+  }
+  const nextChains = existing.filter((c) => c.id !== chainId);
+  if (nextChains.length === 0) {
+    const { ikChains: _removed, ...rest } = rig;
+    return { rig: rest, ok: true };
+  }
+  return {
+    rig: {
+      ...rig,
+      ikChains: nextChains,
+    },
+    ok: true,
+  };
+}
+
+/**
+ * Enables, disables, or toggles an IK chain's `enabled` flag (defaults to `true` when omitted).
+ */
+export function toggleIkChain(
+  rig: RigDocument,
+  chainId: string,
+  enabled?: boolean,
+): RigIkMutationResult {
+  const existing = rig.ikChains ?? [];
+  const target = existing.find((c) => c.id === chainId);
+  if (!target) {
+    return {
+      rig,
+      ok: false,
+      reason: `IK chain "${chainId}" not found.`,
+    };
+  }
+  const nextEnabled =
+    enabled !== undefined ? enabled : !(target.enabled ?? true);
+  return {
+    rig: {
+      ...rig,
+      ikChains: existing.map((c) =>
+        c.id === chainId ? { ...c, enabled: nextEnabled } : c,
+      ),
+    },
+    ok: true,
+  };
+}
+
+/**
+ * Flips an IK chain's `bendDirection` between `1` and `-1`.
+ */
+export function flipIkChainBend(
+  rig: RigDocument,
+  chainId: string,
+): RigIkMutationResult {
+  const existing = rig.ikChains ?? [];
+  const target = existing.find((c) => c.id === chainId);
+  if (!target) {
+    return {
+      rig,
+      ok: false,
+      reason: `IK chain "${chainId}" not found.`,
+    };
+  }
+  return {
+    rig: {
+      ...rig,
+      ikChains: existing.map((c) =>
+        c.id === chainId
+          ? { ...c, bendDirection: c.bendDirection === 1 ? -1 : 1 }
+          : c,
+      ),
+    },
+    ok: true,
+  };
+}
+
 

@@ -237,6 +237,10 @@ export function App() {
             store.toggleOnionSkin();
           }
           break;
+        case "b":
+          e.preventDefault();
+          store.toggleShowBones();
+          break;
         default:
           break;
       }
@@ -282,12 +286,15 @@ export function App() {
       mode={store.mode}
       tool={store.tool}
       showAllPivots={store.showAllPivots}
+      showBones={store.showBones}
       selectedNodeId={store.selectedNodeId}
       pathSelection={store.pathSelection}
       penDraft={store.penDraft}
       viewport={store.viewport}
       onSetTool={store.setTool}
       onToggleShowAllPivots={store.toggleShowAllPivots}
+      onToggleShowBones={store.toggleShowBones}
+      onApplyIkSolve={store.applyIkSolve}
       onSelectNode={store.setSelectedNodeId}
       onSelectPathAnchor={store.setPathSelection}
       onSetPenDraft={store.setPenDraft}
@@ -328,6 +335,12 @@ export function App() {
       onClearPoseVariant={store.clearPoseVariant}
       onUpdateTransform={store.updateNodeTransform}
       onUpdateNodeClipBy={store.updateNodeClipBy}
+      onSetRotationConstraint={store.setRotationConstraint}
+      onSetNodeDeformer={store.setNodeDeformer}
+      onAddRigIkChain={store.addRigIkChain}
+      onToggleRigIkChain={store.toggleRigIkChain}
+      onFlipRigIkChainBend={store.flipRigIkChainBend}
+      onRemoveRigIkChain={store.removeRigIkChain}
       onMovePivot={store.movePivot}
       onUpdateStyle={store.updateStyle}
       onUpdateShapePathD={store.updateShapePathD}
@@ -382,6 +395,7 @@ export function App() {
         hasActivePose={Boolean(store.activePose)}
         hasActiveAnimation={Boolean(store.activeAnimation)}
         poseLibrary={store.poseLibrary}
+        showBones={store.showBones}
         isDirty={store.isDirty}
         dirtyFiles={store.dirtyFiles}
         canUndo={store.canUndo}
@@ -395,6 +409,7 @@ export function App() {
         onApplyPoseAtPlayhead={store.applyPoseAtPlayhead}
         onSaveCurrentFrameAsPose={store.saveCurrentFrameAsPose}
         onMirrorActivePoseOrFrame={store.mirrorActivePoseOrFrame}
+        onToggleShowBones={store.toggleShowBones}
         onUndo={store.undo}
         onRedo={store.redo}
         onSave={() => void store.saveActive()}

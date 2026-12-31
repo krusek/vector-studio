@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { evaluateScene } from "../../core/evaluate";
 import {
+  clampRotationToConstraint,
+  solveTwoBoneIk,
+} from "../../core/ik";
+import {
   IDENTITY_MATRIX,
   applyMatrixToPoint,
   invertMatrix,
@@ -35,19 +39,26 @@ import {
 } from "../../core/serialize";
 import { exportFrameToSvg } from "../../core/svgExport";
 import {
+  addIkChain,
   addNode,
   createDefaultShapeNode,
   deleteNode,
   findNodeById,
   findParentOf,
+  flipIkChainBend,
   generateUniqueId,
   groupNodes,
   moveNodePivot,
+  removeIkChain,
   reorderNode,
   reparentNode,
+  sanitizeIkChains,
   setActiveVariant,
   setGroupSlot,
   setNodeClipBy,
+  setNodeRotationConstraint,
+  setShapeDeformer,
+  toggleIkChain,
   ungroupNode,
   updateNode,
   type ShapeKind,
@@ -55,14 +66,18 @@ import {
 import type {
   AnimationDocument,
   AnimationProperty,
+  CurveDeformer,
   EasingType,
   EvaluationResult,
   EvaluationWarning,
+  GroupNode,
+  IkChain,
   PartialTransform2D,
   Point2D,
   PoseDocument,
   PoseNodeOverride,
   RigDocument,
+  RotationConstraint,
   Style,
   Transform2D,
   TransformProperty,
@@ -146,7 +161,19 @@ export interface PoseLibraryItem {
 }
 
 export function getWarningKey(w: EvaluationWarning): string {
-  return `${w.code}:${w.source}:${w.nodeId}:${w.variantId ?? ""}:${w.clipTargetId ?? ""}`;
+  return `${w.code}:${w.source}:${w.nodeId}:${w.variantId ?? ""}:${w.clipTargetId ?? ""}:${w.deformerBoneId ?? ""}`;
+}
+
+function withSanitizedIkChains(
+  rigDoc: RigDocument,
+  nextRoot: GroupNode,
+): RigDocument {
+  const nextChains = sanitizeIkChains(nextRoot, rigDoc.ikChains);
+  if (nextChains && nextChains.length > 0) {
+    return { ...rigDoc, root: nextRoot, ikChains: nextChains };
+  }
+  const { ikChains: _removed, ...rest } = rigDoc;
+  return { ...rest, root: nextRoot };
 }
 
 interface HistorySnapshot {
@@ -348,6 +375,7 @@ export function useStudioStore() {
   const [mode, setModeState] = useState<EditorMode>("animation");
   const [tool, setToolState] = useState<CanvasTool>("rotate");
   const [showAllPivots, setShowAllPivots] = useState<boolean>(false);
+  const [showBones, setShowBones] = useState<boolean>(false);
 
   const [rigPath, setRigPath] = useState<string | null>(null);
   const [rig, setRig] = useState<RigDocument | null>(null);
@@ -922,6 +950,10 @@ export function useStudioStore() {
     setShowAllPivots((v) => !v);
   }, []);
 
+  const toggleShowBones = useCallback(() => {
+    setShowBones((v) => !v);
+  }, []);
+
   const toggleOnionSkin = useCallback(() => {
     setOnionSkinEnabled((v) => !v);
   }, []);
@@ -1078,6 +1110,20 @@ export function useStudioStore() {
         pushUndoSnapshot();
       }
 
+      const targetNode = findNodeById(s.rig.root, nodeId);
+      const effectivePatch: PartialTransform2D =
+        patch.rotation !== undefined &&
+        targetNode?.type === "group" &&
+        targetNode.constraints?.rotation
+          ? {
+              ...patch,
+              rotation: clampRotationToConstraint(
+                patch.rotation,
+                targetNode.constraints.rotation,
+              ).value,
+            }
+          : patch;
+
       if (s.mode === "rig") {
         setRig((prev) => {
           if (!prev) return prev;
@@ -1085,35 +1131,35 @@ export function useStudioStore() {
             ...prev,
             root: updateNode(prev.root, nodeId, (node) => {
               const nextZIndex =
-                patch.zIndex !== undefined
-                  ? roundNumber(patch.zIndex)
+                effectivePatch.zIndex !== undefined
+                  ? roundNumber(effectivePatch.zIndex)
                   : node.transform.zIndex;
               const { zIndex: _prevZ, ...baseTransform } = node.transform;
               const nextTransform: Transform2D = {
                 ...baseTransform,
                 x:
-                  patch.x !== undefined
-                    ? roundNumber(patch.x)
+                  effectivePatch.x !== undefined
+                    ? roundNumber(effectivePatch.x)
                     : node.transform.x,
                 y:
-                  patch.y !== undefined
-                    ? roundNumber(patch.y)
+                  effectivePatch.y !== undefined
+                    ? roundNumber(effectivePatch.y)
                     : node.transform.y,
                 rotation:
-                  patch.rotation !== undefined
-                    ? roundNumber(patch.rotation)
+                  effectivePatch.rotation !== undefined
+                    ? roundNumber(effectivePatch.rotation)
                     : node.transform.rotation,
                 scaleX:
-                  patch.scaleX !== undefined
-                    ? roundNumber(patch.scaleX, 4)
+                  effectivePatch.scaleX !== undefined
+                    ? roundNumber(effectivePatch.scaleX, 4)
                     : node.transform.scaleX,
                 scaleY:
-                  patch.scaleY !== undefined
-                    ? roundNumber(patch.scaleY, 4)
+                  effectivePatch.scaleY !== undefined
+                    ? roundNumber(effectivePatch.scaleY, 4)
                     : node.transform.scaleY,
                 opacity:
-                  patch.opacity !== undefined
-                    ? Math.max(0, Math.min(1, roundNumber(patch.opacity, 4)))
+                  effectivePatch.opacity !== undefined
+                    ? Math.max(0, Math.min(1, roundNumber(effectivePatch.opacity, 4)))
                     : node.transform.opacity,
               };
               if (nextZIndex !== undefined && nextZIndex !== 0) {
@@ -1136,21 +1182,23 @@ export function useStudioStore() {
           if (!prev) return prev;
           const existing = prev.nodes[nodeId] ?? {};
           const nextOverride: PoseNodeOverride = { ...existing };
-          if (patch.x !== undefined) nextOverride.x = roundNumber(patch.x);
-          if (patch.y !== undefined) nextOverride.y = roundNumber(patch.y);
-          if (patch.rotation !== undefined)
-            nextOverride.rotation = roundNumber(patch.rotation);
-          if (patch.scaleX !== undefined)
-            nextOverride.scaleX = roundNumber(patch.scaleX, 4);
-          if (patch.scaleY !== undefined)
-            nextOverride.scaleY = roundNumber(patch.scaleY, 4);
-          if (patch.opacity !== undefined)
+          if (effectivePatch.x !== undefined)
+            nextOverride.x = roundNumber(effectivePatch.x);
+          if (effectivePatch.y !== undefined)
+            nextOverride.y = roundNumber(effectivePatch.y);
+          if (effectivePatch.rotation !== undefined)
+            nextOverride.rotation = roundNumber(effectivePatch.rotation);
+          if (effectivePatch.scaleX !== undefined)
+            nextOverride.scaleX = roundNumber(effectivePatch.scaleX, 4);
+          if (effectivePatch.scaleY !== undefined)
+            nextOverride.scaleY = roundNumber(effectivePatch.scaleY, 4);
+          if (effectivePatch.opacity !== undefined)
             nextOverride.opacity = Math.max(
               0,
-              Math.min(1, roundNumber(patch.opacity, 4)),
+              Math.min(1, roundNumber(effectivePatch.opacity, 4)),
             );
-          if (patch.zIndex !== undefined)
-            nextOverride.zIndex = roundNumber(patch.zIndex);
+          if (effectivePatch.zIndex !== undefined)
+            nextOverride.zIndex = roundNumber(effectivePatch.zIndex);
           return {
             ...prev,
             nodes: {
@@ -1170,7 +1218,7 @@ export function useStudioStore() {
         setActiveAnimation((prev) => {
           if (!prev) return prev;
           let next = prev;
-          const entries = Object.entries(patch) as [
+          const entries = Object.entries(effectivePatch) as [
             TransformProperty,
             number | undefined,
           ][];
@@ -1419,7 +1467,7 @@ export function useStudioStore() {
       name: `${target.name} Group`,
     });
     if (res.groupId) {
-      setRig({ ...s.rig, root: res.root });
+      setRig(withSanitizedIkChains(s.rig, res.root));
       setSelectedNodeId(res.groupId);
       setRigDirty(true);
     }
@@ -1434,7 +1482,7 @@ export function useStudioStore() {
     const parent = findParentOf(s.rig.root, s.selectedNodeId);
     pushUndoSnapshot();
     const nextRoot = ungroupNode(s.rig.root, s.selectedNodeId);
-    setRig({ ...s.rig, root: nextRoot });
+    setRig(withSanitizedIkChains(s.rig, nextRoot));
     setSelectedNodeId(target.children[0]?.id ?? parent?.id ?? s.rig.root.id);
     setRigDirty(true);
   }, [pushUndoSnapshot]);
@@ -1451,7 +1499,7 @@ export function useStudioStore() {
         return { ok: false, reason: res.reason };
       }
       pushUndoSnapshot();
-      setRig({ ...s.rig, root: res.root });
+      setRig(withSanitizedIkChains(s.rig, res.root));
       setRigDirty(true);
       return { ok: true };
     },
@@ -1474,7 +1522,7 @@ export function useStudioStore() {
         return { ok: false, reason: res.reason };
       }
       pushUndoSnapshot();
-      setRig({ ...s.rig, root: res.root });
+      setRig(withSanitizedIkChains(s.rig, res.root));
       setRigDirty(true);
       return { ok: true };
     },
@@ -1979,7 +2027,7 @@ export function useStudioStore() {
       if (nextRoot === s.rig.root) return;
 
       pushUndoSnapshot();
-      setRig({ ...s.rig, root: nextRoot });
+      setRig(withSanitizedIkChains(s.rig, nextRoot));
       setRigDirty(true);
       if (
         s.selectedNodeId === nodeId ||
@@ -1993,6 +2041,189 @@ export function useStudioStore() {
       showToast(`Deleted ${target.name}`);
     },
     [pushUndoSnapshot, showToast],
+  );
+
+  // Rig-mode Rotation Constraints, Curve Deformers, and IK Chains (Feature 007)
+  const setRotationConstraint = useCallback(
+    (nodeId: string, constraint: RotationConstraint | undefined) => {
+      const s = stateRef.current;
+      if (!s.rig || s.mode !== "rig") return;
+      const res = setNodeRotationConstraint(
+        s.rig.root,
+        nodeId,
+        constraint ?? null,
+      );
+      if (!res.ok) {
+        if (res.reason) showToast(res.reason);
+        return;
+      }
+      if (res.root === s.rig.root) return;
+      pushUndoSnapshot();
+      setRig((prev) => (prev ? { ...prev, root: res.root } : prev));
+      setRigDirty(true);
+    },
+    [pushUndoSnapshot, showToast],
+  );
+
+  const setNodeDeformer = useCallback(
+    (shapeId: string, deformer: CurveDeformer | undefined) => {
+      const s = stateRef.current;
+      if (!s.rig || s.mode !== "rig") return;
+      const res = setShapeDeformer(s.rig.root, shapeId, deformer ?? null);
+      if (!res.ok) {
+        if (res.reason) showToast(res.reason);
+        return;
+      }
+      if (res.root === s.rig.root) return;
+      pushUndoSnapshot();
+      setRig((prev) => (prev ? { ...prev, root: res.root } : prev));
+      setRigDirty(true);
+    },
+    [pushUndoSnapshot, showToast],
+  );
+
+  const addRigIkChain = useCallback(
+    (chain: IkChain): boolean => {
+      const s = stateRef.current;
+      if (!s.rig || s.mode !== "rig") return false;
+      const res = addIkChain(s.rig, chain);
+      if (!res.ok) {
+        if (res.reason) showToast(res.reason);
+        return false;
+      }
+      pushUndoSnapshot();
+      setRig(res.rig);
+      setRigDirty(true);
+      showToast(`Added IK chain "${chain.name}"`);
+      return true;
+    },
+    [pushUndoSnapshot, showToast],
+  );
+
+  const toggleRigIkChain = useCallback(
+    (chainId: string) => {
+      const s = stateRef.current;
+      if (!s.rig || s.mode !== "rig") return;
+      const res = toggleIkChain(s.rig, chainId);
+      if (!res.ok) {
+        if (res.reason) showToast(res.reason);
+        return;
+      }
+      pushUndoSnapshot();
+      setRig(res.rig);
+      setRigDirty(true);
+    },
+    [pushUndoSnapshot, showToast],
+  );
+
+  const flipRigIkChainBend = useCallback(
+    (chainId: string) => {
+      const s = stateRef.current;
+      if (!s.rig || s.mode !== "rig") return;
+      const res = flipIkChainBend(s.rig, chainId);
+      if (!res.ok) {
+        if (res.reason) showToast(res.reason);
+        return;
+      }
+      pushUndoSnapshot();
+      setRig(res.rig);
+      setRigDirty(true);
+    },
+    [pushUndoSnapshot, showToast],
+  );
+
+  const removeRigIkChain = useCallback(
+    (chainId: string) => {
+      const s = stateRef.current;
+      if (!s.rig || s.mode !== "rig") return;
+      const res = removeIkChain(s.rig, chainId);
+      if (!res.ok) {
+        if (res.reason) showToast(res.reason);
+        return;
+      }
+      pushUndoSnapshot();
+      setRig(res.rig);
+      setRigDirty(true);
+      showToast(`Removed IK chain "${chainId}"`);
+    },
+    [pushUndoSnapshot, showToast],
+  );
+
+  // Pose / Animation mode live 2-bone IK solver (strictly isolated from rig.vstudio.json)
+  const applyIkSolve = useCallback(
+    (chainId: string, targetWorld: Point2D, recordUndo = true): boolean => {
+      const s = stateRef.current;
+      if (!s.rig || s.mode === "rig") return false;
+
+      const currentEval =
+        s.mode === "pose" && s.activePose
+          ? evaluateScene(s.rig, { pose: s.activePose })
+          : s.mode === "animation" && s.activeAnimation
+            ? evaluateScene(s.rig, {
+                animation: s.activeAnimation,
+                time: s.currentTime,
+              })
+            : null;
+      if (!currentEval) return false;
+
+      const solved = solveTwoBoneIk(s.rig, currentEval, chainId, targetWorld);
+      if (!solved.ok) return false;
+
+      if (recordUndo) {
+        pushUndoSnapshot();
+      }
+
+      if (s.mode === "pose" && s.activePose) {
+        setActivePose((prev) => {
+          if (!prev) return prev;
+          const upperExisting = prev.nodes[solved.upperId] ?? {};
+          const lowerExisting = prev.nodes[solved.lowerId] ?? {};
+          return {
+            ...prev,
+            nodes: {
+              ...prev.nodes,
+              [solved.upperId]: {
+                ...upperExisting,
+                rotation: solved.upperRotation,
+              },
+              [solved.lowerId]: {
+                ...lowerExisting,
+                rotation: solved.lowerRotation,
+              },
+            },
+          };
+        });
+        setPoseDirty(true);
+        return true;
+      }
+
+      if (s.mode === "animation" && s.activeAnimation) {
+        const t = s.currentTime;
+        setActiveAnimation((prev) => {
+          if (!prev) return prev;
+          let next = upsertTrackKeyframe(
+            prev,
+            solved.upperId,
+            "rotation",
+            t,
+            solved.upperRotation,
+          );
+          next = upsertTrackKeyframe(
+            next,
+            solved.lowerId,
+            "rotation",
+            t,
+            solved.lowerRotation,
+          );
+          return next;
+        });
+        setAnimDirty(true);
+        return true;
+      }
+
+      return false;
+    },
+    [pushUndoSnapshot],
   );
 
   const commitPenPath = useCallback(
@@ -2391,6 +2622,8 @@ export function useStudioStore() {
     setTool,
     showAllPivots,
     toggleShowAllPivots,
+    showBones,
+    toggleShowBones,
 
     // Transient onion skinning (never persisted)
     onionSkinEnabled,
@@ -2455,6 +2688,13 @@ export function useStudioStore() {
     pushUndoSnapshot,
     updateNodeTransform,
     updateNodeClipBy,
+    setRotationConstraint,
+    setNodeDeformer,
+    addRigIkChain,
+    toggleRigIkChain,
+    flipRigIkChainBend,
+    removeRigIkChain,
+    applyIkSolve,
     toggleNodeSlot,
     setSlotVariant,
     clearPoseVariant,

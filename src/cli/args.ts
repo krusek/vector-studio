@@ -1,6 +1,10 @@
 import { parseArgs as nodeParseArgs } from "node:util";
 import type { OnionSkinMode } from "../core/onionSkin";
-import { EASING_TYPES, type EasingType } from "../core/types";
+import {
+  EASING_TYPES,
+  type EasingType,
+  type IkBendDirection,
+} from "../core/types";
 import { CliError, EXIT_USAGE_ERROR, type SubcommandName } from "./types";
 
 export interface ValidateArgs {
@@ -80,6 +84,34 @@ export type RawPatchOp =
     }
   | {
       kind: "mirror";
+      time?: number;
+      easing?: EasingType;
+    }
+  | {
+      kind: "set-rotation-limit";
+      nodeId: string;
+      limit: { min: number; max: number } | null;
+    }
+  | {
+      kind: "add-ik";
+      id: string;
+      upperId: string;
+      lowerId: string;
+      effectorId: string;
+      bendDirection: IkBendDirection;
+    }
+  | { kind: "remove-ik"; chainId: string }
+  | {
+      kind: "set-deformer";
+      nodeId: string;
+      boneIds: string[] | null;
+      falloff?: number;
+    }
+  | {
+      kind: "solve-ik";
+      chainId: string;
+      target: { x: number; y: number };
+      bendDirection?: IkBendDirection;
       time?: number;
       easing?: EasingType;
     };
@@ -622,9 +654,10 @@ export function parsePatchArgs(argv: string[]): PatchArgs {
   const ops: RawPatchOp[] = [];
   let globalCompensate = false;
   let lastPivotOpIndex = -1;
-  let lastMirrorOpIndex = -1;
-  let lastPoseOrMirrorOpIndex = -1;
-  let pendingMirrorTime: number | undefined;
+  let lastTimeTargetOpIndex = -1;
+  let lastEasingTargetOpIndex = -1;
+  let lastSolveIkOpIndex = -1;
+  let pendingTime: number | undefined;
   let pendingEasing: EasingType | undefined;
   const easingSet = new Set<string>(EASING_TYPES);
 
@@ -689,7 +722,8 @@ export function parsePatchArgs(argv: string[]): PatchArgs {
         );
       }
       const time = parseNonNegativeNumber(rawTime, "--apply-pose time");
-      lastPoseOrMirrorOpIndex = ops.length;
+      lastEasingTargetOpIndex = ops.length;
+      lastSolveIkOpIndex = -1;
       ops.push({
         kind: "apply-pose",
         posePath,
@@ -700,29 +734,45 @@ export function parsePatchArgs(argv: string[]): PatchArgs {
       continue;
     }
     if (token === "--mirror") {
-      lastMirrorOpIndex = ops.length;
-      lastPoseOrMirrorOpIndex = ops.length;
+      lastTimeTargetOpIndex = ops.length;
+      lastEasingTargetOpIndex = ops.length;
+      lastSolveIkOpIndex = -1;
       ops.push({
         kind: "mirror",
-        ...(pendingMirrorTime !== undefined ? { time: pendingMirrorTime } : {}),
+        ...(pendingTime !== undefined ? { time: pendingTime } : {}),
         ...(pendingEasing !== undefined ? { easing: pendingEasing } : {}),
       });
-      pendingMirrorTime = undefined;
+      pendingTime = undefined;
       pendingEasing = undefined;
       continue;
     }
     if (token === "--time") {
       const rawTime = requireArg(token, ++i, "<seconds>");
       const time = parseNonNegativeNumber(rawTime, "--time");
-      const lastOp = lastMirrorOpIndex >= 0 ? ops[lastMirrorOpIndex] : undefined;
-      if (lastOp && lastOp.kind === "mirror" && lastOp.time === undefined) {
+      const lastOp =
+        lastTimeTargetOpIndex >= 0 ? ops[lastTimeTargetOpIndex] : undefined;
+      if (
+        lastOp &&
+        (lastOp.kind === "mirror" || lastOp.kind === "solve-ik") &&
+        lastOp.time === undefined
+      ) {
         lastOp.time = time;
-      } else if (pendingMirrorTime === undefined) {
-        pendingMirrorTime = time;
+        if (lastOp.kind === "solve-ik") {
+          for (let j = lastTimeTargetOpIndex - 1; j >= 0; j -= 1) {
+            const prev = ops[j];
+            if (prev.kind === "solve-ik" && prev.time === undefined) {
+              prev.time = time;
+            } else {
+              break;
+            }
+          }
+        }
+      } else if (pendingTime === undefined) {
+        pendingTime = time;
       } else {
         throw new CliError(
           EXIT_USAGE_ERROR,
-          "Duplicate --time option without a corresponding --mirror operation.",
+          "Duplicate --time option without a corresponding --mirror or --solve-ik operation.",
           usage,
         );
       }
@@ -742,17 +792,31 @@ export function parsePatchArgs(argv: string[]): PatchArgs {
         );
       }
       const easing = rawEasing as EasingType;
-      if (lastPoseOrMirrorOpIndex >= 0) {
-        const op = ops[lastPoseOrMirrorOpIndex];
-        if (op.kind === "apply-pose" || op.kind === "mirror") {
+      if (lastEasingTargetOpIndex >= 0) {
+        const op = ops[lastEasingTargetOpIndex];
+        if (
+          op.kind === "apply-pose" ||
+          op.kind === "mirror" ||
+          op.kind === "solve-ik"
+        ) {
           op.easing = easing;
+          if (op.kind === "solve-ik") {
+            for (let j = lastEasingTargetOpIndex - 1; j >= 0; j -= 1) {
+              const prev = ops[j];
+              if (prev.kind === "solve-ik" && prev.easing === undefined) {
+                prev.easing = easing;
+              } else {
+                break;
+              }
+            }
+          }
         }
       } else if (pendingEasing === undefined) {
         pendingEasing = easing;
       } else {
         throw new CliError(
           EXIT_USAGE_ERROR,
-          "Duplicate --easing option without a corresponding --apply-pose or --mirror operation.",
+          "Duplicate --easing option without a corresponding --apply-pose, --mirror, or --solve-ik operation.",
           usage,
         );
       }
@@ -966,6 +1030,241 @@ export function parsePatchArgs(argv: string[]): PatchArgs {
       ops.push({ kind: "delete-node", nodeId });
       continue;
     }
+    if (token === "--set-rotation-limit") {
+      const rawPair = requireArg(token, ++i, "<nodeId>=<min,max|none>");
+      const eqIdx = rawPair.indexOf("=");
+      if (eqIdx <= 0 || eqIdx === rawPair.length - 1) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          `Invalid --set-rotation-limit argument "${rawPair}". Expected <nodeId>=<min>,<max> or <nodeId>=none.`,
+          usage,
+        );
+      }
+      const nodeId = rawPair.slice(0, eqIdx).trim();
+      const rhs = rawPair.slice(eqIdx + 1).trim();
+      if (!nodeId || !rhs) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          `Invalid --set-rotation-limit argument "${rawPair}". Expected non-empty <nodeId>=<min>,<max> or <nodeId>=none.`,
+          usage,
+        );
+      }
+      if (rhs === "none") {
+        ops.push({ kind: "set-rotation-limit", nodeId, limit: null });
+      } else {
+        const parts = rhs.split(",");
+        if (parts.length !== 2) {
+          throw new CliError(
+            EXIT_USAGE_ERROR,
+            `Invalid --set-rotation-limit range "${rhs}". Expected <min>,<max> or none.`,
+            usage,
+          );
+        }
+        const min = parseFiniteNumber(
+          parts[0].trim(),
+          "--set-rotation-limit min",
+        );
+        const max = parseFiniteNumber(
+          parts[1].trim(),
+          "--set-rotation-limit max",
+        );
+        ops.push({ kind: "set-rotation-limit", nodeId, limit: { min, max } });
+      }
+      lastSolveIkOpIndex = -1;
+      continue;
+    }
+    if (token === "--add-ik") {
+      const rawSpec = requireArg(
+        token,
+        ++i,
+        "<id>:<upperId>:<lowerId>:<effectorId>[:1|-1]",
+      );
+      const parts = rawSpec.split(":");
+      if (parts.length !== 4 && parts.length !== 5) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          `Invalid --add-ik argument "${rawSpec}". Expected <id>:<upperId>:<lowerId>:<effectorId>[:1|-1].`,
+          usage,
+        );
+      }
+      const id = parts[0].trim();
+      const upperId = parts[1].trim();
+      const lowerId = parts[2].trim();
+      const effectorId = parts[3].trim();
+      if (!id || !upperId || !lowerId || !effectorId) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          `Invalid --add-ik argument "${rawSpec}". Expected non-empty id, upperId, lowerId, and effectorId.`,
+          usage,
+        );
+      }
+      let bendDirection: IkBendDirection = 1;
+      if (parts.length === 5) {
+        const rawBend = parts[4].trim();
+        if (rawBend === "1") {
+          bendDirection = 1;
+        } else if (rawBend === "-1") {
+          bendDirection = -1;
+        } else {
+          throw new CliError(
+            EXIT_USAGE_ERROR,
+            `Invalid --add-ik bend direction "${rawBend}". Expected 1 or -1.`,
+            usage,
+          );
+        }
+      }
+      ops.push({
+        kind: "add-ik",
+        id,
+        upperId,
+        lowerId,
+        effectorId,
+        bendDirection,
+      });
+      lastSolveIkOpIndex = -1;
+      continue;
+    }
+    if (token === "--remove-ik") {
+      const chainId = requireArg(token, ++i, "<id>").trim();
+      if (!chainId) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          "--remove-ik requires a non-empty <id>.",
+          usage,
+        );
+      }
+      ops.push({ kind: "remove-ik", chainId });
+      lastSolveIkOpIndex = -1;
+      continue;
+    }
+    if (token === "--set-deformer") {
+      const rawPair = requireArg(
+        token,
+        ++i,
+        "<shapeId>=<b1,b2,...>[:<falloff>]|none",
+      );
+      const eqIdx = rawPair.indexOf("=");
+      if (eqIdx <= 0 || eqIdx === rawPair.length - 1) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          `Invalid --set-deformer argument "${rawPair}". Expected <shapeId>=<b1,b2,...>[:<falloff>] or <shapeId>=none.`,
+          usage,
+        );
+      }
+      const nodeId = rawPair.slice(0, eqIdx).trim();
+      const rhs = rawPair.slice(eqIdx + 1).trim();
+      if (!nodeId || !rhs) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          `Invalid --set-deformer argument "${rawPair}". Expected non-empty <shapeId>=<b1,b2,...>[:<falloff>] or <shapeId>=none.`,
+          usage,
+        );
+      }
+      if (rhs === "none") {
+        ops.push({ kind: "set-deformer", nodeId, boneIds: null });
+      } else {
+        const colonIdx = rhs.indexOf(":");
+        const rawBones = colonIdx === -1 ? rhs : rhs.slice(0, colonIdx);
+        let falloff: number | undefined;
+        if (colonIdx !== -1) {
+          const rawFalloff = rhs.slice(colonIdx + 1).trim();
+          if (!rawFalloff || rawFalloff.includes(":")) {
+            throw new CliError(
+              EXIT_USAGE_ERROR,
+              `Invalid --set-deformer falloff in "${rawPair}". Expected a single numeric falloff after ":".`,
+              usage,
+            );
+          }
+          falloff = parseFiniteNumber(rawFalloff, "--set-deformer falloff");
+        }
+        const boneIds = rawBones.split(",").map((s) => s.trim());
+        if (boneIds.some((b) => b.length === 0)) {
+          throw new CliError(
+            EXIT_USAGE_ERROR,
+            `Invalid --set-deformer bone list in "${rawPair}". Expected non-empty comma-separated bone IDs.`,
+            usage,
+          );
+        }
+        ops.push({
+          kind: "set-deformer",
+          nodeId,
+          boneIds,
+          ...(falloff !== undefined ? { falloff } : {}),
+        });
+      }
+      lastSolveIkOpIndex = -1;
+      continue;
+    }
+    if (token === "--solve-ik") {
+      const rawPair = requireArg(token, ++i, "<chainId>=<x>,<y>");
+      const eqIdx = rawPair.indexOf("=");
+      if (eqIdx <= 0 || eqIdx === rawPair.length - 1) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          `Invalid --solve-ik argument "${rawPair}". Expected <chainId>=<x>,<y>.`,
+          usage,
+        );
+      }
+      const chainId = rawPair.slice(0, eqIdx).trim();
+      const rhs = rawPair.slice(eqIdx + 1).trim();
+      const coords = rhs.split(",");
+      if (!chainId || coords.length !== 2) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          `Invalid --solve-ik target "${rawPair}". Expected <chainId>=<x>,<y>.`,
+          usage,
+        );
+      }
+      const x = parseFiniteNumber(coords[0].trim(), "--solve-ik x");
+      const y = parseFiniteNumber(coords[1].trim(), "--solve-ik y");
+      lastSolveIkOpIndex = ops.length;
+      lastTimeTargetOpIndex = ops.length;
+      lastEasingTargetOpIndex = ops.length;
+      ops.push({
+        kind: "solve-ik",
+        chainId,
+        target: { x, y },
+        ...(pendingTime !== undefined ? { time: pendingTime } : {}),
+        ...(pendingEasing !== undefined ? { easing: pendingEasing } : {}),
+      });
+      pendingTime = undefined;
+      pendingEasing = undefined;
+      continue;
+    }
+    if (token === "--bend") {
+      const rawBend = requireArg(token, ++i, "<1|-1>").trim();
+      if (rawBend !== "1" && rawBend !== "-1") {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          `Invalid --bend value "${rawBend}". Expected 1 or -1.`,
+          usage,
+        );
+      }
+      if (lastSolveIkOpIndex < 0) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          "--bend must immediately follow a --solve-ik operation.",
+          usage,
+        );
+      }
+      const targetOp = ops[lastSolveIkOpIndex];
+      if (!targetOp || targetOp.kind !== "solve-ik") {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          "--bend must immediately follow a --solve-ik operation.",
+          usage,
+        );
+      }
+      if (targetOp.bendDirection !== undefined) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          `Duplicate --bend option for --solve-ik "${targetOp.chainId}".`,
+          usage,
+        );
+      }
+      targetOp.bendDirection = rawBend === "1" ? 1 : -1;
+      continue;
+    }
     if (token.startsWith("-")) {
       throw new CliError(
         EXIT_USAGE_ERROR,
@@ -1014,10 +1313,10 @@ export function parsePatchArgs(argv: string[]): PatchArgs {
     );
   }
 
-  if (pendingMirrorTime !== undefined) {
+  if (pendingTime !== undefined) {
     throw new CliError(
       EXIT_USAGE_ERROR,
-      "--time requires a --mirror operation.",
+      "--time requires a --mirror or --solve-ik operation.",
       usage,
     );
   }
@@ -1025,7 +1324,7 @@ export function parsePatchArgs(argv: string[]): PatchArgs {
   if (pendingEasing !== undefined) {
     throw new CliError(
       EXIT_USAGE_ERROR,
-      "--easing requires a --apply-pose or --mirror operation.",
+      "--easing requires a --apply-pose, --mirror, or --solve-ik operation.",
       usage,
     );
   }

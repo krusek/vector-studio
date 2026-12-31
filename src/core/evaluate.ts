@@ -1,3 +1,5 @@
+import { deformPathByBones, type DeformerBoneSample } from "./deformer";
+import { clampRotationToConstraint } from "./ik";
 import {
   IDENTITY_MATRIX,
   composeLocalMatrix,
@@ -16,6 +18,7 @@ import type {
   PoseDocument,
   RigDocument,
   RigNode,
+  ShapeNode,
   Transform2D,
   VariantAnimationTrack,
 } from "./types";
@@ -289,6 +292,13 @@ export function evaluateScene(
           opacity: clamp01(node.transform.opacity),
         };
 
+    if (node.type === "group" && node.constraints?.rotation) {
+      rawTransform.rotation = clampRotationToConstraint(
+        rawTransform.rotation,
+        node.constraints.rotation,
+      ).value;
+    }
+
     const localMatrix = composeLocalMatrix(rawTransform, node.pivot);
     const worldMatrix = multiplyMatrices(parentWorld, localMatrix);
     const effectiveOpacity = parentOpacity * rawTransform.opacity;
@@ -394,5 +404,109 @@ export function evaluateScene(
     }
   }
 
+  // Pass 3 (lazy): Evaluate curve/bone deformers on active-branch path shapes.
+  const activeDeformedNodes: EvaluatedNode[] = [];
+  for (const evaluated of nodes.values()) {
+    if (
+      evaluated.inActiveBranch &&
+      evaluated.node.type === "shape" &&
+      evaluated.node.geometry.kind === "path" &&
+      evaluated.node.deformer !== undefined
+    ) {
+      activeDeformedNodes.push(evaluated);
+    }
+  }
+
+  if (activeDeformedNodes.length > 0) {
+    const restWorldMatrices = computeRestWorldMatrices(rig.root);
+
+    for (const evaluated of activeDeformedNodes) {
+      const shape = evaluated.node as ShapeNode;
+      if (shape.geometry.kind !== "path" || !shape.deformer) {
+        continue;
+      }
+
+      const deformer = shape.deformer;
+      let skipDeform = false;
+      const boneSamples: DeformerBoneSample[] = [];
+
+      for (const boneId of deformer.boneIds) {
+        const boneEval = nodes.get(boneId);
+        if (!boneEval || boneEval.node.type !== "group") {
+          skipDeform = true;
+          continue;
+        }
+        if (!boneEval.inActiveBranch) {
+          pushWarning(`INACTIVE_DEFORMER_BONE:${evaluated.id}:${boneId}`, {
+            code: "INACTIVE_DEFORMER_BONE",
+            nodeId: evaluated.id,
+            deformerBoneId: boneId,
+            source: warningSource,
+            message: `Deformed shape "${evaluated.id}" references bone "${boneId}", which is currently in an inactive swap-slot branch; deformation skipped.`,
+          });
+          skipDeform = true;
+          continue;
+        }
+        const boneRestWorld = restWorldMatrices.get(boneId);
+        if (!boneRestWorld) {
+          skipDeform = true;
+          continue;
+        }
+        boneSamples.push({
+          id: boneId,
+          pivot: boneEval.node.pivot,
+          restWorldMatrix: boneRestWorld,
+          currentWorldMatrix: boneEval.worldMatrix,
+        });
+      }
+
+      if (skipDeform || boneSamples.length < 2) {
+        continue;
+      }
+
+      const shapeRestWorld = restWorldMatrices.get(shape.id);
+      if (!shapeRestWorld) {
+        continue;
+      }
+
+      const deformed = deformPathByBones(
+        shape.geometry.d,
+        shapeRestWorld,
+        evaluated.worldMatrix,
+        boneSamples,
+        deformer.falloff,
+      );
+      if (deformed.ok) {
+        evaluated.deformedPathD = deformed.d;
+      }
+    }
+  }
+
   return { nodes, drawOrder, warnings };
+}
+
+function computeRestWorldMatrices(root: RigNode): Map<string, Matrix2D> {
+  const map = new Map<string, Matrix2D>();
+  const walkRest = (node: RigNode, parentWorld: Matrix2D) => {
+    const rotation =
+      node.type === "group" && node.constraints?.rotation
+        ? clampRotationToConstraint(
+            node.transform.rotation,
+            node.constraints.rotation,
+          ).value
+        : node.transform.rotation;
+    const localMatrix = composeLocalMatrix(
+      { ...node.transform, rotation },
+      node.pivot,
+    );
+    const worldMatrix = multiplyMatrices(parentWorld, localMatrix);
+    map.set(node.id, worldMatrix);
+    if (node.type === "group") {
+      for (const child of node.children) {
+        walkRest(child, worldMatrix);
+      }
+    }
+  };
+  walkRest(root, IDENTITY_MATRIX);
+  return map;
 }

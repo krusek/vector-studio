@@ -12,6 +12,7 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from "react";
 import {
+  Bone,
   Check,
   Crosshair,
   Maximize2,
@@ -27,6 +28,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { evaluateScene } from "../../core/evaluate";
+import { clampRotationToConstraint } from "../../core/ik";
 import {
   IDENTITY_MATRIX,
   applyMatrixToPoint,
@@ -122,12 +124,19 @@ export interface CanvasViewportProps {
   mode: EditorMode;
   tool: CanvasTool;
   showAllPivots: boolean;
+  showBones: boolean;
   selectedNodeId: string | null;
   pathSelection: PathEditSelection | null;
   penDraft: PenDraftState | null;
   viewport: ViewportState;
   onSetTool: (tool: CanvasTool) => void;
   onToggleShowAllPivots: () => void;
+  onToggleShowBones: () => void;
+  onApplyIkSolve: (
+    chainId: string,
+    targetWorld: Point2D,
+    recordUndo?: boolean,
+  ) => boolean;
   onSelectNode: (id: string | null) => void;
   onSelectPathAnchor: (sel: PathEditSelection | null) => void;
   onSetPenDraft: Dispatch<SetStateAction<PenDraftState | null>>;
@@ -201,6 +210,10 @@ type DragSession =
       invNodeWorld: Matrix2D;
     }
   | {
+      kind: "ik-target";
+      chainId: string;
+    }
+  | {
       kind: "edit-anchor";
       nodeId: string;
       subpathIndex: number;
@@ -239,6 +252,7 @@ function renderShapePrimitive(
   onPointerDown: (e: ReactPointerEvent<SVGElement>) => void,
   onDoubleClick: (e: ReactMouseEvent<SVGElement>) => void,
   cursor: string,
+  deformedPathD?: string,
 ) {
   const g = node.geometry;
   const commonProps = {
@@ -254,7 +268,7 @@ function renderShapePrimitive(
 
   switch (g.kind) {
     case "path":
-      return <path d={g.d} {...commonProps} />;
+      return <path d={deformedPathD ?? g.d} {...commonProps} />;
     case "rect":
       return (
         <rect
@@ -282,13 +296,17 @@ function renderShapePrimitive(
   }
 }
 
-function renderClipGeometryPrimitive(node: ShapeNode, matrix: Matrix2D) {
+function renderClipGeometryPrimitive(
+  node: ShapeNode,
+  matrix: Matrix2D,
+  deformedPathD?: string,
+) {
   const transform = matrixToSvg(matrix);
   const g = node.geometry;
 
   switch (g.kind) {
     case "path":
-      return <path transform={transform} d={g.d} />;
+      return <path transform={transform} d={deformedPathD ?? g.d} />;
     case "rect":
       return (
         <rect
@@ -328,7 +346,7 @@ function renderClipGeometryPrimitive(node: ShapeNode, matrix: Matrix2D) {
   }
 }
 
-function renderGhostShapePrimitive(node: ShapeNode) {
+function renderGhostShapePrimitive(node: ShapeNode, deformedPathD?: string) {
   const g = node.geometry;
   const commonProps = {
     fill: node.style.fill,
@@ -340,7 +358,7 @@ function renderGhostShapePrimitive(node: ShapeNode) {
 
   switch (g.kind) {
     case "path":
-      return <path d={g.d} {...commonProps} />;
+      return <path d={deformedPathD ?? g.d} {...commonProps} />;
     case "rect":
       return (
         <rect
@@ -378,12 +396,15 @@ export function CanvasViewport({
   mode,
   tool,
   showAllPivots,
+  showBones,
   selectedNodeId,
   pathSelection,
   penDraft,
   viewport,
   onSetTool,
   onToggleShowAllPivots,
+  onToggleShowBones,
+  onApplyIkSolve,
   onSelectNode,
   onSelectPathAnchor,
   onSetPenDraft,
@@ -707,6 +728,26 @@ export function CanvasViewport({
       nodeId: selectedEval.id,
       invNodeWorld,
     };
+  };
+
+  const startIkTargetDrag = (
+    chainId: string,
+    e: ReactPointerEvent<SVGElement>,
+  ) => {
+    if (e.button === 1 || spacePressed) {
+      startPan(e);
+      return;
+    }
+    if (e.button !== 0 || mode === "rig") return;
+    e.stopPropagation();
+    onPushUndoSnapshot();
+    capturePointer(e.pointerId);
+    dragRef.current = {
+      kind: "ik-target",
+      chainId,
+    };
+    const worldPt = clientToWorld(e.clientX, e.clientY);
+    onApplyIkSolve(chainId, worldPt, false);
   };
 
   // Edit Path mode derived state
@@ -1265,6 +1306,13 @@ export function CanvasViewport({
       if (e.shiftKey) {
         nextRot = Math.round(nextRot / 15) * 15;
       }
+      const rotNode = rig ? findNodeById(rig.root, session.nodeId) : null;
+      if (rotNode?.type === "group" && rotNode.constraints?.rotation) {
+        nextRot = clampRotationToConstraint(
+          nextRot,
+          rotNode.constraints.rotation,
+        ).value;
+      }
       setLiveAngleReadout(nextRot);
       onUpdateTransform(
         session.nodeId,
@@ -1297,6 +1345,11 @@ export function CanvasViewport({
     if (session.kind === "pivot") {
       const nextLocalPivot = applyMatrixToPoint(session.invNodeWorld, curWorld);
       onMovePivot(session.nodeId, nextLocalPivot, { recordUndo: false });
+      return;
+    }
+
+    if (session.kind === "ik-target") {
+      onApplyIkSolve(session.chainId, curWorld, false);
     }
   };
 
@@ -1321,6 +1374,7 @@ export function CanvasViewport({
       id: string;
       clipShapeNode: ShapeNode;
       matrix: Matrix2D;
+      deformedPathD?: string;
     }> = [];
     const seen = new Set<string>();
     for (const ev of evaluation.nodes.values()) {
@@ -1332,10 +1386,12 @@ export function CanvasViewport({
       );
       if (seen.has(clipId)) continue;
       seen.add(clipId);
+      const clipEval = evaluation.nodes.get(ev.resolvedClip.clipShapeId);
       defs.push({
         id: clipId,
         clipShapeNode: ev.resolvedClip.clipShapeNode,
         matrix: ev.resolvedClip.matrix,
+        deformedPathD: clipEval?.deformedPathD,
       });
     }
     return defs;
@@ -1365,6 +1421,7 @@ export function CanvasViewport({
         id: string;
         clipShapeNode: ShapeNode;
         matrix: Matrix2D;
+        deformedPathD?: string;
       }> = [];
       const seen = new Set<string>();
       for (const ev of ghostEval.nodes.values()) {
@@ -1376,10 +1433,12 @@ export function CanvasViewport({
         );
         if (seen.has(clipId)) continue;
         seen.add(clipId);
+        const clipEval = ghostEval.nodes.get(ev.resolvedClip.clipShapeId);
         ghostClips.push({
           id: clipId,
           clipShapeNode: ev.resolvedClip.clipShapeNode,
           matrix: ev.resolvedClip.matrix,
+          deformedPathD: clipEval?.deformedPathD,
         });
       }
       return {
@@ -1421,7 +1480,7 @@ export function CanvasViewport({
           transform={transformAttr}
           opacity={opacityAttr}
         >
-          {renderGhostShapePrimitive(node)}
+          {renderGhostShapePrimitive(node, ev.deformedPathD)}
         </g>
       );
       return clipId ? (
@@ -1487,6 +1546,7 @@ export function CanvasViewport({
             (e) => handleShapePointerDown(node.id, e),
             (e) => handleShapeDoubleClick(node.id, e),
             shapeCursor,
+            ev.deformedPathD,
           )}
         </g>
       );
@@ -1664,6 +1724,18 @@ export function CanvasViewport({
         >
           <Target size={15} />
         </button>
+
+        <button
+          type="button"
+          className={`tool-btn tool-btn--bones ${showBones ? "is-active-ik" : ""}`}
+          onClick={onToggleShowBones}
+          aria-pressed={showBones}
+          title="Toggle Bones & IK overlay (B)"
+          aria-label="Show Bones and IK"
+        >
+          <Bone size={15} />
+          <span className="tool-btn__key">B</span>
+        </button>
       </div>
 
       {/* Non-blocking Path / Transform Hint Banners */}
@@ -1831,7 +1903,11 @@ export function CanvasViewport({
               id={def.id}
               clipPathUnits="userSpaceOnUse"
             >
-              {renderClipGeometryPrimitive(def.clipShapeNode, def.matrix)}
+              {renderClipGeometryPrimitive(
+                def.clipShapeNode,
+                def.matrix,
+                def.deformedPathD,
+              )}
             </clipPath>
           ))}
           {onionSkinFilterMatrices && (
@@ -1863,7 +1939,11 @@ export function CanvasViewport({
                 id={def.id}
                 clipPathUnits="userSpaceOnUse"
               >
-                {renderClipGeometryPrimitive(def.clipShapeNode, def.matrix)}
+                {renderClipGeometryPrimitive(
+                  def.clipShapeNode,
+                  def.matrix,
+                  def.deformedPathD,
+                )}
               </clipPath>
             )),
           )}
@@ -1958,6 +2038,218 @@ export function CanvasViewport({
                   </g>
                 );
               })}
+
+            {/* Bones & IK Overlay (toggled via B or toolbar button) */}
+            {showBones && evaluation && (() => {
+              const boneSticks: Array<{
+                key: string;
+                from: Point2D;
+                to: Point2D;
+              }> = [];
+              for (const ev of evaluation.nodes.values()) {
+                if (
+                  ev.node.type !== "group" ||
+                  !ev.effectiveVisible ||
+                  !ev.parentId ||
+                  ev.parentId === rig.root.id
+                ) {
+                  continue;
+                }
+                const parentEv = evaluation.nodes.get(ev.parentId);
+                if (
+                  !parentEv ||
+                  parentEv.node.type !== "group" ||
+                  !parentEv.effectiveVisible
+                ) {
+                  continue;
+                }
+                const from = applyMatrixToPoint(
+                  parentEv.worldMatrix,
+                  parentEv.node.pivot,
+                );
+                const to = applyMatrixToPoint(ev.worldMatrix, ev.node.pivot);
+                if (Math.hypot(to.x - from.x, to.y - from.y) > 0.5) {
+                  boneSticks.push({
+                    key: `bone-${parentEv.id}-${ev.id}`,
+                    from,
+                    to,
+                  });
+                }
+              }
+
+              const enabledChains = (rig.ikChains ?? []).filter(
+                (c) => c.enabled !== false,
+              );
+              const isIkInteractive = mode !== "rig";
+              const targetR = 7.5 * invZoom;
+
+              return (
+                <g className="bones-ik-overlay">
+                  {/* Skeleton bone sticks (parent -> child visible GroupNode pivots) */}
+                  {boneSticks.map((stick) => (
+                    <g key={stick.key} pointerEvents="none">
+                      <line
+                        x1={stick.from.x}
+                        y1={stick.from.y}
+                        x2={stick.to.x}
+                        y2={stick.to.y}
+                        className="bone-stick-halo"
+                        strokeWidth={4.2 * invZoom}
+                        strokeLinecap="round"
+                      />
+                      <line
+                        x1={stick.from.x}
+                        y1={stick.from.y}
+                        x2={stick.to.x}
+                        y2={stick.to.y}
+                        className="bone-stick-line"
+                        strokeWidth={1.8 * invZoom}
+                        strokeLinecap="round"
+                      />
+                      <circle
+                        cx={stick.from.x}
+                        cy={stick.from.y}
+                        r={2.8 * invZoom}
+                        className="bone-joint-dot"
+                        strokeWidth={1 * invZoom}
+                      />
+                      <circle
+                        cx={stick.to.x}
+                        cy={stick.to.y}
+                        r={2.4 * invZoom}
+                        className="bone-joint-dot"
+                        strokeWidth={1 * invZoom}
+                      />
+                    </g>
+                  ))}
+
+                  {/* Highlighted IK chains + interactive/read-only IK Target handles */}
+                  {enabledChains.map((chain) => {
+                    const upperEv = evaluation.nodes.get(chain.upperId);
+                    const lowerEv = evaluation.nodes.get(chain.lowerId);
+                    const effEv = evaluation.nodes.get(chain.effectorId);
+                    if (
+                      !upperEv?.effectiveVisible ||
+                      !lowerEv?.effectiveVisible ||
+                      !effEv?.effectiveVisible
+                    ) {
+                      return null;
+                    }
+                    const pUpper = applyMatrixToPoint(
+                      upperEv.worldMatrix,
+                      upperEv.node.pivot,
+                    );
+                    const pLower = applyMatrixToPoint(
+                      lowerEv.worldMatrix,
+                      lowerEv.node.pivot,
+                    );
+                    const pEff = applyMatrixToPoint(
+                      effEv.worldMatrix,
+                      effEv.node.pivot,
+                    );
+                    const tooltip = isIkInteractive
+                      ? `${chain.name} — drag to solve IK`
+                      : `${chain.name} — Switch to Pose or Animation mode to drag IK targets`;
+
+                    return (
+                      <g key={`ik-chain-${chain.id}`} data-ik-chain={chain.id}>
+                        <polyline
+                          points={`${pUpper.x},${pUpper.y} ${pLower.x},${pLower.y} ${pEff.x},${pEff.y}`}
+                          fill="none"
+                          className="ik-chain-line"
+                          strokeWidth={2.4 * invZoom}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          pointerEvents="none"
+                        />
+                        <circle
+                          cx={pUpper.x}
+                          cy={pUpper.y}
+                          r={3.5 * invZoom}
+                          className="ik-joint-dot"
+                          strokeWidth={1.3 * invZoom}
+                          pointerEvents="none"
+                        />
+                        <circle
+                          cx={pLower.x}
+                          cy={pLower.y}
+                          r={3.8 * invZoom}
+                          className="ik-joint-dot ik-joint-dot--elbow"
+                          strokeWidth={1.3 * invZoom}
+                          pointerEvents="none"
+                        />
+                        <g
+                          transform={`translate(${pEff.x} ${pEff.y})`}
+                          className={`ik-target-handle ${isIkInteractive ? "is-interactive" : "is-readonly"}`}
+                          pointerEvents="auto"
+                          style={{
+                            cursor: isIkInteractive ? "grab" : "default",
+                          }}
+                          onPointerDown={
+                            isIkInteractive
+                              ? (e) => startIkTargetDrag(chain.id, e)
+                              : undefined
+                          }
+                        >
+                          <title>{tooltip}</title>
+                          {/* Enlarged invisible hit area for comfortable mouse & touch dragging */}
+                          <circle
+                            r={targetR * 1.8}
+                            fill="transparent"
+                          />
+                          <circle
+                            r={targetR}
+                            className="ik-target-ring"
+                            strokeWidth={2 * invZoom}
+                          />
+                          <line
+                            x1={-targetR * 1.45}
+                            y1={0}
+                            x2={-targetR * 0.55}
+                            y2={0}
+                            className="ik-target-tick"
+                            strokeWidth={1.4 * invZoom}
+                            pointerEvents="none"
+                          />
+                          <line
+                            x1={targetR * 0.55}
+                            y1={0}
+                            x2={targetR * 1.45}
+                            y2={0}
+                            className="ik-target-tick"
+                            strokeWidth={1.4 * invZoom}
+                            pointerEvents="none"
+                          />
+                          <line
+                            x1={0}
+                            y1={-targetR * 1.45}
+                            x2={0}
+                            y2={-targetR * 0.55}
+                            className="ik-target-tick"
+                            strokeWidth={1.4 * invZoom}
+                            pointerEvents="none"
+                          />
+                          <line
+                            x1={0}
+                            y1={targetR * 0.55}
+                            x2={0}
+                            y2={targetR * 1.45}
+                            className="ik-target-tick"
+                            strokeWidth={1.4 * invZoom}
+                            pointerEvents="none"
+                          />
+                          <circle
+                            r={2.5 * invZoom}
+                            className="ik-target-core"
+                            pointerEvents="none"
+                          />
+                        </g>
+                      </g>
+                    );
+                  })}
+                </g>
+              );
+            })()}
 
             {/* Selected Node Gizmos */}
             {selectedEval &&

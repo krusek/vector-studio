@@ -150,6 +150,18 @@ function formatTreeLines(
       : "";
   const xfTag = formatCompactTransform(node.transform);
   const clipTag = node.clipBy !== undefined ? ` clipBy=${node.clipBy}` : "";
+  const rotTag =
+    node.constraints?.rotation !== undefined
+      ? ` rot=[${node.constraints.rotation.min},${node.constraints.rotation.max}]`
+      : "";
+  const deformerTag =
+    node.deformer !== undefined
+      ? ` deformer=[${node.deformer.boneIds.join(",")}]${
+          node.deformer.falloff !== undefined && node.deformer.falloff !== 1
+            ? ` falloff=${node.deformer.falloff}`
+            : ""
+        }`
+      : "";
   const slotTag =
     node.slot === true
       ? node.variants && node.variants.length > 0
@@ -157,7 +169,7 @@ function formatTreeLines(
         : " [slot: empty]"
       : "";
   lines.push(
-    `${prefix}${connector}${node.id} (${kindTag}) "${node.name}"${pivotTag}${xfTag}${clipTag}${slotTag}${visTag}`,
+    `${prefix}${connector}${node.id} (${kindTag}) "${node.name}"${pivotTag}${xfTag}${rotTag}${deformerTag}${clipTag}${slotTag}${visTag}`,
   );
 
   if (node.children && node.children.length > 0) {
@@ -182,6 +194,15 @@ function formatHumanRig(rig: RigInspectionSummary): string {
     "",
   ];
   formatTreeLines(rig.tree, "", true, true, lines);
+  if (rig.ikChains && rig.ikChains.length > 0) {
+    lines.push("");
+    lines.push(`IK Chains (${rig.ikChains.length}):`);
+    for (const chain of rig.ikChains) {
+      lines.push(
+        `  - ${chain.id} "${chain.name}": ${chain.upperId} -> ${chain.lowerId} -> ${chain.effectorId} (bend=${chain.bendDirection}, enabled=${chain.enabled ?? true})`,
+      );
+    }
+  }
   return lines.join("\n");
 }
 
@@ -245,6 +266,20 @@ function formatHumanNode(out: InspectNodeJsonOutput): string {
     `Pivot: (${n.pivot.x}, ${n.pivot.y})`,
     `Transform: x=${n.transform.x}, y=${n.transform.y}, rotation=${n.transform.rotation}, scaleX=${n.transform.scaleX}, scaleY=${n.transform.scaleY}, opacity=${n.transform.opacity}${zSuffix}`,
   ];
+  if (n.constraints?.rotation !== undefined) {
+    lines.push(
+      `Constraints: rot=[${n.constraints.rotation.min},${n.constraints.rotation.max}]`,
+    );
+  }
+  if (n.deformer !== undefined) {
+    const falloffSuffix =
+      n.deformer.falloff !== undefined && n.deformer.falloff !== 1
+        ? ` falloff=${n.deformer.falloff}`
+        : "";
+    lines.push(
+      `Deformer: curve deformer=[${n.deformer.boneIds.join(",")}]${falloffSuffix}`,
+    );
+  }
   if (n.clipBy !== undefined) {
     lines.push(`ClipBy: ${n.clipBy}`);
   }

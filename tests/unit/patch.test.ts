@@ -609,5 +609,169 @@ describe("src/core/patch", () => {
       ]).ok,
     ).toBe(false);
   });
+
+  it("supports set-rotation-limit, add-ik, remove-ik, set-deformer, delete-node IK pruning, and solve-ik on pose & animation", () => {
+    const rig: RigDocument = {
+      schemaVersion: "1.0",
+      type: "rig",
+      name: "IK Patch Rig",
+      canvas: { width: 400, height: 400, background: "transparent" },
+      root: {
+        id: "root",
+        name: "Root",
+        type: "group",
+        visible: true,
+        pivot: { x: 0, y: 0 },
+        transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+        children: [
+          {
+            id: "upper",
+            name: "Upper",
+            type: "group",
+            visible: true,
+            pivot: { x: 100, y: 100 },
+            transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+            children: [
+              {
+                id: "lower",
+                name: "Lower",
+                type: "group",
+                visible: true,
+                pivot: { x: 100, y: 150 },
+                transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+                children: [
+                  {
+                    id: "hand",
+                    name: "Hand",
+                    type: "group",
+                    visible: true,
+                    pivot: { x: 100, y: 200 },
+                    transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+                    children: [],
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            id: "sleeve",
+            name: "Sleeve",
+            type: "shape",
+            visible: true,
+            pivot: { x: 100, y: 150 },
+            transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+            geometry: { kind: "path", d: "M 100 100 L 100 200" },
+            style: { fill: "none", stroke: "#000", strokeWidth: 4 },
+          },
+        ],
+      },
+    };
+
+    const patchedRig = applyRigPatches(rig, [
+      { kind: "set-rotation-limit", nodeId: "lower", limit: { min: -45, max: 145 } },
+      {
+        kind: "add-ik",
+        chain: {
+          id: "arm_ik",
+          name: "Arm IK",
+          upperId: "upper",
+          lowerId: "lower",
+          effectorId: "hand",
+          bendDirection: 1,
+          enabled: true,
+        },
+      },
+      {
+        kind: "set-deformer",
+        nodeId: "sleeve",
+        deformer: { type: "curve", boneIds: ["upper", "lower", "hand"], falloff: 1.2 },
+      },
+    ]);
+    expect(patchedRig.ok).toBe(true);
+    if (!patchedRig.ok) return;
+
+    expect(patchedRig.document.ikChains).toHaveLength(1);
+    const sleeve = findNodeById(patchedRig.document.root, "sleeve") as ShapeNode;
+    expect(sleeve.deformer?.boneIds).toEqual(["upper", "lower", "hand"]);
+
+    // Pose solve-ik writes FK rotations on upper and lower
+    const poseRes = applyPosePatches(
+      {
+        schemaVersion: "1.0",
+        type: "pose",
+        name: "Reach",
+        rig: "../rig.vstudio.json",
+        nodes: {},
+      },
+      [
+        {
+          kind: "solve-ik",
+          rig: patchedRig.document,
+          chainId: "arm_ik",
+          target: { x: 150, y: 150 },
+        },
+      ],
+    );
+    expect(poseRes.ok).toBe(true);
+    if (poseRes.ok) {
+      expect(typeof poseRes.document.nodes.upper.rotation).toBe("number");
+      expect(typeof poseRes.document.nodes.lower.rotation).toBe("number");
+    }
+
+    // Animation solve-ik stamps rotation keyframes at t=0.5 with easing
+    const animRes = applyAnimationPatches(
+      {
+        schemaVersion: "1.0",
+        type: "animation",
+        name: "ReachAnim",
+        rig: "../rig.vstudio.json",
+        duration: 1,
+        fps: 24,
+        loop: false,
+        tracks: [],
+      },
+      [
+        {
+          kind: "solve-ik",
+          rig: patchedRig.document,
+          chainId: "arm_ik",
+          target: { x: 150, y: 150 },
+          time: 0.5,
+          easing: "easeOut",
+        },
+      ],
+    );
+    expect(animRes.ok).toBe(true);
+    if (animRes.ok) {
+      expect(animRes.document.tracks).toHaveLength(2);
+      expect(animRes.document.tracks[0].keyframes[0].time).toBe(0.5);
+      expect(animRes.document.tracks[0].keyframes[0].easing).toBe("easeOut");
+    }
+
+    // delete-node prunes broken IK chains and removes deleted bone from deformer
+    const afterDelete = applyRigPatches(patchedRig.document, [
+      { kind: "delete-node", nodeId: "hand" },
+    ]);
+    expect(afterDelete.ok).toBe(true);
+    if (afterDelete.ok) {
+      expect(afterDelete.document.ikChains).toBeUndefined();
+      const sAfter = findNodeById(afterDelete.document.root, "sleeve") as ShapeNode;
+      expect(sAfter.deformer?.boneIds).toEqual(["upper", "lower"]);
+    }
+
+    // remove-ik removes existing chain and fails on unknown chain
+    const afterRemove = applyRigPatches(patchedRig.document, [
+      { kind: "remove-ik", chainId: "arm_ik" },
+    ]);
+    expect(afterRemove.ok).toBe(true);
+    if (afterRemove.ok) {
+      expect(afterRemove.document.ikChains).toBeUndefined();
+    }
+    expect(
+      applyRigPatches(patchedRig.document, [
+        { kind: "remove-ik", chainId: "missing_ik" },
+      ]).ok,
+    ).toBe(false);
+  });
 });
 

@@ -1,3 +1,5 @@
+import { evaluateScene } from "./evaluate";
+import { solveTwoBoneIk } from "./ik";
 import { compensatePivotMove } from "./math";
 import { parseSvgPath, primitiveToPathGeometry } from "./path";
 import {
@@ -8,24 +10,33 @@ import {
 import { validateAnimation, validatePose, validateRig } from "./schema";
 import { pruneAnimationDocument, prunePoseDocument } from "./serialize";
 import {
+  addIkChain,
   addNode,
   deleteNode,
   findNodeById,
+  removeIkChain,
+  sanitizeIkChains,
   setNodeClipBy,
+  setNodeRotationConstraint,
+  setShapeDeformer,
   updateNode,
 } from "./tree";
 import type {
   AnimationDocument,
   AnimationProperty,
   AnimationTrack,
+  CurveDeformer,
   EasingType,
   EvaluationWarning,
+  IkBendDirection,
+  IkChain,
   NumericAnimationTrack,
   PartialTransform2D,
   Point2D,
   PoseDocument,
   PoseNodeOverride,
   RigDocument,
+  RotationConstraint,
   ShapeNode,
   Style,
   TransformProperty,
@@ -70,13 +81,28 @@ export type RigPatchOp =
   | { kind: "set-path"; nodeId: string; d: string }
   | { kind: "convert-to-path"; nodeId: string }
   | { kind: "add-shape"; parentGroupId: string; shape: ShapeNode }
-  | { kind: "delete-node"; nodeId: string };
+  | { kind: "delete-node"; nodeId: string }
+  | {
+      kind: "set-rotation-limit";
+      nodeId: string;
+      limit: RotationConstraint | null;
+    }
+  | { kind: "add-ik"; chain: IkChain }
+  | { kind: "remove-ik"; chainId: string }
+  | { kind: "set-deformer"; nodeId: string; deformer: CurveDeformer | null };
 
 export type PosePatchOp =
   | { kind: "set-transform"; nodeId: string; patch: PartialTransform2D }
   | { kind: "set-variant"; nodeId: string; variantId: string }
   | { kind: "remove-node"; nodeId: string }
-  | { kind: "mirror"; rig: RigDocument };
+  | { kind: "mirror"; rig: RigDocument }
+  | {
+      kind: "solve-ik";
+      rig: RigDocument;
+      chainId: string;
+      target: Point2D;
+      bendDirection?: IkBendDirection;
+    };
 
 export type AnimationPatchOp =
   | {
@@ -120,6 +146,15 @@ export type AnimationPatchOp =
       rig: RigDocument;
       time: number;
       easing?: EasingType;
+    }
+  | {
+      kind: "solve-ik";
+      rig: RigDocument;
+      chainId: string;
+      target: Point2D;
+      time: number;
+      bendDirection?: IkBendDirection;
+      easing?: EasingType;
     };
 
 function formatKV(obj: Record<string, unknown>): string {
@@ -136,6 +171,20 @@ export function applyRigPatches(
   const errors: PatchError[] = [];
   const changes: PatchChange[] = [];
   let currentRoot = rig.root;
+  let currentIkChains: IkChain[] | undefined = rig.ikChains
+    ? rig.ikChains.map((c) => ({ ...c }))
+    : undefined;
+
+  const buildCurrentRig = (): RigDocument => {
+    const { ikChains: _old, ...rest } = rig;
+    return {
+      ...rest,
+      root: currentRoot,
+      ...(currentIkChains && currentIkChains.length > 0
+        ? { ikChains: currentIkChains }
+        : {}),
+    };
+  };
 
   for (const op of ops) {
     if (op.kind === "add-shape") {
@@ -164,6 +213,42 @@ export function applyRigPatches(
         op: "add-shape",
         target: op.shape.id,
         summary: `Added ${op.shape.geometry.kind} shape "${op.shape.id}" under "${op.parentGroupId}"`,
+      });
+      continue;
+    }
+
+    if (op.kind === "add-ik") {
+      const res = addIkChain(buildCurrentRig(), op.chain);
+      if (!res.ok) {
+        errors.push({
+          path: `ikChains.${op.chain.id}`,
+          message: res.reason ?? `Failed to add IK chain "${op.chain.id}"`,
+        });
+        continue;
+      }
+      currentIkChains = res.rig.ikChains;
+      changes.push({
+        op: "add-ik",
+        target: op.chain.id,
+        summary: `Added IK chain "${op.chain.id}" (${op.chain.upperId} -> ${op.chain.lowerId} -> ${op.chain.effectorId}, bend=${op.chain.bendDirection})`,
+      });
+      continue;
+    }
+
+    if (op.kind === "remove-ik") {
+      const res = removeIkChain(buildCurrentRig(), op.chainId);
+      if (!res.ok) {
+        errors.push({
+          path: `ikChains.${op.chainId}`,
+          message: res.reason ?? `IK chain "${op.chainId}" not found`,
+        });
+        continue;
+      }
+      currentIkChains = res.rig.ikChains;
+      changes.push({
+        op: "remove-ik",
+        target: op.chainId,
+        summary: `Removed IK chain "${op.chainId}"`,
       });
       continue;
     }
@@ -444,10 +529,56 @@ export function applyRigPatches(
           continue;
         }
         currentRoot = deleteNode(currentRoot, op.nodeId);
+        currentIkChains = sanitizeIkChains(currentRoot, currentIkChains);
         changes.push({
           op: "delete-node",
           target: op.nodeId,
           summary: `Deleted node "${op.nodeId}" from rig`,
+        });
+        break;
+      }
+
+      case "set-rotation-limit": {
+        const res = setNodeRotationConstraint(currentRoot, op.nodeId, op.limit);
+        if (!res.ok) {
+          errors.push({
+            path: `${op.nodeId}.constraints.rotation`,
+            message:
+              res.reason ??
+              `Failed to set rotation limit on "${op.nodeId}"`,
+          });
+          continue;
+        }
+        currentRoot = res.root;
+        changes.push({
+          op: "set-rotation-limit",
+          target: op.nodeId,
+          summary:
+            op.limit === null
+              ? `Cleared rotation limit on "${op.nodeId}"`
+              : `Set rotation limit on "${op.nodeId}" to [${op.limit.min}, ${op.limit.max}]`,
+        });
+        break;
+      }
+
+      case "set-deformer": {
+        const res = setShapeDeformer(currentRoot, op.nodeId, op.deformer);
+        if (!res.ok) {
+          errors.push({
+            path: `${op.nodeId}.deformer`,
+            message:
+              res.reason ?? `Failed to set deformer on "${op.nodeId}"`,
+          });
+          continue;
+        }
+        currentRoot = res.root;
+        changes.push({
+          op: "set-deformer",
+          target: op.nodeId,
+          summary:
+            op.deformer === null
+              ? `Cleared curve deformer on "${op.nodeId}"`
+              : `Set curve deformer on "${op.nodeId}" (bones=[${op.deformer.boneIds.join(",")}]${op.deformer.falloff !== undefined ? `, falloff=${op.deformer.falloff}` : ""})`,
         });
         break;
       }
@@ -458,10 +589,7 @@ export function applyRigPatches(
     return { ok: false, errors };
   }
 
-  const candidate: RigDocument = {
-    ...rig,
-    root: currentRoot,
-  };
+  const candidate = buildCurrentRig();
 
   const validated = validateRig(candidate);
   if (!validated.ok) {
@@ -582,6 +710,42 @@ export function applyPosePatches(
           op: "mirror",
           target: "pose",
           summary: `Mirrored pose L↔R (${result.swappedPairs.length} swapped pair${result.swappedPairs.length === 1 ? "" : "s"}, ${result.mirroredInPlace.length} in-place node${result.mirroredInPlace.length === 1 ? "" : "s"})`,
+        });
+        break;
+      }
+
+      case "solve-ik": {
+        const evaluated = evaluateScene(op.rig, {
+          pose: { ...pose, nodes: nextNodes },
+        });
+        const solved = solveTwoBoneIk(
+          op.rig,
+          evaluated,
+          op.chainId,
+          op.target,
+          op.bendDirection !== undefined
+            ? { bendDirection: op.bendDirection }
+            : undefined,
+        );
+        if (!solved.ok) {
+          errors.push({
+            path: `ik.${op.chainId}`,
+            message: solved.error,
+          });
+          continue;
+        }
+        nextNodes[solved.upperId] = {
+          ...(nextNodes[solved.upperId] ?? {}),
+          rotation: solved.upperRotation,
+        };
+        nextNodes[solved.lowerId] = {
+          ...(nextNodes[solved.lowerId] ?? {}),
+          rotation: solved.lowerRotation,
+        };
+        changes.push({
+          op: "solve-ik",
+          target: op.chainId,
+          summary: `Solved IK "${op.chainId}" -> (${op.target.x}, ${op.target.y}) [${solved.upperId}.rotation=${solved.upperRotation}, ${solved.lowerId}.rotation=${solved.lowerRotation}]`,
         });
         break;
       }
@@ -857,6 +1021,72 @@ export function applyAnimationPatches(
           op: "mirror",
           target: `frame@${op.time}`,
           summary: `Mirrored animation frame at t=${op.time}s (${mirrored.swappedPairs.length} swapped pair${mirrored.swappedPairs.length === 1 ? "" : "s"}, ${mirrored.mirroredInPlace.length} in-place, ${mirrored.resetNodes.length} reset, ${mirrored.keyframesStamped} keyframe${mirrored.keyframesStamped === 1 ? "" : "s"})`,
+        });
+        break;
+      }
+
+      case "solve-ik": {
+        if (!Number.isFinite(op.time) || op.time < 0) {
+          errors.push({
+            path: `ik.${op.chainId}@${op.time}`,
+            message: `IK solve timestamp must be >= 0 (got ${op.time})`,
+          });
+          continue;
+        }
+        const evaluated = evaluateScene(op.rig, {
+          animation: { ...anim, duration, fps, loop, tracks },
+          time: op.time,
+        });
+        const solved = solveTwoBoneIk(
+          op.rig,
+          evaluated,
+          op.chainId,
+          op.target,
+          op.bendDirection !== undefined
+            ? { bendDirection: op.bendDirection }
+            : undefined,
+        );
+        if (!solved.ok) {
+          errors.push({
+            path: `ik.${op.chainId}@${op.time}`,
+            message: solved.error,
+          });
+          continue;
+        }
+        const upsertRotationKf = (nodeId: string, value: number) => {
+          let track = tracks.find(
+            (t): t is NumericAnimationTrack =>
+              t.nodeId === nodeId && t.property === "rotation",
+          );
+          if (!track) {
+            track = { nodeId, property: "rotation", keyframes: [] };
+            tracks.push(track);
+          }
+          const existingIdx = track.keyframes.findIndex(
+            (kf) => Math.abs(kf.time - op.time) <= KEYFRAME_TIME_EPSILON,
+          );
+          if (existingIdx >= 0) {
+            const prev = track.keyframes[existingIdx];
+            track.keyframes[existingIdx] = {
+              ...prev,
+              time: op.time,
+              value,
+              ...(op.easing !== undefined ? { easing: op.easing } : {}),
+            };
+          } else {
+            track.keyframes.push({
+              time: op.time,
+              value,
+              ...(op.easing !== undefined ? { easing: op.easing } : {}),
+            });
+          }
+        };
+        upsertRotationKf(solved.upperId, solved.upperRotation);
+        upsertRotationKf(solved.lowerId, solved.lowerRotation);
+        changes.push({
+          op: "solve-ik",
+          target: `${op.chainId}@${op.time}`,
+          summary: `Solved IK "${op.chainId}" at t=${op.time}s -> (${op.target.x}, ${op.target.y}) [${solved.upperId}.rotation=${solved.upperRotation}, ${solved.lowerId}.rotation=${solved.lowerRotation}]${op.easing ? ` (${op.easing})` : ""}`,
         });
         break;
       }

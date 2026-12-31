@@ -501,4 +501,233 @@ describe("vstudio validate (integration)", () => {
     const warnStrictOut = JSON.parse(warnStrict.stdout) as ValidateJsonOutput;
     expect(warnStrictOut.ok).toBe(false);
   });
+
+  it("reports all 9 IK, rotation-limit, and curve-deformer diagnostic codes and validates bundled characters strictly", async () => {
+    const dir = await makeTempDir();
+
+    // 1. All 7 schema errors in one rig
+    const errRig = path.join(dir, "bad-ik-deform.vstudio.json");
+    await writeFile(
+      errRig,
+      JSON.stringify({
+        schemaVersion: "1.0",
+        type: "rig",
+        name: "BadIkDeform",
+        canvas: { width: 200, height: 200, background: "transparent" },
+        root: {
+          id: "root",
+          name: "Root",
+          type: "group",
+          visible: true,
+          pivot: { x: 0, y: 0 },
+          transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+          children: [
+            {
+              id: "g_upper",
+              name: "Upper",
+              type: "group",
+              visible: true,
+              pivot: { x: 0, y: 0 },
+              transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+              constraints: { rotation: { min: 100, max: 10 } },
+              children: [
+                {
+                  id: "g_lower",
+                  name: "Lower",
+                  type: "group",
+                  visible: true,
+                  pivot: { x: 0, y: 50 },
+                  transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+                  children: [
+                    {
+                      id: "g_hand",
+                      name: "Hand",
+                      type: "group",
+                      visible: true,
+                      pivot: { x: 0, y: 100 },
+                      transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+                      children: [],
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              id: "bad_rect_deform",
+              name: "Rect",
+              type: "shape",
+              visible: true,
+              pivot: { x: 0, y: 0 },
+              transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+              geometry: { kind: "rect", x: 0, y: 0, width: 10, height: 10 },
+              style: { fill: "#fff", stroke: "none", strokeWidth: 0 },
+              deformer: { type: "curve", boneIds: ["g_upper"], falloff: -1 },
+            },
+            {
+              id: "bad_path_deform",
+              name: "Bad Path",
+              type: "shape",
+              visible: true,
+              pivot: { x: 0, y: 0 },
+              transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+              geometry: { kind: "path", d: "NOT_VALID_D" },
+              style: { fill: "none", stroke: "#000", strokeWidth: 2 },
+              deformer: { type: "curve", boneIds: ["g_upper", "g_lower"] },
+            },
+          ],
+        },
+        ikChains: [
+          {
+            id: "dup_ik",
+            name: "IK 1",
+            upperId: "g_upper",
+            lowerId: "g_lower",
+            effectorId: "g_hand",
+            bendDirection: 1,
+          },
+          {
+            id: "dup_ik",
+            name: "IK 2",
+            upperId: "g_upper",
+            lowerId: "g_hand",
+            effectorId: "g_lower",
+            bendDirection: 1,
+          },
+        ],
+      }),
+    );
+
+    const errRes = await runBin(["validate", errRig, "--json"]);
+    expect(errRes.exitCode).toBe(1);
+    const errOut = JSON.parse(errRes.stdout) as ValidateJsonOutput;
+    const errCodes = errOut.files[0].diagnostics.map((d) => d.code);
+    expect(errCodes).toContain("INVALID_ROTATION_LIMIT");
+    expect(errCodes).toContain("DUPLICATE_IK_CHAIN_ID");
+    expect(errCodes).toContain("INVALID_IK_CHAIN");
+    expect(errCodes).toContain("INVALID_DEFORMER_TARGET");
+    expect(errCodes).toContain("INVALID_DEFORMER_BONE");
+    expect(errCodes).toContain("INVALID_DEFORMER_FALLOFF");
+    expect(errCodes).toContain("INVALID_PATH_DATA");
+
+    // 2. DEGENERATE_IK_BONE & INACTIVE_DEFORMER_BONE warnings -> exit 0 default, exit 1 --strict
+    const warnRig = path.join(dir, "warn-ik-deform.vstudio.json");
+    await writeFile(
+      warnRig,
+      JSON.stringify({
+        schemaVersion: "1.0",
+        type: "rig",
+        name: "WarnIkDeform",
+        canvas: { width: 200, height: 200, background: "transparent" },
+        root: {
+          id: "root",
+          name: "Root",
+          type: "group",
+          visible: true,
+          pivot: { x: 0, y: 0 },
+          transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+          children: [
+            {
+              id: "g_upper",
+              name: "Upper",
+              type: "group",
+              visible: true,
+              pivot: { x: 50, y: 50 },
+              transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+              children: [
+                {
+                  id: "g_lower",
+                  name: "Lower",
+                  type: "group",
+                  visible: true,
+                  pivot: { x: 50, y: 50 }, // zero-length upper bone
+                  transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+                  children: [
+                    {
+                      id: "g_hand",
+                      name: "Hand",
+                      type: "group",
+                      visible: true,
+                      pivot: { x: 50, y: 100 },
+                      transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+                      children: [],
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              id: "slot_g",
+              name: "Slot",
+              type: "group",
+              slot: true,
+              activeVariant: "v_on",
+              visible: true,
+              pivot: { x: 0, y: 0 },
+              transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+              children: [
+                {
+                  id: "v_on",
+                  name: "On",
+                  type: "group",
+                  visible: true,
+                  pivot: { x: 0, y: 0 },
+                  transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+                  children: [],
+                },
+                {
+                  id: "v_off",
+                  name: "Off",
+                  type: "group",
+                  visible: true,
+                  pivot: { x: 50, y: 0 },
+                  transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+                  children: [],
+                },
+              ],
+            },
+            {
+              id: "ribbon",
+              name: "Ribbon",
+              type: "shape",
+              visible: true,
+              pivot: { x: 0, y: 0 },
+              transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+              geometry: { kind: "path", d: "M 0 0 L 50 0" },
+              style: { fill: "none", stroke: "#000", strokeWidth: 2 },
+              deformer: { type: "curve", boneIds: ["g_upper", "v_off"] },
+            },
+          ],
+        },
+        ikChains: [
+          {
+            id: "degen_ik",
+            name: "Degen IK",
+            upperId: "g_upper",
+            lowerId: "g_lower",
+            effectorId: "g_hand",
+            bendDirection: 1,
+          },
+        ],
+      }),
+    );
+
+    const warnRes = await runBin(["validate", warnRig, "--json"]);
+    expect(warnRes.exitCode).toBe(0);
+    const warnOut = JSON.parse(warnRes.stdout) as ValidateJsonOutput;
+    const warnCodes = warnOut.files[0].diagnostics.map((d) => d.code);
+    expect(warnCodes).toContain("DEGENERATE_IK_BONE");
+    expect(warnCodes).toContain("INACTIVE_DEFORMER_BONE");
+
+    const warnStrict = await runBin(["validate", warnRig, "--strict", "--json"]);
+    expect(warnStrict.exitCode).toBe(1);
+
+    // 3. Bundled characters/ strict validation passes with 14/14 valid, 0 errors, 0 warnings
+    const charsStrict = await runBin(["validate", "characters/", "--strict", "--json"]);
+    expect(charsStrict.exitCode).toBe(0);
+    const charsOut = JSON.parse(charsStrict.stdout) as ValidateJsonOutput;
+    expect(charsOut.ok).toBe(true);
+    expect(charsOut.summary.filesChecked).toBe(14);
+    expect(charsOut.summary.errors).toBe(0);
+    expect(charsOut.summary.warnings).toBe(0);
+  });
 });

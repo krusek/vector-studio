@@ -564,5 +564,167 @@ describe("vstudio render (integration)", () => {
     ]);
     expect(rPoseErr.exitCode).toBe(2);
   });
+
+  it("renders IK-solved and curve-deformed rigs consistently across SVG, PNG, contact sheet, and onion skin", async () => {
+    const dir = await makeTempDir();
+    const rigPath = path.join(dir, "rig.vstudio.json");
+    const animPath = path.join(dir, "reach.anim.json");
+    const restD = "M 100 100 L 100 200";
+
+    await writeFile(
+      rigPath,
+      JSON.stringify({
+        schemaVersion: "1.0",
+        type: "rig",
+        name: "DeformRenderRig",
+        canvas: { width: 300, height: 300, background: "#0f172a" },
+        root: {
+          id: "root",
+          name: "Root",
+          type: "group",
+          visible: true,
+          pivot: { x: 0, y: 0 },
+          transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+          children: [
+            {
+              id: "upper",
+              name: "Upper",
+              type: "group",
+              visible: true,
+              pivot: { x: 100, y: 100 },
+              transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+              children: [
+                {
+                  id: "lower",
+                  name: "Lower",
+                  type: "group",
+                  visible: true,
+                  pivot: { x: 100, y: 150 },
+                  transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+                  children: [
+                    {
+                      id: "hand",
+                      name: "Hand",
+                      type: "group",
+                      visible: true,
+                      pivot: { x: 100, y: 200 },
+                      transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+                      children: [],
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              id: "sleeve",
+              name: "Sleeve",
+              type: "shape",
+              visible: true,
+              pivot: { x: 100, y: 150 },
+              transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+              geometry: { kind: "path", d: restD },
+              style: { fill: "none", stroke: "#38bdf8", strokeWidth: 8, strokeLinecap: "round" },
+              deformer: { type: "curve", boneIds: ["upper", "lower", "hand"], falloff: 1.0 },
+            },
+          ],
+        },
+        ikChains: [
+          {
+            id: "arm_ik",
+            name: "Arm IK",
+            upperId: "upper",
+            lowerId: "lower",
+            effectorId: "hand",
+            bendDirection: 1,
+            enabled: true,
+          },
+        ],
+      }),
+    );
+
+    await writeFile(
+      animPath,
+      JSON.stringify({
+        schemaVersion: "1.0",
+        type: "animation",
+        name: "Reach",
+        rig: "./rig.vstudio.json",
+        duration: 1,
+        fps: 10,
+        loop: false,
+        tracks: [],
+      }),
+    );
+
+    // Solve IK at t=0 and t=1 via CLI patch
+    expect(
+      (
+        await runBin([
+          "patch",
+          animPath,
+          "--solve-ik",
+          "arm_ik=100,200",
+          "--time",
+          "0",
+          "--solve-ik",
+          "arm_ik=170,150",
+          "--time",
+          "1",
+        ])
+      ).exitCode,
+    ).toBe(0);
+
+    const svgPath = path.join(dir, "frame1.svg");
+    const pngPath = path.join(dir, "frame1.png");
+    const sheetPath = path.join(dir, "sheet.png");
+    const onionSvgPath = path.join(dir, "onion.svg");
+
+    expect(
+      (await runBin(["render", animPath, "--time", "1", "--out", svgPath])).exitCode,
+    ).toBe(0);
+    const svgText = await readFile(svgPath, "utf8");
+    expect(svgText).toContain('id="sleeve"');
+    expect(svgText).not.toContain(`d="${restD}"`);
+
+    expect(
+      (await runBin(["render", animPath, "--time", "1", "--out", pngPath])).exitCode,
+    ).toBe(0);
+    const pngBuf = await readFile(pngPath);
+    expect(readPngDimensions(pngBuf)).toEqual({ width: 300, height: 300 });
+
+    expect(
+      (
+        await runBin([
+          "render",
+          animPath,
+          "--contact-sheet",
+          "--frames",
+          "3",
+          "--cols",
+          "3",
+          "--out",
+          sheetPath,
+        ])
+      ).exitCode,
+    ).toBe(0);
+    expect((await readFile(sheetPath)).length).toBeGreaterThan(500);
+
+    expect(
+      (
+        await runBin([
+          "render",
+          animPath,
+          "--time",
+          "0.5",
+          "--onion-skin",
+          "--out",
+          onionSvgPath,
+        ])
+      ).exitCode,
+    ).toBe(0);
+    const onionText = await readFile(onionSvgPath, "utf8");
+    expect(onionText).toContain('data-onion-skin="before"');
+    expect(onionText).toContain('data-onion-skin="after"');
+  });
 });
 

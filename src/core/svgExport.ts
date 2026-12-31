@@ -80,13 +80,14 @@ function renderClipGeometryElement(
   shapeNode: ShapeNode,
   matrix: Matrix2D,
   indent: string,
+  deformedPathD?: string,
 ): string {
   const transformAttr = `transform="${matrixToSvg(matrix)}"`;
   const g = shapeNode.geometry;
 
   switch (g.kind) {
     case "path":
-      return `${indent}<path ${transformAttr} d="${escapeXmlAttr(g.d)}" />`;
+      return `${indent}<path ${transformAttr} d="${escapeXmlAttr(deformedPathD ?? g.d)}" />`;
     case "rect": {
       const rectAttrs = [
         `x="${formatSvgNumber(g.x)}"`,
@@ -134,7 +135,7 @@ function renderShapeElement(
 
   switch (g.kind) {
     case "path":
-      return `${indent}<path ${commonAttrs.join(" ")} d="${escapeXmlAttr(g.d)}" ${styleAttrs} />`;
+      return `${indent}<path ${commonAttrs.join(" ")} d="${escapeXmlAttr(evaluated.deformedPathD ?? g.d)}" ${styleAttrs} />`;
     case "rect": {
       const rectAttrs = [
         `x="${formatSvgNumber(g.x)}"`,
@@ -181,10 +182,12 @@ function renderNode(
     clipId = buildClipPathId(node.id, clip.clipShapeId, idPrefix);
     if (!emittedClipIds.has(clipId)) {
       emittedClipIds.add(clipId);
+      const clipEvaluated = evaluatedMap.get(clip.clipShapeId);
       const geomLine = renderClipGeometryElement(
         clip.clipShapeNode,
         clip.matrix,
         "      ",
+        clipEvaluated?.deformedPathD,
       );
       clipDefs.push(
         [

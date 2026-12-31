@@ -16,15 +16,12 @@ Queued feature specs for future iterations. Pull any item into `/speckit-specify
   Pure SVG 1.1 path parser/cubic bezier engine (`src/core/path.ts`) with W3C Appendix F.6 arc conversion, de Casteljau subdivision, primitive-to-path conversion, and deterministic 2-decimal serialization; Rig-mode **Edit Path (`A`)**, **Pen (`N`)**, **+ Shape**, and **Convert to Path** tools in the web editor; and full `vstudio patch` CLI parity (`--set-path`, `--convert-to-path`, `--add-shape`, `--delete-node`).
 - **`006-onion-skin-and-poses`** *(Completed — see [spec.md](./006-onion-skin-and-poses/spec.md))*
   Pure onion-skin ghost-frame engine (`src/core/onionSkin.ts`) and pose/symmetry mirroring helpers (`src/core/pose.ts`); Animation-mode canvas onion skinning (`O` shortcut, settings popover, sRGB `<feColorMatrix>` tint filters, per-ghost `<clipPath>` scoping); **Pose Library** browser with live isolated-prefix SVG thumbnails, **Apply at Playhead**, **Open Pose**, **Save Frame as Pose**, and **Mirror L↔R**; and full CLI parity (`vstudio render --onion-skin`, `vstudio patch --apply-pose` / `--mirror`).
+- **`007-ik-constraints-deformers`** *(Completed — see [spec.md](./007-ik-constraints-deformers/spec.md))*
+  Joint rotation limits (`GroupNode.constraints.rotation`), pure parent-space 2-bone analytical IK (`src/core/ik.ts`, `RigDocument.ikChains`, writing standard FK `rotation` overrides/keyframes), Linear Blend Skinning curve/bone deformers (`src/core/deformer.ts`, `ShapeNode.deformer`, `EvaluatedNode.deformedPathD` across Canvas/SVG/PNG/contact-sheet/onion-skin/clipPath renderers), full `vstudio` CLI parity (`validate`, `inspect`, `patch --set-rotation-limit`/`--add-ik`/`--remove-ik`/`--set-deformer`/`--solve-ik`, `render`), visual editor **Bones & IK (`B`)** overlay with live IK Target dragging and Rig-mode Inspector controls, and upgraded Pip the Bot & MonkeySee arm IK rigs.
 
 ---
 
 ## Queued Specs (Prioritized)
-
-### 007 — Inverse Kinematics (IK), Constraints & Deformers
-- 2-bone IK chains for arms and legs (drag a hand or foot target and let upper/lower limb angles solve automatically, while storing clean keyframe data).
-- Rotation limits on joints so limbs bend naturally.
-- Curve/bone deformers for seamless rubber-hose limbs, tails, or hair strands.
 
 ### 008 — Animation Polish & Multi-Format Export
 - Visual easing curve editor (cubic-bezier handles, "animate on 2s" stepping helpers for snappy cartoon timing).

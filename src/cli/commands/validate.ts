@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { evaluateScene } from "../../core/evaluate";
+import { getIkChainRestLengths } from "../../core/ik";
 import {
   formatJsonPath,
   parseAnimationJson,
@@ -19,6 +20,7 @@ import {
   EXIT_DOMAIN_ERROR,
   EXIT_OK,
   type CliIo,
+  type DiagnosticCode,
   type ExitCode,
   type FileValidationReport,
   type ValidateJsonOutput,
@@ -95,6 +97,48 @@ function collectDegenerateClipWarnings(
   return out;
 }
 
+function collectDegenerateIkBoneWarnings(
+  rig: RigDocument,
+): ValidationDiagnostic[] {
+  const out: ValidationDiagnostic[] = [];
+  const chains = rig.ikChains ?? [];
+  chains.forEach((chain, index) => {
+    const lengths = getIkChainRestLengths(rig, chain);
+    if (!lengths) {
+      return;
+    }
+    if (lengths.upperLength <= 1e-6) {
+      out.push({
+        severity: "warning",
+        code: "DEGENERATE_IK_BONE",
+        path: formatJsonPath(["ikChains", index]),
+        message: `IK chain "${chain.id}" has zero-length upper bone (${chain.upperId} -> ${chain.lowerId}).`,
+      });
+    }
+    if (lengths.lowerLength <= 1e-6) {
+      out.push({
+        severity: "warning",
+        code: "DEGENERATE_IK_BONE",
+        path: formatJsonPath(["ikChains", index]),
+        message: `IK chain "${chain.id}" has zero-length lower bone (${chain.lowerId} -> ${chain.effectorId}).`,
+      });
+    }
+  });
+  return out;
+}
+
+const BRACKETED_SCHEMA_CODES: readonly DiagnosticCode[] = [
+  "INVALID_CLIP_TARGET",
+  "CLIP_CYCLE",
+  "INVALID_ROTATION_LIMIT",
+  "DUPLICATE_IK_CHAIN_ID",
+  "INVALID_IK_CHAIN",
+  "INVALID_DEFORMER_TARGET",
+  "INVALID_DEFORMER_BONE",
+  "INVALID_DEFORMER_FALLOFF",
+  "INVALID_PATH_DATA",
+];
+
 function classifySchemaIssue(
   pathStr: string,
   message: string,
@@ -115,21 +159,16 @@ function classifySchemaIssue(
       message,
     };
   }
-  if (message.startsWith("[INVALID_CLIP_TARGET] ")) {
-    return {
-      severity: "error",
-      code: "INVALID_CLIP_TARGET",
-      path: pathStr,
-      message: message.slice("[INVALID_CLIP_TARGET] ".length),
-    };
-  }
-  if (message.startsWith("[CLIP_CYCLE] ")) {
-    return {
-      severity: "error",
-      code: "CLIP_CYCLE",
-      path: pathStr,
-      message: message.slice("[CLIP_CYCLE] ".length),
-    };
+  for (const code of BRACKETED_SCHEMA_CODES) {
+    const prefix = `[${code}] `;
+    if (message.startsWith(prefix)) {
+      return {
+        severity: "error",
+        code,
+        path: pathStr,
+        message: message.slice(prefix.length),
+      };
+    }
   }
   return {
     severity: "error",
@@ -230,6 +269,7 @@ async function validateSingleFile(
       diagnostics.push(
         ...collectDegenerateClipWarnings(parsed.data.root, nodeMap),
       );
+      diagnostics.push(...collectDegenerateIkBoneWarnings(parsed.data));
       const restEval = evaluateScene(parsed.data);
       for (const w of restEval.warnings) {
         if (w.code === "INACTIVE_CLIP_TARGET") {
@@ -237,6 +277,13 @@ async function validateSingleFile(
             severity: "warning",
             code: "INACTIVE_CLIP_TARGET",
             path: `${w.nodeId}.clipBy`,
+            message: w.message,
+          });
+        } else if (w.code === "INACTIVE_DEFORMER_BONE") {
+          diagnostics.push({
+            severity: "warning",
+            code: "INACTIVE_DEFORMER_BONE",
+            path: `${w.nodeId}.deformer`,
             message: w.message,
           });
         }
@@ -315,6 +362,13 @@ async function validateSingleFile(
               path: `${w.nodeId}.clipBy`,
               message: w.message,
             });
+          } else if (w.code === "INACTIVE_DEFORMER_BONE") {
+            diagnostics.push({
+              severity: "warning",
+              code: "INACTIVE_DEFORMER_BONE",
+              path: `${w.nodeId}.deformer`,
+              message: w.message,
+            });
           }
         }
       }
@@ -390,6 +444,7 @@ async function validateSingleFile(
           }
         }
         const seenInactiveClip = new Set<string>();
+        const seenInactiveDeformer = new Set<string>();
         for (const t of sampleTimes) {
           const animEval = evaluateScene(rigResult.rig, {
             animation: anim,
@@ -404,6 +459,17 @@ async function validateSingleFile(
                   severity: "warning",
                   code: "INACTIVE_CLIP_TARGET",
                   path: `${w.nodeId}.clipBy`,
+                  message: w.message,
+                });
+              }
+            } else if (w.code === "INACTIVE_DEFORMER_BONE") {
+              const key = `${w.nodeId}:${w.deformerBoneId ?? ""}`;
+              if (!seenInactiveDeformer.has(key)) {
+                seenInactiveDeformer.add(key);
+                diagnostics.push({
+                  severity: "warning",
+                  code: "INACTIVE_DEFORMER_BONE",
+                  path: `${w.nodeId}.deformer`,
                   message: w.message,
                 });
               }

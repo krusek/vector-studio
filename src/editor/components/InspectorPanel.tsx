@@ -1,13 +1,21 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
+  Bone,
   Diamond,
   Eye,
   EyeOff,
+  FlipHorizontal2,
+  Gauge,
   Lock,
+  Plus,
   RotateCcw,
   Scissors,
   Spline,
   Trash2,
+  Waves,
+  X,
 } from "lucide-react";
 import {
   deleteAnchor,
@@ -20,11 +28,16 @@ import {
 import { findNodeById, listValidClipTargets } from "../../core/tree";
 import type {
   AnimationDocument,
+  CurveDeformer,
   EvaluationResult,
+  GroupNode,
+  IkBendDirection,
+  IkChain,
   PartialTransform2D,
   Point2D,
   PoseDocument,
   RigDocument,
+  RotationConstraint,
   StrokeLinecap,
   StrokeLinejoin,
   Style,
@@ -58,6 +71,18 @@ export interface InspectorPanelProps {
   onClearPoseVariant: (nodeId: string) => void;
   onUpdateTransform: (nodeId: string, patch: PartialTransform2D) => void;
   onUpdateNodeClipBy: (nodeId: string, shapeId: string | undefined) => void;
+  onSetRotationConstraint: (
+    nodeId: string,
+    constraint: RotationConstraint | undefined,
+  ) => void;
+  onSetNodeDeformer: (
+    shapeId: string,
+    deformer: CurveDeformer | undefined,
+  ) => void;
+  onAddRigIkChain: (chain: IkChain) => boolean;
+  onToggleRigIkChain: (chainId: string) => void;
+  onFlipRigIkChainBend: (chainId: string) => void;
+  onRemoveRigIkChain: (chainId: string) => void;
   onMovePivot: (nodeId: string, pivot: Point2D) => void;
   onUpdateStyle: (nodeId: string, patch: Partial<Style>) => void;
   onUpdateShapePathD: (
@@ -89,6 +114,34 @@ function isHexColor(value: string): boolean {
   return /^#[0-9a-fA-F]{6}$/.test(value);
 }
 
+function collectGroupNodes(root: GroupNode): GroupNode[] {
+  const result: GroupNode[] = [];
+  const walk = (g: GroupNode) => {
+    result.push(g);
+    for (const child of g.children) {
+      if (child.type === "group") {
+        walk(child);
+      }
+    }
+  };
+  walk(root);
+  return result;
+}
+
+function makeUniqueIkId(existing: IkChain[], base: string): string {
+  const slug =
+    base
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_]+/g, "_")
+      .replace(/^_+|_+$/g, "") || "ik_chain";
+  const used = new Set(existing.map((c) => c.id));
+  if (!used.has(slug)) return slug;
+  let i = 2;
+  while (used.has(`${slug}_${i}`)) i += 1;
+  return `${slug}_${i}`;
+}
+
 export function InspectorPanel({
   rig,
   rigPath,
@@ -111,6 +164,12 @@ export function InspectorPanel({
   onClearPoseVariant,
   onUpdateTransform,
   onUpdateNodeClipBy,
+  onSetRotationConstraint,
+  onSetNodeDeformer,
+  onAddRigIkChain,
+  onToggleRigIkChain,
+  onFlipRigIkChainBend,
+  onRemoveRigIkChain,
   onMovePivot,
   onUpdateStyle,
   onUpdateShapePathD,
@@ -134,10 +193,114 @@ export function InspectorPanel({
   const [pathDraftD, setPathDraftD] = useState<string>(nodePathD ?? "");
   const [pathDraftError, setPathDraftError] = useState<string | null>(null);
 
+  // Rotation limits draft state (synced to selected GroupNode)
+  const rotConstraint =
+    node?.type === "group" ? node.constraints?.rotation : undefined;
+  const [limitMinDraft, setLimitMinDraft] = useState<string>(
+    rotConstraint ? String(rotConstraint.min) : "-90",
+  );
+  const [limitMaxDraft, setLimitMaxDraft] = useState<string>(
+    rotConstraint ? String(rotConstraint.max) : "90",
+  );
+
+  // Curve deformer draft state (synced to selected path ShapeNode)
+  const shapeDeformer =
+    node?.type === "shape" && node.geometry.kind === "path"
+      ? node.deformer
+      : undefined;
+  const [draftDeformerBones, setDraftDeformerBones] = useState<string[]>(
+    shapeDeformer?.boneIds ?? [],
+  );
+  const [selectedBoneToAdd, setSelectedBoneToAdd] = useState<string>("");
+
+  // Add 2-Bone IK form state (Rig mode)
+  const [showAddIkForm, setShowAddIkForm] = useState<boolean>(false);
+  const [ikUpperId, setIkUpperId] = useState<string>("");
+  const [ikLowerId, setIkLowerId] = useState<string>("");
+  const [ikEffectorId, setIkEffectorId] = useState<string>("");
+  const [ikNameDraft, setIkNameDraft] = useState<string>("");
+  const [ikBendDraft, setIkBendDraft] = useState<IkBendDirection>(1);
+
   useEffect(() => {
     setPathDraftD(nodePathD ?? "");
     setPathDraftError(null);
   }, [selectedNodeId, nodePathD]);
+
+  useEffect(() => {
+    setLimitMinDraft(rotConstraint ? String(rotConstraint.min) : "-90");
+    setLimitMaxDraft(rotConstraint ? String(rotConstraint.max) : "90");
+  }, [selectedNodeId, rotConstraint?.min, rotConstraint?.max]);
+
+  useEffect(() => {
+    setDraftDeformerBones(shapeDeformer?.boneIds ?? []);
+    setSelectedBoneToAdd("");
+  }, [selectedNodeId, shapeDeformer]);
+
+  const allGroups = useMemo(
+    () => (rig ? collectGroupNodes(rig.root) : []),
+    [rig],
+  );
+
+  // Valid upperId candidates for 2-bone IK: groups with a child group that itself has a child group
+  const validIkUpperGroups = useMemo(
+    () =>
+      allGroups.filter((g) =>
+        g.children.some(
+          (c) =>
+            c.type === "group" && c.children.some((gc) => gc.type === "group"),
+        ),
+      ),
+    [allGroups],
+  );
+
+  const validIkLowerGroups = useMemo(() => {
+    const upper = validIkUpperGroups.find((g) => g.id === ikUpperId);
+    if (!upper) return [];
+    return upper.children.filter(
+      (c): c is GroupNode =>
+        c.type === "group" && c.children.some((gc) => gc.type === "group"),
+    );
+  }, [validIkUpperGroups, ikUpperId]);
+
+  const validIkEffectorGroups = useMemo(() => {
+    const lower = validIkLowerGroups.find((g) => g.id === ikLowerId);
+    if (!lower) return [];
+    return lower.children.filter((c): c is GroupNode => c.type === "group");
+  }, [validIkLowerGroups, ikLowerId]);
+
+  // Keep cascading IK selects in sync when opening form or changing upper/lower
+  useEffect(() => {
+    if (!showAddIkForm) return;
+    const nextUpper =
+      validIkUpperGroups.find((g) => g.id === ikUpperId)?.id ??
+      validIkUpperGroups[0]?.id ??
+      "";
+    if (nextUpper !== ikUpperId) {
+      setIkUpperId(nextUpper);
+    }
+  }, [showAddIkForm, validIkUpperGroups, ikUpperId]);
+
+  useEffect(() => {
+    if (!showAddIkForm) return;
+    const nextLower =
+      validIkLowerGroups.find((g) => g.id === ikLowerId)?.id ??
+      validIkLowerGroups[0]?.id ??
+      "";
+    if (nextLower !== ikLowerId) {
+      setIkLowerId(nextLower);
+    }
+  }, [showAddIkForm, validIkLowerGroups, ikLowerId]);
+
+  useEffect(() => {
+    if (!showAddIkForm) return;
+    const nextEff =
+      validIkEffectorGroups.find((g) => g.id === ikEffectorId)?.id ??
+      validIkEffectorGroups[0]?.id ??
+      "";
+    if (nextEff !== ikEffectorId) {
+      setIkEffectorId(nextEff);
+    }
+  }, [showAddIkForm, validIkEffectorGroups, ikEffectorId]);
 
   const parsedSelectedPath = useMemo(() => {
     if (nodePathD === null) return null;
@@ -725,6 +888,8 @@ export function InspectorPanel({
                 "rotation",
                 evaluated.localTransform.rotation,
                 1,
+                rotConstraint?.min,
+                rotConstraint?.max,
               )}
               {renderNumberField(
                 "Opacity",
@@ -754,6 +919,395 @@ export function InspectorPanel({
               )}
             </div>
           </section>
+
+          {/* Rotation Limits Section (Groups only) */}
+          {node.type === "group" && (isRigMode || Boolean(rotConstraint)) && (
+            <section className="inspector-section">
+              <div className="section-title">
+                <span className="section-title__with-icon">
+                  <Gauge size={12} />
+                  <span>Rotation Limits</span>
+                </span>
+                {isRigMode ? (
+                  rotConstraint ? (
+                    <button
+                      type="button"
+                      className="slot-reset-btn"
+                      onClick={() => onSetRotationConstraint(node.id, undefined)}
+                      title="Remove rotation limits from this joint"
+                    >
+                      <X size={10} />
+                      <span>Clear</span>
+                    </button>
+                  ) : (
+                    <span className="section-hint section-hint--rig">
+                      Edits Rig
+                    </span>
+                  )
+                ) : (
+                  <span
+                    className="section-lock"
+                    title="Switch to Rig mode to edit rotation limits"
+                  >
+                    <Lock size={11} /> Rig only
+                  </span>
+                )}
+              </div>
+
+              {isRigMode ? (
+                <>
+                  <div className="inspector-grid-2">
+                    <div className="inspector-field">
+                      <label
+                        className="inspector-field__label"
+                        htmlFor="rot-limit-min"
+                      >
+                        Min (°)
+                      </label>
+                      <input
+                        id="rot-limit-min"
+                        type="number"
+                        className="studio-input"
+                        step={5}
+                        value={limitMinDraft}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setLimitMinDraft(raw);
+                          const minVal = Number(raw);
+                          const maxVal = Number(limitMaxDraft);
+                          if (
+                            rotConstraint &&
+                            Number.isFinite(minVal) &&
+                            Number.isFinite(maxVal) &&
+                            minVal <= maxVal
+                          ) {
+                            onSetRotationConstraint(node.id, {
+                              min: minVal,
+                              max: maxVal,
+                            });
+                          }
+                        }}
+                      />
+                    </div>
+                    <div className="inspector-field">
+                      <label
+                        className="inspector-field__label"
+                        htmlFor="rot-limit-max"
+                      >
+                        Max (°)
+                      </label>
+                      <input
+                        id="rot-limit-max"
+                        type="number"
+                        className="studio-input"
+                        step={5}
+                        value={limitMaxDraft}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setLimitMaxDraft(raw);
+                          const minVal = Number(limitMinDraft);
+                          const maxVal = Number(raw);
+                          if (
+                            rotConstraint &&
+                            Number.isFinite(minVal) &&
+                            Number.isFinite(maxVal) &&
+                            minVal <= maxVal
+                          ) {
+                            onSetRotationConstraint(node.id, {
+                              min: minVal,
+                              max: maxVal,
+                            });
+                          }
+                        }}
+                      />
+                    </div>
+                  </div>
+                  {!rotConstraint && (
+                    <button
+                      type="button"
+                      className="btn btn--xs path-action-btn"
+                      onClick={() => {
+                        const minVal = Number(limitMinDraft);
+                        const maxVal = Number(limitMaxDraft);
+                        if (
+                          !Number.isFinite(minVal) ||
+                          !Number.isFinite(maxVal) ||
+                          minVal > maxVal
+                        ) {
+                          return;
+                        }
+                        onSetRotationConstraint(node.id, {
+                          min: minVal,
+                          max: maxVal,
+                        });
+                      }}
+                    >
+                      <Plus size={11} />
+                      <span>Set Rotation Limits</span>
+                    </button>
+                  )}
+                  {Number(limitMinDraft) > Number(limitMaxDraft) && (
+                    <div className="path-d-error" role="alert">
+                      Min must be less than or equal to Max.
+                    </div>
+                  )}
+                </>
+              ) : (
+                rotConstraint && (
+                  <div
+                    className="limit-readonly-badge"
+                    title={`Rotation clamped to [${rotConstraint.min}°, ${rotConstraint.max}°]`}
+                  >
+                    <Gauge size={12} />
+                    <span>
+                      Limits:{" "}
+                      <code>
+                        [{rotConstraint.min}°, {rotConstraint.max}°]
+                      </code>
+                    </span>
+                  </div>
+                )
+              )}
+            </section>
+          )}
+
+          {/* Curve Deformer Section (Path ShapeNodes only) */}
+          {node.type === "shape" &&
+            node.geometry.kind === "path" &&
+            (isRigMode || Boolean(shapeDeformer)) && (
+              <section className="inspector-section">
+                <div className="section-title">
+                  <span className="section-title__with-icon">
+                    <Waves size={12} />
+                    <span>Curve Deformer</span>
+                  </span>
+                  {isRigMode ? (
+                    shapeDeformer ? (
+                      <button
+                        type="button"
+                        className="slot-reset-btn"
+                        onClick={() => {
+                          setDraftDeformerBones([]);
+                          onSetNodeDeformer(node.id, undefined);
+                        }}
+                        title="Remove curve deformer from this path"
+                      >
+                        <X size={10} />
+                        <span>Clear</span>
+                      </button>
+                    ) : (
+                      <span className="section-hint section-hint--rig">
+                        Edits Rig
+                      </span>
+                    )
+                  ) : (
+                    <span
+                      className="section-lock"
+                      title="Switch to Rig mode to edit curve deformers"
+                    >
+                      <Lock size={11} /> Rig only
+                    </span>
+                  )}
+                </div>
+
+                {isRigMode ? (
+                  <div className="deformer-editor">
+                    {draftDeformerBones.length > 0 && (
+                      <ul className="deformer-bone-list">
+                        {draftDeformerBones.map((boneId, idx) => {
+                          const boneNode = rig
+                            ? findNodeById(rig.root, boneId)
+                            : null;
+                          const commitBones = (nextBones: string[]) => {
+                            setDraftDeformerBones(nextBones);
+                            if (nextBones.length >= 2) {
+                              onSetNodeDeformer(node.id, {
+                                type: "curve",
+                                boneIds: nextBones,
+                                ...(shapeDeformer?.falloff !== undefined
+                                  ? { falloff: shapeDeformer.falloff }
+                                  : {}),
+                              });
+                            } else if (shapeDeformer) {
+                              onSetNodeDeformer(node.id, undefined);
+                            }
+                          };
+                          return (
+                            <li key={boneId} className="deformer-bone-row">
+                              <span className="deformer-bone-idx">
+                                {idx + 1}
+                              </span>
+                              <span
+                                className="deformer-bone-name"
+                                title={boneId}
+                              >
+                                {boneNode ? boneNode.name : boneId}
+                              </span>
+                              <div className="deformer-bone-actions">
+                                <button
+                                  type="button"
+                                  className="icon-btn icon-btn--xs"
+                                  disabled={idx === 0}
+                                  onClick={() => {
+                                    const next = [...draftDeformerBones];
+                                    [next[idx - 1], next[idx]] = [
+                                      next[idx],
+                                      next[idx - 1],
+                                    ];
+                                    commitBones(next);
+                                  }}
+                                  title="Move bone up"
+                                  aria-label={`Move ${boneId} up`}
+                                >
+                                  <ArrowUp size={10} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="icon-btn icon-btn--xs"
+                                  disabled={
+                                    idx === draftDeformerBones.length - 1
+                                  }
+                                  onClick={() => {
+                                    const next = [...draftDeformerBones];
+                                    [next[idx], next[idx + 1]] = [
+                                      next[idx + 1],
+                                      next[idx],
+                                    ];
+                                    commitBones(next);
+                                  }}
+                                  title="Move bone down"
+                                  aria-label={`Move ${boneId} down`}
+                                >
+                                  <ArrowDown size={10} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="icon-btn icon-btn--xs"
+                                  onClick={() => {
+                                    commitBones(
+                                      draftDeformerBones.filter(
+                                        (id) => id !== boneId,
+                                      ),
+                                    );
+                                  }}
+                                  title="Remove bone"
+                                  aria-label={`Remove ${boneId}`}
+                                >
+                                  <X size={10} />
+                                </button>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+
+                    {draftDeformerBones.length === 1 && (
+                      <div className="deformer-hint">
+                        Add at least 1 more bone (min 2) to activate deformation.
+                      </div>
+                    )}
+
+                    {(() => {
+                      const availableBones = allGroups.filter(
+                        (g) => !draftDeformerBones.includes(g.id),
+                      );
+                      const effectivePick =
+                        availableBones.find((g) => g.id === selectedBoneToAdd)
+                          ?.id ??
+                        availableBones[0]?.id ??
+                        "";
+                      return (
+                        <div className="deformer-add-row">
+                          <select
+                            className="studio-select studio-select--xs"
+                            value={effectivePick}
+                            disabled={availableBones.length === 0}
+                            onChange={(e) =>
+                              setSelectedBoneToAdd(e.target.value)
+                            }
+                            aria-label="Add deformer bone"
+                          >
+                            {availableBones.length === 0 ? (
+                              <option value="">No more groups</option>
+                            ) : (
+                              availableBones.map((g) => (
+                                <option key={g.id} value={g.id}>
+                                  {g.name} ({g.id})
+                                </option>
+                              ))
+                            )}
+                          </select>
+                          <button
+                            type="button"
+                            className="btn btn--xs btn--subtle"
+                            disabled={!effectivePick}
+                            onClick={() => {
+                              if (!effectivePick) return;
+                              const nextBones = [
+                                ...draftDeformerBones,
+                                effectivePick,
+                              ];
+                              setDraftDeformerBones(nextBones);
+                              if (nextBones.length >= 2) {
+                                onSetNodeDeformer(node.id, {
+                                  type: "curve",
+                                  boneIds: nextBones,
+                                  ...(shapeDeformer?.falloff !== undefined
+                                    ? { falloff: shapeDeformer.falloff }
+                                    : {}),
+                                });
+                              }
+                            }}
+                          >
+                            <Plus size={11} />
+                            <span>Bone</span>
+                          </button>
+                        </div>
+                      );
+                    })()}
+
+                    {shapeDeformer && (
+                      <div className="inspector-field">
+                        <label
+                          className="inspector-field__label"
+                          htmlFor="deformer-falloff"
+                        >
+                          Falloff
+                        </label>
+                        <input
+                          id="deformer-falloff"
+                          type="number"
+                          className="studio-input"
+                          min={0.1}
+                          step={0.1}
+                          value={shapeDeformer.falloff ?? 1}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            if (Number.isFinite(v) && v > 0) {
+                              onSetNodeDeformer(node.id, {
+                                ...shapeDeformer,
+                                falloff: v,
+                              });
+                            }
+                          }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  shapeDeformer && (
+                    <div className="limit-readonly-badge">
+                      <Waves size={12} />
+                      <span>
+                        Bones:{" "}
+                        <code>{shapeDeformer.boneIds.join(" → ")}</code>
+                      </span>
+                    </div>
+                  )
+                )}
+              </section>
+            )}
 
           {/* Clip Mask Section */}
           {rig && (isRigMode || Boolean(node.clipBy)) && (
@@ -996,6 +1550,204 @@ export function InspectorPanel({
                   </select>
                 </div>
               </div>
+            </section>
+          )}
+
+          {/* IK Chains Section (Rig mode — Rig-level 2-bone IK list & builder) */}
+          {rig && isRigMode && (
+            <section className="inspector-section">
+              <div className="section-title">
+                <span className="section-title__with-icon">
+                  <Bone size={12} />
+                  <span>IK Chains ({rig.ikChains?.length ?? 0})</span>
+                </span>
+                <button
+                  type="button"
+                  className="slot-key-btn"
+                  onClick={() => setShowAddIkForm((v) => !v)}
+                  disabled={validIkUpperGroups.length === 0}
+                  title={
+                    validIkUpperGroups.length === 0
+                      ? "Need a 3-level GroupNode hierarchy (upper -> lower -> effector)"
+                      : "Add a 2-bone IK chain"
+                  }
+                >
+                  <Plus size={10} />
+                  <span>{showAddIkForm ? "Close" : "Add 2-Bone IK"}</span>
+                </button>
+              </div>
+
+              {showAddIkForm && (
+                <div className="ik-add-form">
+                  <div className="inspector-field">
+                    <label className="inspector-field__label" htmlFor="ik-name">
+                      Name
+                    </label>
+                    <input
+                      id="ik-name"
+                      type="text"
+                      className="studio-input"
+                      placeholder="e.g. Right Arm IK"
+                      value={ikNameDraft}
+                      onChange={(e) => setIkNameDraft(e.target.value)}
+                    />
+                  </div>
+                  <div className="inspector-field">
+                    <label className="inspector-field__label" htmlFor="ik-upper">
+                      Upper Joint
+                    </label>
+                    <select
+                      id="ik-upper"
+                      className="studio-select studio-select--xs"
+                      value={ikUpperId}
+                      onChange={(e) => setIkUpperId(e.target.value)}
+                    >
+                      {validIkUpperGroups.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.name} ({g.id})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="inspector-field">
+                    <label className="inspector-field__label" htmlFor="ik-lower">
+                      Lower Joint (child)
+                    </label>
+                    <select
+                      id="ik-lower"
+                      className="studio-select studio-select--xs"
+                      value={ikLowerId}
+                      onChange={(e) => setIkLowerId(e.target.value)}
+                    >
+                      {validIkLowerGroups.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.name} ({g.id})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="inspector-field">
+                    <label
+                      className="inspector-field__label"
+                      htmlFor="ik-effector"
+                    >
+                      Effector (grandchild)
+                    </label>
+                    <select
+                      id="ik-effector"
+                      className="studio-select studio-select--xs"
+                      value={ikEffectorId}
+                      onChange={(e) => setIkEffectorId(e.target.value)}
+                    >
+                      {validIkEffectorGroups.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.name} ({g.id})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="inspector-field">
+                    <label className="inspector-field__label" htmlFor="ik-bend">
+                      Bend Direction
+                    </label>
+                    <select
+                      id="ik-bend"
+                      className="studio-select studio-select--xs"
+                      value={String(ikBendDraft)}
+                      onChange={(e) =>
+                        setIkBendDraft(e.target.value === "-1" ? -1 : 1)
+                      }
+                    >
+                      <option value="1">+1 (Clockwise)</option>
+                      <option value="-1">-1 (Counter-Clockwise)</option>
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn--xs btn--primary"
+                    disabled={!ikUpperId || !ikLowerId || !ikEffectorId}
+                    onClick={() => {
+                      const fallbackName = `${ikUpperId} IK`;
+                      const name = ikNameDraft.trim() || fallbackName;
+                      const id = makeUniqueIkId(rig.ikChains ?? [], name);
+                      const ok = onAddRigIkChain({
+                        id,
+                        name,
+                        upperId: ikUpperId,
+                        lowerId: ikLowerId,
+                        effectorId: ikEffectorId,
+                        bendDirection: ikBendDraft,
+                        enabled: true,
+                      });
+                      if (ok) {
+                        setIkNameDraft("");
+                        setShowAddIkForm(false);
+                      }
+                    }}
+                  >
+                    <Plus size={11} />
+                    <span>Add Chain</span>
+                  </button>
+                </div>
+              )}
+
+              {!rig.ikChains || rig.ikChains.length === 0 ? (
+                <div className="slot-empty-note">
+                  No IK chains defined on this rig.
+                </div>
+              ) : (
+                <ul className="ik-chain-list">
+                  {rig.ikChains.map((chain) => {
+                    const enabled = chain.enabled !== false;
+                    return (
+                      <li
+                        key={chain.id}
+                        className={`ik-chain-card ${enabled ? "" : "is-disabled"}`}
+                      >
+                        <div className="ik-chain-card__top">
+                          <span className="ik-chain-card__name">
+                            {chain.name}
+                          </span>
+                          <span className="meta-pill">{chain.id}</span>
+                        </div>
+                        <div className="ik-chain-card__path">
+                          {chain.upperId} → {chain.lowerId} → {chain.effectorId}
+                        </div>
+                        <div className="ik-chain-card__actions">
+                          <button
+                            type="button"
+                            className={`btn btn--xs ${enabled ? "btn--ik-active" : "btn--subtle"}`}
+                            onClick={() => onToggleRigIkChain(chain.id)}
+                            title={
+                              enabled ? "Disable IK chain" : "Enable IK chain"
+                            }
+                          >
+                            {enabled ? "Enabled" : "Disabled"}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn--xs btn--subtle"
+                            onClick={() => onFlipRigIkChainBend(chain.id)}
+                            title="Flip elbow/knee bend direction"
+                          >
+                            <FlipHorizontal2 size={11} />
+                            <span>Bend {chain.bendDirection === 1 ? "+1" : "-1"}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn icon-btn--xs"
+                            onClick={() => onRemoveRigIkChain(chain.id)}
+                            title={`Remove IK chain ${chain.id}`}
+                            aria-label={`Remove ${chain.name}`}
+                          >
+                            <Trash2 size={11} />
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </section>
           )}
         </div>

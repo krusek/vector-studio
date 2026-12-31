@@ -637,4 +637,188 @@ describe("scene evaluation & keyframe interpolation", () => {
     const singularRes = evaluateScene(rig, { pose: singularPose });
     expect(singularRes.nodes.get("clipped_shape")?.resolvedClip).toBeUndefined();
   });
+
+  it("clamps GroupNode rotation to constraints.rotation across rest pose, pose overrides, and animation frames without mutating inputs", () => {
+    const rig: RigDocument = {
+      schemaVersion: "1.0",
+      type: "rig",
+      name: "Constrained Rig",
+      canvas: { width: 200, height: 200, background: "transparent" },
+      root: {
+        id: "root",
+        name: "Root",
+        type: "group",
+        visible: true,
+        pivot: { x: 0, y: 0 },
+        transform: { ...DEFAULT_TRANSFORM },
+        children: [
+          {
+            id: "elbow",
+            name: "Elbow",
+            type: "group",
+            visible: true,
+            pivot: { x: 100, y: 100 },
+            transform: { ...DEFAULT_TRANSFORM, rotation: 160 }, // exceeds max=120
+            constraints: { rotation: { min: -30, max: 120 } },
+            children: [],
+          },
+        ],
+      },
+    };
+
+    // Rest pose clamps 160 -> 120 without mutating rig
+    const rest = evaluateScene(rig);
+    expect(rest.nodes.get("elbow")?.localTransform.rotation).toBe(120);
+    expect(rig.root.children[0].transform.rotation).toBe(160);
+
+    // Pose override clamps -90 -> -30 without mutating pose
+    const pose: PoseDocument = {
+      schemaVersion: "1.0",
+      type: "pose",
+      name: "Extreme",
+      rig: "../rig.vstudio.json",
+      nodes: { elbow: { rotation: -90 } },
+    };
+    const posed = evaluateScene(rig, { pose });
+    expect(posed.nodes.get("elbow")?.localTransform.rotation).toBe(-30);
+    expect(pose.nodes.elbow.rotation).toBe(-90);
+
+    // Animation frame clamps interpolated value
+    const anim: AnimationDocument = {
+      schemaVersion: "1.0",
+      type: "animation",
+      name: "Swing",
+      rig: "../rig.vstudio.json",
+      duration: 1,
+      fps: 24,
+      loop: false,
+      tracks: [
+        {
+          nodeId: "elbow",
+          property: "rotation",
+          keyframes: [
+            { time: 0, value: -100, easing: "linear" },
+            { time: 1, value: 200 },
+          ],
+        },
+      ],
+    };
+    expect(evaluateScene(rig, { animation: anim, time: 0 }).nodes.get("elbow")?.localTransform.rotation).toBe(-30);
+    expect(evaluateScene(rig, { animation: anim, time: 0.5 }).nodes.get("elbow")?.localTransform.rotation).toBe(50);
+    expect(evaluateScene(rig, { animation: anim, time: 1 }).nodes.get("elbow")?.localTransform.rotation).toBe(120);
+  });
+
+  it("evaluates deformedPathD on active deformed paths, skips inactive swap-slot paths, and emits INACTIVE_DEFORMER_BONE", () => {
+    const rig: RigDocument = {
+      schemaVersion: "1.0",
+      type: "rig",
+      name: "Deformer Eval Rig",
+      canvas: { width: 300, height: 300, background: "transparent" },
+      root: {
+        id: "root",
+        name: "Root",
+        type: "group",
+        visible: true,
+        pivot: { x: 0, y: 0 },
+        transform: { ...DEFAULT_TRANSFORM },
+        children: [
+          {
+            id: "b0",
+            name: "Bone 0",
+            type: "group",
+            visible: true,
+            pivot: { x: 0, y: 100 },
+            transform: { ...DEFAULT_TRANSFORM },
+            children: [
+              {
+                id: "b1",
+                name: "Bone 1",
+                type: "group",
+                visible: true,
+                pivot: { x: 100, y: 100 },
+                transform: { ...DEFAULT_TRANSFORM },
+                children: [],
+              },
+            ],
+          },
+          {
+            id: "ribbon",
+            name: "Ribbon",
+            type: "shape",
+            visible: true,
+            pivot: { x: 50, y: 100 },
+            transform: { ...DEFAULT_TRANSFORM },
+            geometry: { kind: "path", d: "M 0 100 L 100 100" },
+            style: { fill: "none", stroke: "#000", strokeWidth: 4 },
+            deformer: { type: "curve", boneIds: ["b0", "b1"], falloff: 1.0 },
+          },
+          {
+            id: "slot_bones",
+            name: "Slot Bones",
+            type: "group",
+            slot: true,
+            activeVariant: "v_on",
+            visible: true,
+            pivot: { x: 0, y: 0 },
+            transform: { ...DEFAULT_TRANSFORM },
+            children: [
+              {
+                id: "v_on",
+                name: "On",
+                type: "group",
+                visible: true,
+                pivot: { x: 0, y: 0 },
+                transform: { ...DEFAULT_TRANSFORM },
+                children: [],
+              },
+              {
+                id: "v_off",
+                name: "Off",
+                type: "group",
+                visible: true,
+                pivot: { x: 50, y: 0 },
+                transform: { ...DEFAULT_TRANSFORM },
+                children: [],
+              },
+            ],
+          },
+          {
+            id: "broken_ribbon",
+            name: "Broken Ribbon",
+            type: "shape",
+            visible: true,
+            pivot: { x: 0, y: 0 },
+            transform: { ...DEFAULT_TRANSFORM },
+            geometry: { kind: "path", d: "M 0 0 L 50 0" },
+            style: { fill: "none", stroke: "#f00", strokeWidth: 2 },
+            deformer: { type: "curve", boneIds: ["b0", "v_off"] },
+          },
+        ],
+      },
+    };
+
+    const posed = evaluateScene(rig, {
+      pose: {
+        schemaVersion: "1.0",
+        type: "pose",
+        name: "Bend",
+        rig: "rig.vstudio.json",
+        nodes: { b1: { y: 40 } },
+      },
+    });
+
+    const ribbonEval = posed.nodes.get("ribbon");
+    expect(ribbonEval?.deformedPathD).toBeDefined();
+    expect(ribbonEval?.deformedPathD).not.toBe("M 0 100 L 100 100");
+
+    // broken_ribbon references inactive swap-slot bone v_off -> skips deformation + warns
+    expect(posed.nodes.get("broken_ribbon")?.deformedPathD).toBeUndefined();
+    const warn = posed.warnings.find((w) => w.code === "INACTIVE_DEFORMER_BONE");
+    expect(warn).toMatchObject({
+      code: "INACTIVE_DEFORMER_BONE",
+      nodeId: "broken_ribbon",
+      deformerBoneId: "v_off",
+      source: "pose",
+    });
+  });
 });

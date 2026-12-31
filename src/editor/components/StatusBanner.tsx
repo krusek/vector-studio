@@ -12,6 +12,7 @@ const WARNING_LABELS: Record<EvaluationWarningCode, string> = {
   INVALID_SLOT_TARGET: "Invalid slot target: ",
   ORPHANED_VARIANT: "Orphaned variant: ",
   INACTIVE_CLIP_TARGET: "Inactive clip target: ",
+  INACTIVE_DEFORMER_BONE: "Inactive deformer bone: ",
 };
 
 export interface StatusBannerProps {

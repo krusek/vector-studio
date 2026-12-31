@@ -2,6 +2,9 @@ import { findNodeById, findParentOf } from "./tree";
 import type {
   AnimationDocument,
   AnimationProperty,
+  CurveDeformer,
+  IkChain,
+  NodeConstraints,
   PartialTransform2D,
   PoseDocument,
   RigDocument,
@@ -34,6 +37,10 @@ export interface NodeTreeSummary {
   activeVariant?: string;
   /** Direct child IDs in order when slot === true */
   variants?: string[];
+  /** Optional joint constraints on a GroupNode. */
+  constraints?: NodeConstraints;
+  /** Optional curve deformer on a path ShapeNode. */
+  deformer?: CurveDeformer;
   shapeKind?: ShapeGeometry["kind"];
   geometry?: GeometrySummary;
   childCount?: number;
@@ -56,6 +63,7 @@ export interface RigInspectionSummary {
     groups: number;
     shapes: number;
   };
+  ikChains?: IkChain[];
   tree: NodeTreeSummary;
 }
 
@@ -80,6 +88,8 @@ export interface NodeInspectionDetail {
   slot?: true;
   activeVariant?: string;
   variants?: string[];
+  constraints?: NodeConstraints;
+  deformer?: CurveDeformer;
   style?: {
     fill: string;
     stroke: string;
@@ -267,6 +277,7 @@ export function inspectRig(
         ...(compact ? { transform: compact } : {}),
         ...(node.clipBy !== undefined ? { clipBy: node.clipBy } : {}),
         ...slotFields,
+        ...(node.constraints !== undefined ? { constraints: node.constraints } : {}),
         childCount: children.length,
         children,
       };
@@ -281,6 +292,7 @@ export function inspectRig(
       pivot: { x: node.pivot.x, y: node.pivot.y },
       ...(compact ? { transform: compact } : {}),
       ...(node.clipBy !== undefined ? { clipBy: node.clipBy } : {}),
+      ...(node.deformer !== undefined ? { deformer: node.deformer } : {}),
       shapeKind: node.geometry.kind,
       ...(fullGeometry
         ? { geometry: summarizeGeometry(node.geometry, true) }
@@ -304,6 +316,7 @@ export function inspectRig(
       groups,
       shapes,
     },
+    ...(rig.ikChains && rig.ikChains.length > 0 ? { ikChains: rig.ikChains } : {}),
     tree,
   };
 }
@@ -341,16 +354,24 @@ export function inspectNode(
     ...(node.clipBy !== undefined ? { clipBy: node.clipBy } : {}),
   };
 
-  if (node.type === "group" && node.slot === true) {
-    base.slot = true;
-    const resolved = node.activeVariant ?? node.children[0]?.id;
-    if (resolved !== undefined) {
-      base.activeVariant = resolved;
+  if (node.type === "group") {
+    if (node.slot === true) {
+      base.slot = true;
+      const resolved = node.activeVariant ?? node.children[0]?.id;
+      if (resolved !== undefined) {
+        base.activeVariant = resolved;
+      }
+      base.variants = node.children.map((c) => c.id);
     }
-    base.variants = node.children.map((c) => c.id);
+    if (node.constraints !== undefined) {
+      base.constraints = node.constraints;
+    }
   }
 
   if (node.type === "shape") {
+    if (node.deformer !== undefined) {
+      base.deformer = node.deformer;
+    }
     base.style = {
       fill: node.style.fill,
       stroke: node.style.stroke,

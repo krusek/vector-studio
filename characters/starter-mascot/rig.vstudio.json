@@ -208,6 +208,7 @@
                 "visible": true,
                 "pivot": { "x": 186, "y": 298 },
                 "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                "constraints": { "rotation": { "min": -45, "max": 145 } },
                 "children": [
                   {
                     "id": "left_elbow_cap",
@@ -803,6 +804,7 @@
                 "visible": true,
                 "pivot": { "x": 314, "y": 298 },
                 "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                "constraints": { "rotation": { "min": -145, "max": 45 } },
                 "children": [
                   {
                     "id": "right_elbow_cap",
@@ -861,5 +863,25 @@
         ]
       }
     ]
-  }
+  },
+  "ikChains": [
+    {
+      "id": "left_arm_ik",
+      "name": "Left Arm IK",
+      "upperId": "left_upper_arm",
+      "lowerId": "left_forearm",
+      "effectorId": "left_hand",
+      "bendDirection": 1,
+      "enabled": true
+    },
+    {
+      "id": "right_arm_ik",
+      "name": "Right Arm IK",
+      "upperId": "right_upper_arm",
+      "lowerId": "right_forearm",
+      "effectorId": "right_hand",
+      "bendDirection": -1,
+      "enabled": true
+    }
+  ]
 }
