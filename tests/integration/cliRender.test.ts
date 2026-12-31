@@ -379,4 +379,78 @@ describe("vstudio render (integration)", () => {
     expect(svgHappy).toContain('data-pivot-node="eyes_happy"');
     expect(svgHappy).not.toContain('data-pivot-node="eyes_neutral"');
   });
+
+  it("renders MonkeySee clipped pupils and Z-nudged tail cleanly to SVG, PNG, and contact sheets", async () => {
+    const dir = await makeTempDir();
+    const idleSvgPath = path.join(dir, "idle-glance.svg");
+    const idleSheetPath = path.join(dir, "idle-sheet.png");
+    const jumpEarlySvgPath = path.join(dir, "jump-t0.svg");
+    const jumpMidSvgPath = path.join(dir, "jump-t06.svg");
+
+    // 1. MonkeySee idle at t=0.6s (glancing right) -> SVG contains <defs><clipPath> for left/right pupils
+    const rIdleSvg = await runBin([
+      "render",
+      "characters/monkeysee/animations/idle.anim.json",
+      "--time",
+      "0.6",
+      "--out",
+      idleSvgPath,
+      "--json",
+    ]);
+    expect(rIdleSvg.exitCode).toBe(0);
+    const idleSvg = await readFile(idleSvgPath, "utf8");
+    expect(idleSvg).toContain("<defs>");
+    expect(idleSvg).toContain('id="vstudio-clip-left_eye_pupil-left_eye_sclera"');
+    expect(idleSvg).toContain('id="vstudio-clip-right_eye_pupil-right_eye_sclera"');
+    expect(idleSvg).toContain('clip-path="url(#vstudio-clip-left_eye_pupil-left_eye_sclera)"');
+
+    // 2. Contact sheet PNG for idle.anim.json rasterizes cleanly via @resvg/resvg-js
+    const rIdleSheet = await runBin([
+      "render",
+      "characters/monkeysee/animations/idle.anim.json",
+      "--contact-sheet",
+      "--frames",
+      "4",
+      "--cols",
+      "2",
+      "--out",
+      idleSheetPath,
+      "--json",
+    ]);
+    expect(rIdleSheet.exitCode).toBe(0);
+    const sheetOut = JSON.parse(rIdleSheet.stdout) as RenderJsonOutput;
+    expect(sheetOut.ok).toBe(true);
+    expect(sheetOut.outputs[0].bytes).toBeGreaterThan(1000);
+
+    // 3. Jump-cheer Z-nudging: tail_base renders BEFORE torso at t=0, and AFTER torso at t=0.6
+    const rJump0 = await runBin([
+      "render",
+      "characters/monkeysee/animations/jump-cheer.anim.json",
+      "--time",
+      "0",
+      "--out",
+      jumpEarlySvgPath,
+      "--json",
+    ]);
+    expect(rJump0.exitCode).toBe(0);
+    const jump0Svg = await readFile(jumpEarlySvgPath, "utf8");
+    expect(jump0Svg.indexOf('id="tail_base"')).toBeLessThan(
+      jump0Svg.indexOf('id="torso"'),
+    );
+
+    const rJumpMid = await runBin([
+      "render",
+      "characters/monkeysee/animations/jump-cheer.anim.json",
+      "--time",
+      "0.6",
+      "--out",
+      jumpMidSvgPath,
+      "--json",
+    ]);
+    expect(rJumpMid.exitCode).toBe(0);
+    const jumpMidSvg = await readFile(jumpMidSvgPath, "utf8");
+    expect(jumpMidSvg.indexOf('id="tail_base"')).toBeGreaterThan(
+      jumpMidSvg.indexOf('id="torso"'),
+    );
+  });
 });

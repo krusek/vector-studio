@@ -50,6 +50,7 @@ export type RawPatchOp =
   | { kind: "set-visible"; nodeId: string; value: boolean }
   | { kind: "rename"; nodeId: string; newName: string }
   | { kind: "set-variant"; nodeId: string; variantId: string }
+  | { kind: "set-clip"; nodeId: string; clipBy: string | null }
   | { kind: "remove-node"; nodeId: string }
   | { kind: "set-keyframe"; pairs: Record<string, string> }
   | { kind: "delete-keyframe"; pairs: Record<string, string> }
@@ -633,6 +634,32 @@ export function parsePatchArgs(argv: string[]): PatchArgs {
         );
       }
       ops.push({ kind: "set-variant", nodeId, variantId });
+      continue;
+    }
+    if (token === "--set-clip") {
+      const rawPair = requireArg(token, ++i, "<nodeId>=<shapeId|none>");
+      const eqIdx = rawPair.indexOf("=");
+      if (eqIdx <= 0 || eqIdx === rawPair.length - 1) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          `Invalid --set-clip argument "${rawPair}". Expected <nodeId>=<shapeId|none>.`,
+          usage,
+        );
+      }
+      const nodeId = rawPair.slice(0, eqIdx).trim();
+      const rawTarget = rawPair.slice(eqIdx + 1).trim();
+      if (!nodeId || !rawTarget) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          `Invalid --set-clip argument "${rawPair}". Expected non-empty <nodeId>=<shapeId|none>.`,
+          usage,
+        );
+      }
+      ops.push({
+        kind: "set-clip",
+        nodeId,
+        clipBy: rawTarget === "none" ? null : rawTarget,
+      });
       continue;
     }
     if (token === "--remove-node") {

@@ -11,6 +11,7 @@ import {
   Folder,
   FolderPlus,
   FolderMinus,
+  Scissors,
   Shapes,
 } from "lucide-react";
 import { findNodeById, findParentOf, isDescendant } from "../../core/tree";
@@ -115,8 +116,12 @@ export function RigTreePanel({
     const isRoot = rig?.root.id === node.id;
     const isDropTarget = dragOverId === node.id;
 
+    const evNode = evaluation?.nodes.get(node.id);
+    const effectiveZIndex =
+      evNode?.localTransform.zIndex ?? node.transform.zIndex ?? 0;
+
     const resolvedVariant = isSlot
-      ? evaluation?.nodes.get(node.id)?.resolvedVariant ??
+      ? evNode?.resolvedVariant ??
         node.activeVariant ??
         node.children[0]?.id
       : undefined;
@@ -214,6 +219,25 @@ export function RigTreePanel({
           <span className="tree-label" title={`${node.name} (${node.id})`}>
             {node.name}
           </span>
+
+          {effectiveZIndex !== 0 && (
+            <span
+              className={`tree-z-pill ${effectiveZIndex > 0 ? "is-pos" : "is-neg"}`}
+              title={`Draw order offset: zIndex = ${effectiveZIndex}`}
+            >
+              z={effectiveZIndex > 0 ? `+${effectiveZIndex}` : effectiveZIndex}
+            </span>
+          )}
+
+          {node.clipBy && (
+            <span
+              className="tree-clip-badge"
+              title={`Clipped by ${node.clipBy}`}
+              aria-label={`Clipped by ${node.clipBy}`}
+            >
+              <Scissors size={11} />
+            </span>
+          )}
 
           {isSlot && (
             <span className="tree-slot-badges">

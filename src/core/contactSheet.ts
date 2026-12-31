@@ -156,6 +156,7 @@ export function composeContactSheetSvg(
       background: options?.background,
       showPivots: options?.showPivots,
       pivotLabels,
+      idPrefix: `tile-${tile.index}-`,
     });
 
     const labelText =

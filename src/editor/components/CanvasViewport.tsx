@@ -25,6 +25,7 @@ import {
   invertMatrix,
   matrixToSvg,
 } from "../../core/math";
+import { buildClipPathId } from "../../core/svgExport";
 import { findParentOf } from "../../core/tree";
 import type {
   EvaluatedNode,
@@ -189,6 +190,52 @@ function renderShapePrimitive(
     case "line":
       return (
         <line x1={g.x1} y1={g.y1} x2={g.x2} y2={g.y2} {...commonProps} />
+      );
+  }
+}
+
+function renderClipGeometryPrimitive(node: ShapeNode, matrix: Matrix2D) {
+  const transform = matrixToSvg(matrix);
+  const g = node.geometry;
+
+  switch (g.kind) {
+    case "path":
+      return <path transform={transform} d={g.d} />;
+    case "rect":
+      return (
+        <rect
+          transform={transform}
+          x={g.x}
+          y={g.y}
+          width={g.width}
+          height={g.height}
+          rx={g.rx}
+          ry={g.ry}
+        />
+      );
+    case "circle":
+      return <circle transform={transform} cx={g.cx} cy={g.cy} r={g.r} />;
+    case "ellipse":
+      return (
+        <ellipse
+          transform={transform}
+          cx={g.cx}
+          cy={g.cy}
+          rx={g.rx}
+          ry={g.ry}
+        />
+      );
+    case "polygon":
+      return <polygon transform={transform} points={g.points} />;
+    case "line":
+      return (
+        <line
+          transform={transform}
+          x1={g.x1}
+          y1={g.y1}
+          x2={g.x2}
+          y2={g.y2}
+        />
       );
   }
 }
@@ -683,6 +730,32 @@ export function CanvasViewport({
 
   const shapeCursor = tool === "rotate" ? "grab" : "pointer";
 
+  const clipDefs = useMemo(() => {
+    if (!evaluation) return [];
+    const defs: Array<{
+      id: string;
+      clipShapeNode: ShapeNode;
+      matrix: Matrix2D;
+    }> = [];
+    const seen = new Set<string>();
+    for (const ev of evaluation.nodes.values()) {
+      if (!ev.effectiveVisible || !ev.resolvedClip) continue;
+      const clipId = buildClipPathId(
+        ev.id,
+        ev.resolvedClip.clipShapeId,
+        "canvas-",
+      );
+      if (seen.has(clipId)) continue;
+      seen.add(clipId);
+      defs.push({
+        id: clipId,
+        clipShapeNode: ev.resolvedClip.clipShapeNode,
+        matrix: ev.resolvedClip.matrix,
+      });
+    }
+    return defs;
+  }, [evaluation]);
+
   const renderRigNode = (node: RigNode): ReactNode => {
     if (!evaluation) return null;
     const ev = evaluation.nodes.get(node.id);
@@ -691,12 +764,15 @@ export function CanvasViewport({
     const transformAttr = matrixToSvg(ev.localMatrix);
     const opacityAttr =
       ev.localTransform.opacity < 1 ? ev.localTransform.opacity : undefined;
+    const clipId = ev.resolvedClip
+      ? buildClipPathId(node.id, ev.resolvedClip.clipShapeId, "canvas-")
+      : undefined;
 
     if (node.type === "shape") {
       const isSelected = node.id === selectedNodeId;
-      return (
+      const shapeGroup = (
         <g
-          key={node.id}
+          key={clipId ? undefined : node.id}
           data-node-id={node.id}
           transform={transformAttr}
           opacity={opacityAttr}
@@ -710,19 +786,40 @@ export function CanvasViewport({
           )}
         </g>
       );
+      return clipId ? (
+        <g key={node.id} clipPath={`url(#${clipId})`}>
+          {shapeGroup}
+        </g>
+      ) : (
+        shapeGroup
+      );
     }
 
     const isSelected = node.id === selectedNodeId;
-    return (
+    const childById = new Map(node.children.map((c) => [c.id, c]));
+    const orderedChildren = ev.sortedChildIds
+      ? ev.sortedChildIds
+          .map((id) => childById.get(id))
+          .filter((c): c is RigNode => c !== undefined)
+      : node.children;
+
+    const groupEl = (
       <g
-        key={node.id}
+        key={clipId ? undefined : node.id}
         data-node-id={node.id}
         transform={transformAttr}
         opacity={opacityAttr}
         className={isSelected ? "canvas-node-selected" : undefined}
       >
-        {node.children.map((child) => renderRigNode(child))}
+        {orderedChildren.map((child) => renderRigNode(child))}
       </g>
+    );
+    return clipId ? (
+      <g key={node.id} clipPath={`url(#${clipId})`}>
+        {groupEl}
+      </g>
+    ) : (
+      groupEl
     );
   };
 
@@ -889,6 +986,15 @@ export function CanvasViewport({
               strokeWidth="1"
             />
           </pattern>
+          {clipDefs.map((def) => (
+            <clipPath
+              key={def.id}
+              id={def.id}
+              clipPathUnits="userSpaceOnUse"
+            >
+              {renderClipGeometryPrimitive(def.clipShapeNode, def.matrix)}
+            </clipPath>
+          ))}
         </defs>
 
         {/* Subtle infinite workspace grid */}

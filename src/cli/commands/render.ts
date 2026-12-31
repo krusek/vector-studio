@@ -307,15 +307,24 @@ export async function runRenderCommand(
           : "single"
       : "single";
 
-  // Collect non-fatal warnings
+  // Collect non-fatal warnings across rendered timestamps (deduplicated)
   const warnings: Array<{ code: string; message: string }> = [];
-  const evalCheck = evaluateScene(rig, {
-    pose,
-    animation,
-    time: timestamps[0] ?? 0,
-  });
-  for (const w of evalCheck.warnings) {
-    warnings.push({ code: w.code, message: w.message });
+  const seenWarningKeys = new Set<string>();
+  const sampleCheckTimes =
+    timestamps.length > 0 ? timestamps : [0];
+  for (const t of sampleCheckTimes) {
+    const evalCheck = evaluateScene(rig, {
+      pose,
+      animation,
+      time: t,
+    });
+    for (const w of evalCheck.warnings) {
+      const key = `${w.code}:${w.nodeId}:${w.variantId ?? ""}:${w.clipTargetId ?? ""}`;
+      if (!seenWarningKeys.has(key)) {
+        seenWarningKeys.add(key);
+        warnings.push({ code: w.code, message: w.message });
+      }
+    }
   }
 
   if (animation) {

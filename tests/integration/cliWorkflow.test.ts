@@ -277,4 +277,117 @@ describe("autonomous agent CLI workflow (inspect -> render -> patch -> validate 
     const elapsedMs = performance.now() - startedAt;
     expect(elapsedMs).toBeLessThan(3000);
   });
+
+  it("completes a Z-nudging & clipping agent workflow on monkeysee (inspect -> patch --set-clip + prop=zIndex -> validate --strict -> render --contact-sheet)", async () => {
+    const workDir = await mkdtemp(path.join(tmpdir(), "vstudio-zclip-workflow-"));
+    tempDirs.push(workDir);
+
+    const charDir = path.join(workDir, "monkeysee");
+    await cp(path.join(REPO_ROOT, "characters/monkeysee"), charDir, {
+      recursive: true,
+    });
+
+    const rigPath = path.join(charDir, "rig.vstudio.json");
+    const jumpAnimPath = path.join(charDir, "animations/jump-cheer.anim.json");
+    const beforeSheet = path.join(workDir, "renders/monkeysee-before.png");
+    const afterSheet = path.join(workDir, "renders/monkeysee-after.png");
+
+    // Baseline render before patching
+    const renderBeforeRes = await runBin([
+      "render",
+      jumpAnimPath,
+      "--frames",
+      "4",
+      "--contact-sheet",
+      "--out",
+      beforeSheet,
+      "--json",
+    ]);
+    expect(renderBeforeRes.exitCode).toBe(0);
+    const beforePng = await readFile(beforeSheet);
+
+    const startedAt = performance.now();
+
+    // 1. Inspect discovers clipped eye pupils and tail_base
+    const inspectRes = await runBin(["inspect", charDir, "--json"]);
+    expect(inspectRes.exitCode).toBe(0);
+    expect(inspectRes.stderr).toBe("");
+    const inspected = JSON.parse(
+      inspectRes.stdout,
+    ) as InspectCharacterJsonOutput;
+    expect(inspected.ok).toBe(true);
+    const leftPupil = findSummaryNode(inspected.rig.tree, "left_eye_pupil");
+    expect(leftPupil?.clipBy).toBe("left_eye_sclera");
+    const tailBase = findSummaryNode(inspected.rig.tree, "tail_base");
+    expect(tailBase).toBeDefined();
+
+    // 2. Patch rig clipBy (--set-clip) and animation zIndex (--set-keyframe prop=zIndex)
+    const patchRigRes = await runBin([
+      "patch",
+      rigPath,
+      "--set-clip",
+      "torso_belly=torso_body",
+      "--strict",
+      "--json",
+    ]);
+    expect(patchRigRes.exitCode).toBe(0);
+    expect(patchRigRes.stderr).toBe("");
+    const patchRigJson = JSON.parse(patchRigRes.stdout) as PatchJsonOutput;
+    expect(patchRigJson.ok).toBe(true);
+    expect(patchRigJson.written).toBe(true);
+
+    const patchAnimRes = await runBin([
+      "patch",
+      jumpAnimPath,
+      "--set-keyframe",
+      "node=tail_base,prop=zIndex,time=0.0,value=2,easing=step",
+      "--set-keyframe",
+      "node=tail_base,prop=zIndex,time=0.6,value=-1,easing=step",
+      "--strict",
+      "--json",
+    ]);
+    expect(patchAnimRes.exitCode).toBe(0);
+    expect(patchAnimRes.stderr).toBe("");
+    const patchAnimJson = JSON.parse(patchAnimRes.stdout) as PatchJsonOutput;
+    expect(patchAnimJson.ok).toBe(true);
+    expect(patchAnimJson.written).toBe(true);
+    expect(patchAnimJson.changes).toHaveLength(2);
+
+    // 3. Validate strictly with zero errors and zero warnings
+    const validateRes = await runBin([
+      "validate",
+      charDir,
+      "--strict",
+      "--json",
+    ]);
+    expect(validateRes.exitCode).toBe(0);
+    expect(validateRes.stderr).toBe("");
+    const validateJson = JSON.parse(validateRes.stdout) as ValidateJsonOutput;
+    expect(validateJson.ok).toBe(true);
+    expect(validateJson.summary.errors).toBe(0);
+    expect(validateJson.summary.warnings).toBe(0);
+
+    // 4. Render updated contact sheet and verify PNG output & visual diff
+    const renderAfterRes = await runBin([
+      "render",
+      jumpAnimPath,
+      "--frames",
+      "4",
+      "--contact-sheet",
+      "--out",
+      afterSheet,
+      "--json",
+    ]);
+    expect(renderAfterRes.exitCode).toBe(0);
+    expect(renderAfterRes.stderr).toBe("");
+    const afterJson = JSON.parse(renderAfterRes.stdout) as RenderJsonOutput;
+    expect(afterJson.ok).toBe(true);
+    expect(afterJson.mode).toBe("contact-sheet");
+    const afterPng = await readFile(afterSheet);
+    expect(afterPng.subarray(0, 8).equals(PNG_MAGIC)).toBe(true);
+    expect(afterPng.equals(beforePng)).toBe(false);
+
+    const elapsedMs = performance.now() - startedAt;
+    expect(elapsedMs).toBeLessThan(3000);
+  });
 });

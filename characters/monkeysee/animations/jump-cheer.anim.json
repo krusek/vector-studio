@@ -240,6 +240,15 @@
         { "time": 1.15, "value": "mouth_open" },
         { "time": 1.35, "value": "mouth_smile" }
       ]
+    },
+    {
+      "nodeId": "tail_base",
+      "property": "zIndex",
+      "keyframes": [
+        { "time": 0, "value": 0, "easing": "step" },
+        { "time": 0.45, "value": 1, "easing": "step" },
+        { "time": 1.15, "value": 0, "easing": "step" }
+      ]
     }
   ]
 }

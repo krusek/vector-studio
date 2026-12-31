@@ -1,4 +1,9 @@
-import { IDENTITY_MATRIX, composeLocalMatrix, multiplyMatrices } from "./math";
+import {
+  IDENTITY_MATRIX,
+  composeLocalMatrix,
+  invertMatrix,
+  multiplyMatrices,
+} from "./math";
 import type {
   AnimationDocument,
   EasingType,
@@ -251,6 +256,11 @@ export function evaluateScene(
   const nodes = new Map<string, EvaluatedNode>();
   const drawOrder: EvaluatedNode[] = [];
 
+  const resolveEffectiveZIndex = (node: RigNode): number => {
+    const patch = overrides.get(node.id);
+    return patch?.zIndex ?? node.transform.zIndex ?? 0;
+  };
+
   const walk = (
     node: RigNode,
     parentId: string | null,
@@ -260,6 +270,10 @@ export function evaluateScene(
     inActiveBranch: boolean,
   ) => {
     const patch = overrides.get(node.id);
+    const hasZIndex =
+      patch?.zIndex !== undefined || node.transform.zIndex !== undefined;
+    const effectiveZIndex = patch?.zIndex ?? node.transform.zIndex ?? 0;
+
     const rawTransform: Transform2D = patch
       ? {
           x: patch.x ?? node.transform.x,
@@ -268,6 +282,7 @@ export function evaluateScene(
           scaleX: patch.scaleX ?? node.transform.scaleX,
           scaleY: patch.scaleY ?? node.transform.scaleY,
           opacity: clamp01(patch.opacity ?? node.transform.opacity),
+          ...(hasZIndex ? { zIndex: effectiveZIndex } : {}),
         }
       : {
           ...node.transform,
@@ -286,6 +301,20 @@ export function evaluateScene(
         node.children[0]?.id)
       : undefined;
 
+    let sortedChildren: RigNode[] | undefined;
+    if (node.type === "group") {
+      sortedChildren = node.children
+        .map((child, originalIndex) => ({
+          child,
+          originalIndex,
+          z: resolveEffectiveZIndex(child),
+        }))
+        .sort((a, b) =>
+          a.z !== b.z ? a.z - b.z : a.originalIndex - b.originalIndex,
+        )
+        .map((entry) => entry.child);
+    }
+
     const evaluated: EvaluatedNode = {
       id: node.id,
       node,
@@ -295,7 +324,11 @@ export function evaluateScene(
       worldMatrix,
       effectiveOpacity,
       effectiveVisible,
+      inActiveBranch,
       ...(resolvedVariant !== undefined ? { resolvedVariant } : {}),
+      ...(sortedChildren !== undefined
+        ? { sortedChildIds: sortedChildren.map((c) => c.id) }
+        : {}),
     };
 
     nodes.set(node.id, evaluated);
@@ -303,8 +336,8 @@ export function evaluateScene(
       drawOrder.push(evaluated);
     }
 
-    if (node.type === "group") {
-      for (const child of node.children) {
+    if (sortedChildren !== undefined) {
+      for (const child of sortedChildren) {
         const isChildActive = !isSlot || child.id === resolvedVariant;
         walk(
           child,
@@ -319,6 +352,47 @@ export function evaluateScene(
   };
 
   walk(rig.root, null, IDENTITY_MATRIX, 1, true, true);
+
+  // Pass 2: Resolve clipBy references into parent-space clip matrices.
+  const warningSource: "rig" | "pose" | "animation" = options?.animation
+    ? "animation"
+    : options?.pose
+      ? "pose"
+      : "rig";
+
+  for (const evaluated of nodes.values()) {
+    const clipShapeId = evaluated.node.clipBy;
+    if (!clipShapeId) {
+      continue;
+    }
+    const target = nodes.get(clipShapeId);
+    if (!target || target.node.type !== "shape") {
+      continue;
+    }
+    if (!target.inActiveBranch) {
+      if (evaluated.inActiveBranch && evaluated.effectiveVisible) {
+        pushWarning(`INACTIVE_CLIP_TARGET:${evaluated.id}:${clipShapeId}`, {
+          code: "INACTIVE_CLIP_TARGET",
+          nodeId: evaluated.id,
+          clipTargetId: clipShapeId,
+          source: warningSource,
+          message: `Node "${evaluated.id}" is clipped by "${clipShapeId}", which is currently in an inactive swap-slot branch; clipping skipped.`,
+        });
+      }
+      continue;
+    }
+    const parentWorld = evaluated.parentId
+      ? (nodes.get(evaluated.parentId)?.worldMatrix ?? IDENTITY_MATRIX)
+      : IDENTITY_MATRIX;
+    const invParent = invertMatrix(parentWorld);
+    if (invParent !== null) {
+      evaluated.resolvedClip = {
+        clipShapeId: target.id,
+        clipShapeNode: target.node,
+        matrix: multiplyMatrices(invParent, target.worldMatrix),
+      };
+    }
+  }
 
   return { nodes, drawOrder, warnings };
 }

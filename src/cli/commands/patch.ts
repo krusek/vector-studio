@@ -63,7 +63,7 @@ function parseTransformPairs(
     if (!TRANSFORM_KEYS.has(k)) {
       throw new CliError(
         EXIT_USAGE_ERROR,
-        `Unknown transform property "${k}" in --set-transform. Expected: x, y, rotation, scaleX, scaleY, opacity.`,
+        `Unknown transform property "${k}" in --set-transform. Expected: x, y, rotation, scaleX, scaleY, opacity, zIndex.`,
       );
     }
     patch[k as TransformProperty] = parseFiniteNumber(
@@ -169,6 +169,12 @@ function toRigOps(ops: RawPatchOp[]): RigPatchOp[] {
           nodeId: op.nodeId,
           variantId: op.variantId,
         };
+      case "set-clip":
+        return {
+          kind: "set-clip",
+          nodeId: op.nodeId,
+          clipBy: op.clipBy,
+        };
       default:
         throw new CliError(
           EXIT_USAGE_ERROR,
@@ -233,7 +239,7 @@ function toAnimationOps(ops: RawPatchOp[]): AnimationPatchOp[] {
         if (prop !== "variant" && !TRANSFORM_KEYS.has(prop)) {
           throw new CliError(
             EXIT_USAGE_ERROR,
-            `Invalid property "${prop}" in --set-keyframe. Expected: x, y, rotation, scaleX, scaleY, opacity, variant.`,
+            `Invalid property "${prop}" in --set-keyframe. Expected: x, y, rotation, scaleX, scaleY, opacity, zIndex, variant.`,
           );
         }
         let easing: EasingType | undefined;
@@ -287,7 +293,7 @@ function toAnimationOps(ops: RawPatchOp[]): AnimationPatchOp[] {
         if (prop !== "variant" && !TRANSFORM_KEYS.has(prop)) {
           throw new CliError(
             EXIT_USAGE_ERROR,
-            `Invalid property "${prop}" in --delete-keyframe. Expected: x, y, rotation, scaleX, scaleY, opacity, variant.`,
+            `Invalid property "${prop}" in --delete-keyframe. Expected: x, y, rotation, scaleX, scaleY, opacity, zIndex, variant.`,
           );
         }
         return {

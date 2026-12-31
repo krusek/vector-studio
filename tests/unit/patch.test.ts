@@ -405,4 +405,113 @@ describe("src/core/patch", () => {
       }
     }
   });
+
+  it("applies set-clip and zIndex patches across rigs, poses, and animations", () => {
+    const rig = makeRig();
+    rig.root.children.push({
+      id: "mask_circle",
+      name: "Mask Circle",
+      type: "shape",
+      visible: false,
+      pivot: { x: 0, y: 0 },
+      transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+      geometry: { kind: "circle", cx: 100, cy: 100, r: 40 },
+      style: { fill: "#fff", stroke: "none", strokeWidth: 0 },
+    });
+
+    // Valid set-clip and set-transform zIndex
+    const res = applyRigPatches(rig, [
+      { kind: "set-clip", nodeId: "right_arm", clipBy: "mask_circle" },
+      { kind: "set-transform", nodeId: "right_arm", patch: { zIndex: -2 } },
+    ]);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    const arm = res.document.root.children.find((c) => c.id === "right_arm");
+    expect(arm?.clipBy).toBe("mask_circle");
+    expect(arm?.transform.zIndex).toBe(-2);
+
+    // Clear clipBy with null
+    const cleared = applyRigPatches(res.document, [
+      { kind: "set-clip", nodeId: "right_arm", clipBy: null },
+    ]);
+    expect(cleared.ok).toBe(true);
+    if (cleared.ok) {
+      const armAfter = cleared.document.root.children.find((c) => c.id === "right_arm");
+      expect("clipBy" in (armAfter ?? {})).toBe(false);
+    }
+
+    // Reject missing target, group target, self-clip, and descendant cycle
+    expect(
+      applyRigPatches(rig, [{ kind: "set-clip", nodeId: "right_arm", clipBy: "ghost" }]).ok,
+    ).toBe(false);
+    expect(
+      applyRigPatches(rig, [{ kind: "set-clip", nodeId: "mask_circle", clipBy: "right_arm" }]).ok,
+    ).toBe(false);
+    expect(
+      applyRigPatches(rig, [{ kind: "set-clip", nodeId: "mask_circle", clipBy: "mask_circle" }]).ok,
+    ).toBe(false);
+    expect(
+      applyRigPatches(rig, [{ kind: "set-clip", nodeId: "right_arm", clipBy: "arm_shape" }]).ok,
+    ).toBe(false);
+
+    // Pose zIndex override
+    const poseRes = applyPosePatches(
+      {
+        schemaVersion: "1.0",
+        type: "pose",
+        name: "Z Pose",
+        rig: "../rig.vstudio.json",
+        nodes: {},
+      },
+      [{ kind: "set-transform", nodeId: "right_arm", patch: { zIndex: 3 } }],
+    );
+    expect(poseRes.ok).toBe(true);
+    if (poseRes.ok) {
+      expect(poseRes.document.nodes.right_arm.zIndex).toBe(3);
+    }
+
+    // Animation zIndex keyframe set & delete
+    const animRes = applyAnimationPatches(
+      {
+        schemaVersion: "1.0",
+        type: "animation",
+        name: "Z Anim",
+        rig: "../rig.vstudio.json",
+        duration: 1.5,
+        fps: 24,
+        loop: true,
+        tracks: [],
+      },
+      [
+        {
+          kind: "set-keyframe",
+          nodeId: "right_arm",
+          property: "zIndex",
+          time: 0,
+          value: 0,
+          easing: "step",
+        },
+        {
+          kind: "set-keyframe",
+          nodeId: "right_arm",
+          property: "zIndex",
+          time: 0.5,
+          value: 1,
+          easing: "step",
+        },
+      ],
+    );
+    expect(animRes.ok).toBe(true);
+    if (animRes.ok) {
+      expect(animRes.document.tracks).toHaveLength(1);
+      expect(animRes.document.tracks[0].property).toBe("zIndex");
+      const delRes = applyAnimationPatches(animRes.document, [
+        { kind: "delete-keyframe", nodeId: "right_arm", property: "zIndex", time: 0.5 },
+      ]);
+      expect(delRes.ok).toBe(true);
+      if (delRes.ok) {
+        expect(delRes.document.tracks[0].keyframes).toHaveLength(1);
+      }
+    }
+  });
 });

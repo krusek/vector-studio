@@ -193,4 +193,81 @@ describe("src/core/inspect", () => {
       expect(eyesTrack?.variants).toEqual(["eyes_neutral", "eyes_happy", "eyes_blink"]);
     }
   });
+
+  it("includes non-zero zIndex and clipBy in inspectRig, inspectNode, inspectPose, and inspectAnimation", async () => {
+    const rawRig = await readFile(
+      path.join(REPO_ROOT, "characters/monkeysee/rig.vstudio.json"),
+      "utf8",
+    );
+    const parsedRig = parseRigJson(rawRig);
+    expect(parsedRig.ok).toBe(true);
+    if (!parsedRig.ok) return;
+
+    // Set a non-zero zIndex on tail_base in memory to verify compact transform emission
+    const rigWithZ = structuredClone(parsedRig.data);
+    const bodyRoot = rigWithZ.root.children.find((c) => c.id === "body_root");
+    if (bodyRoot && bodyRoot.type === "group") {
+      const tailBase = bodyRoot.children.find((c) => c.id === "tail_base");
+      if (tailBase) {
+        tailBase.transform.zIndex = -1;
+      }
+    }
+
+    const rigSummary = inspectRig(rigWithZ, "rig.vstudio.json");
+    const findSummary = (
+      node: typeof rigSummary.tree,
+      id: string,
+    ): typeof rigSummary.tree | null => {
+      if (node.id === id) return node;
+      for (const child of node.children ?? []) {
+        const found = findSummary(child, id);
+        if (found) return found;
+      }
+      return null;
+    };
+
+    const tailSummary = findSummary(rigSummary.tree, "tail_base");
+    expect(tailSummary?.transform?.zIndex).toBe(-1);
+
+    const pupilSummary = findSummary(rigSummary.tree, "left_eye_pupil");
+    expect(pupilSummary?.clipBy).toBe("left_eye_sclera");
+
+    const pupilDetail = inspectNode(rigWithZ, "left_eye_pupil");
+    expect(pupilDetail?.clipBy).toBe("left_eye_sclera");
+
+    const tailDetail = inspectNode(rigWithZ, "tail_base");
+    expect(tailDetail?.transform.zIndex).toBe(-1);
+
+    const poseSummary = inspectPose(
+      {
+        schemaVersion: "1.0",
+        type: "pose",
+        name: "Tail Front",
+        rig: "../rig.vstudio.json",
+        nodes: { tail_base: { zIndex: 2 } },
+      },
+      "poses/tail-front.pose.json",
+      { rigResolved: true },
+    );
+    expect(poseSummary.nodes[0].overrides.zIndex).toBe(2);
+
+    const rawAnim = await readFile(
+      path.join(REPO_ROOT, "characters/monkeysee/animations/jump-cheer.anim.json"),
+      "utf8",
+    );
+    const parsedAnim = parseAnimationJson(rawAnim);
+    expect(parsedAnim.ok).toBe(true);
+    if (parsedAnim.ok) {
+      const animSummary = inspectAnimation(
+        parsedAnim.data,
+        "animations/jump-cheer.anim.json",
+        { rigResolved: true },
+      );
+      const zTrack = animSummary.tracks.find(
+        (t) => t.nodeId === "tail_base" && t.property === "zIndex",
+      );
+      expect(zTrack).toBeDefined();
+      expect(zTrack?.valueRange).toEqual([0, 1]);
+    }
+  });
 });

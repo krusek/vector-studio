@@ -12,6 +12,7 @@ import {
   type Matrix2D,
   type Point2D,
   type RigNode,
+  type ShapeNode,
 } from "./types";
 
 export function findNodeById(root: RigNode, id: string): RigNode | null {
@@ -129,7 +130,77 @@ export function updateNode(
   return result.type === "group" ? result : root;
 }
 
-export function deleteNode(root: GroupNode, id: string): GroupNode {
+/**
+ * Removes any invalid or cyclic `clipBy` references across the rig tree:
+ * - missing target ID
+ * - non-`ShapeNode` target
+ * - self-clip (`clipBy === node.id`) or descendant-clip cycle
+ */
+export function sanitizeClipReferences(root: GroupNode): GroupNode {
+  const nodeById = new Map<string, RigNode>();
+  const ancestorsById = new Map<string, Set<string>>();
+
+  const index = (node: RigNode, ancestors: Set<string>) => {
+    nodeById.set(node.id, node);
+    ancestorsById.set(node.id, new Set(ancestors));
+    if (node.type === "group") {
+      const nextAncestors = new Set(ancestors);
+      nextAncestors.add(node.id);
+      for (const child of node.children) {
+        index(child, nextAncestors);
+      }
+    }
+  };
+  index(root, new Set<string>());
+
+  const clean = (node: RigNode): RigNode => {
+    let stripClip = false;
+    if (node.clipBy !== undefined) {
+      const target = nodeById.get(node.clipBy);
+      if (
+        !target ||
+        target.type !== "shape" ||
+        target.id === node.id ||
+        ancestorsById.get(target.id)?.has(node.id)
+      ) {
+        stripClip = true;
+      }
+    }
+
+    if (node.type === "group") {
+      let childrenChanged = false;
+      const nextChildren = node.children.map((child) => {
+        const cleanedChild = clean(child);
+        if (cleanedChild !== child) {
+          childrenChanged = true;
+        }
+        return cleanedChild;
+      });
+      if (!stripClip && !childrenChanged) {
+        return node;
+      }
+      if (stripClip) {
+        const { clipBy: _removed, ...rest } = node;
+        return {
+          ...rest,
+          children: childrenChanged ? nextChildren : node.children,
+        };
+      }
+      return { ...node, children: nextChildren };
+    }
+
+    if (stripClip) {
+      const { clipBy: _removed, ...rest } = node;
+      return rest;
+    }
+    return node;
+  };
+
+  const cleaned = clean(root);
+  return cleaned.type === "group" ? cleaned : root;
+}
+
+function removeNodeWithoutClipSanitize(root: GroupNode, id: string): GroupNode {
   if (root.id === id) {
     return root;
   }
@@ -173,6 +244,11 @@ export function deleteNode(root: GroupNode, id: string): GroupNode {
     return { ...group, children: nextChildren };
   };
   return visit(root);
+}
+
+export function deleteNode(root: GroupNode, id: string): GroupNode {
+  const without = removeNodeWithoutClipSanitize(root, id);
+  return without === root ? root : sanitizeClipReferences(without);
 }
 
 /**
@@ -420,13 +496,17 @@ export function reparentNode(
   let updatedNode: RigNode = node;
   if (invNewParentWorld) {
     const newLocalMatrix = multiplyMatrices(invNewParentWorld, nodeWorld);
+    const decomposed = decomposeMatrixForPivot(
+      newLocalMatrix,
+      node.pivot,
+      node.transform.opacity,
+    );
     updatedNode = {
       ...node,
-      transform: decomposeMatrixForPivot(
-        newLocalMatrix,
-        node.pivot,
-        node.transform.opacity,
-      ),
+      transform:
+        node.transform.zIndex !== undefined
+          ? { ...decomposed, zIndex: node.transform.zIndex }
+          : decomposed,
     };
   }
 
@@ -444,10 +524,10 @@ export function reparentNode(
       nextChildren.splice(insertAt, 0, updatedNode);
       return { ...parentNode, children: nextChildren };
     });
-    return { root: reorderedRoot, ok: true };
+    return { root: sanitizeClipReferences(reorderedRoot), ok: true };
   }
 
-  const withoutNode = deleteNode(root, nodeId);
+  const withoutNode = removeNodeWithoutClipSanitize(root, nodeId);
   const insertedRoot = updateNode(withoutNode, newParentId, (parentNode) => {
     if (parentNode.type !== "group") {
       return parentNode;
@@ -469,7 +549,103 @@ export function reparentNode(
     return { ...parentNode, children: nextChildren };
   });
 
-  return { root: insertedRoot, ok: true };
+  return { root: sanitizeClipReferences(insertedRoot), ok: true };
+}
+
+export interface SetClipResult {
+  root: GroupNode;
+  ok: boolean;
+  reason?: string;
+}
+
+/**
+ * Sets or clears `clipBy` on `nodeId` after validating that the target is a valid
+ * non-self, non-descendant `ShapeNode`. Passing `null` or `undefined` clears `clipBy`.
+ */
+export function setNodeClipBy(
+  root: GroupNode,
+  nodeId: string,
+  clipShapeId: string | null | undefined,
+): SetClipResult {
+  const node = findNodeById(root, nodeId);
+  if (!node) {
+    return { root, ok: false, reason: `Node "${nodeId}" not found.` };
+  }
+
+  if (clipShapeId === null || clipShapeId === undefined) {
+    const nextRoot = updateNode(root, nodeId, (current) => {
+      if (current.clipBy === undefined) {
+        return current;
+      }
+      const { clipBy: _removed, ...rest } = current;
+      return rest;
+    });
+    return { root: nextRoot, ok: true };
+  }
+
+  if (clipShapeId === nodeId) {
+    return {
+      root,
+      ok: false,
+      reason: `Node "${nodeId}" cannot clip itself (clipBy "${clipShapeId}").`,
+    };
+  }
+
+  const target = findNodeById(root, clipShapeId);
+  if (!target) {
+    return {
+      root,
+      ok: false,
+      reason: `Clip target "${clipShapeId}" does not match any node in rig.`,
+    };
+  }
+
+  if (target.type !== "shape") {
+    return {
+      root,
+      ok: false,
+      reason: `Clip target "${clipShapeId}" must be a shape node (got "${target.type}").`,
+    };
+  }
+
+  if (isDescendant(root, nodeId, clipShapeId)) {
+    return {
+      root,
+      ok: false,
+      reason: `Clip target "${clipShapeId}" is a descendant of "${nodeId}" (would create a clipping cycle).`,
+    };
+  }
+
+  const nextRoot = updateNode(root, nodeId, (current) => ({
+    ...current,
+    clipBy: clipShapeId,
+  }));
+  return { root: nextRoot, ok: true };
+}
+
+/**
+ * Returns all `ShapeNode`s in `root` (in tree order) that are valid `clipBy`
+ * targets for `nodeId` (excluding `nodeId` itself and any descendants of `nodeId`).
+ */
+export function listValidClipTargets(
+  root: GroupNode,
+  nodeId: string,
+): ShapeNode[] {
+  const results: ShapeNode[] = [];
+  const walk = (node: RigNode) => {
+    if (node.id === nodeId) {
+      return;
+    }
+    if (node.type === "shape") {
+      results.push(node);
+      return;
+    }
+    for (const child of node.children) {
+      walk(child);
+    }
+  };
+  walk(root);
+  return results;
 }
 
 /**

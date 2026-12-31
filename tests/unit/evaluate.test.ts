@@ -393,4 +393,248 @@ describe("scene evaluation & keyframe interpolation", () => {
     ]);
     expect(withWarnings.warnings[1].variantId).toBe("eyes_deleted");
   });
+
+  it("stably sorts direct group children by effectiveZIndex across rest, pose, and animation (step & linear)", () => {
+    const rig: RigDocument = {
+      schemaVersion: "1.0",
+      type: "rig",
+      name: "Z Sort Rig",
+      canvas: { width: 200, height: 200, background: "#000" },
+      root: {
+        id: "root",
+        name: "Root",
+        type: "group",
+        visible: true,
+        pivot: { x: 0, y: 0 },
+        transform: { ...DEFAULT_TRANSFORM },
+        children: [
+          {
+            id: "a",
+            name: "A",
+            type: "shape",
+            visible: true,
+            pivot: { x: 0, y: 0 },
+            transform: { ...DEFAULT_TRANSFORM },
+            geometry: { kind: "circle", cx: 10, cy: 10, r: 5 },
+            style: { fill: "#f00", stroke: "none", strokeWidth: 0 },
+          },
+          {
+            id: "b",
+            name: "B",
+            type: "group",
+            visible: true,
+            pivot: { x: 0, y: 0 },
+            transform: { ...DEFAULT_TRANSFORM, zIndex: 2 },
+            children: [
+              {
+                id: "b_child",
+                name: "B Child",
+                type: "shape",
+                visible: true,
+                pivot: { x: 0, y: 0 },
+                transform: { ...DEFAULT_TRANSFORM, zIndex: -99 }, // scoped inside B only!
+                geometry: { kind: "circle", cx: 20, cy: 20, r: 5 },
+                style: { fill: "#0f0", stroke: "none", strokeWidth: 0 },
+              },
+            ],
+          },
+          {
+            id: "c",
+            name: "C",
+            type: "shape",
+            visible: true,
+            pivot: { x: 0, y: 0 },
+            transform: { ...DEFAULT_TRANSFORM },
+            geometry: { kind: "circle", cx: 30, cy: 30, r: 5 },
+            style: { fill: "#00f", stroke: "none", strokeWidth: 0 },
+          },
+          {
+            id: "d",
+            name: "D",
+            type: "shape",
+            visible: true,
+            pivot: { x: 0, y: 0 },
+            transform: { ...DEFAULT_TRANSFORM, zIndex: -1 },
+            geometry: { kind: "circle", cx: 40, cy: 40, r: 5 },
+            style: { fill: "#ff0", stroke: "none", strokeWidth: 0 },
+          },
+        ],
+      },
+    };
+
+    // Rest: d (-1), a (0, idx 0), c (0, idx 2) [tie preserved], b (2) + b_child inside b
+    const rest = evaluateScene(rig);
+    expect(rest.nodes.get("root")?.sortedChildIds).toEqual(["d", "a", "c", "b"]);
+    expect(rest.drawOrder.map((n) => n.id)).toEqual([
+      "root",
+      "d",
+      "a",
+      "c",
+      "b",
+      "b_child",
+    ]);
+
+    // Pose overrides a to zIndex: 5 -> moves behind nothing, renders last
+    const pose: PoseDocument = {
+      schemaVersion: "1.0",
+      type: "pose",
+      name: "Pose Z",
+      rig: "../rig.vstudio.json",
+      nodes: { a: { zIndex: 5 } },
+    };
+    const poseRes = evaluateScene(rig, { pose });
+    expect(poseRes.nodes.get("root")?.sortedChildIds).toEqual(["d", "c", "b", "a"]);
+
+    // Animation overrides d with step & linear easing
+    const anim: AnimationDocument = {
+      schemaVersion: "1.0",
+      type: "animation",
+      name: "Anim Z",
+      rig: "../rig.vstudio.json",
+      duration: 2,
+      fps: 24,
+      loop: false,
+      tracks: [
+        {
+          nodeId: "d",
+          property: "zIndex",
+          keyframes: [
+            { time: 0, value: -1, easing: "step" },
+            { time: 1, value: 1, easing: "linear" },
+            { time: 2, value: 3 },
+          ],
+        },
+      ],
+    };
+    expect(evaluateScene(rig, { animation: anim, time: 0.5 }).nodes.get("root")?.sortedChildIds).toEqual(["d", "a", "c", "b"]);
+    expect(evaluateScene(rig, { animation: anim, time: 1.0 }).nodes.get("root")?.sortedChildIds).toEqual(["a", "c", "d", "b"]);
+    expect(evaluateScene(rig, { animation: anim, time: 1.75 }).nodes.get("d")?.localTransform.zIndex).toBeCloseTo(2.5, 6);
+    expect(evaluateScene(rig, { animation: anim, time: 1.75 }).nodes.get("root")?.sortedChildIds).toEqual(["a", "c", "b", "d"]);
+  });
+
+  it("resolves clipBy masks for visible:false cutters, emits INACTIVE_CLIP_TARGET on inactive swap-slot targets, and handles singular parent matrices safely", () => {
+    const rig: RigDocument = {
+      schemaVersion: "1.0",
+      type: "rig",
+      name: "Clip Eval Rig",
+      canvas: { width: 200, height: 200, background: "#000" },
+      root: {
+        id: "root",
+        name: "Root",
+        type: "group",
+        visible: true,
+        pivot: { x: 0, y: 0 },
+        transform: { ...DEFAULT_TRANSFORM },
+        children: [
+          {
+            id: "cutter_hidden",
+            name: "Hidden Cutter",
+            type: "shape",
+            visible: false,
+            pivot: { x: 0, y: 0 },
+            transform: { ...DEFAULT_TRANSFORM, x: 15, y: 25 },
+            geometry: { kind: "circle", cx: 50, cy: 50, r: 20 },
+            style: { fill: "#fff", stroke: "none", strokeWidth: 0 },
+          },
+          {
+            id: "clipped_group",
+            name: "Clipped Group",
+            type: "group",
+            visible: true,
+            pivot: { x: 0, y: 0 },
+            transform: { ...DEFAULT_TRANSFORM, x: 10, y: 5 },
+            children: [
+              {
+                id: "clipped_shape",
+                name: "Clipped Shape",
+                type: "shape",
+                visible: true,
+                clipBy: "cutter_hidden",
+                pivot: { x: 0, y: 0 },
+                transform: { ...DEFAULT_TRANSFORM },
+                geometry: { kind: "rect", x: 0, y: 0, width: 100, height: 100 },
+                style: { fill: "#f00", stroke: "none", strokeWidth: 0 },
+              },
+            ],
+          },
+          {
+            id: "slot_group",
+            name: "Slot",
+            type: "group",
+            slot: true,
+            activeVariant: "v_active",
+            visible: true,
+            pivot: { x: 0, y: 0 },
+            transform: { ...DEFAULT_TRANSFORM },
+            children: [
+              {
+                id: "v_active",
+                name: "Active",
+                type: "shape",
+                visible: true,
+                pivot: { x: 0, y: 0 },
+                transform: { ...DEFAULT_TRANSFORM },
+                geometry: { kind: "circle", cx: 10, cy: 10, r: 5 },
+                style: { fill: "#fff", stroke: "none", strokeWidth: 0 },
+              },
+              {
+                id: "v_inactive",
+                name: "Inactive Cutter",
+                type: "shape",
+                visible: true,
+                pivot: { x: 0, y: 0 },
+                transform: { ...DEFAULT_TRANSFORM },
+                geometry: { kind: "circle", cx: 10, cy: 10, r: 5 },
+                style: { fill: "#fff", stroke: "none", strokeWidth: 0 },
+              },
+            ],
+          },
+          {
+            id: "clipped_by_inactive",
+            name: "Clipped By Inactive",
+            type: "shape",
+            visible: true,
+            clipBy: "v_inactive",
+            pivot: { x: 0, y: 0 },
+            transform: { ...DEFAULT_TRANSFORM },
+            geometry: { kind: "rect", x: 0, y: 0, width: 20, height: 20 },
+            style: { fill: "#0f0", stroke: "none", strokeWidth: 0 },
+          },
+        ],
+      },
+    };
+
+    const res = evaluateScene(rig);
+    // Pure cutter is in active branch even though visible: false
+    const cutter = res.nodes.get("cutter_hidden");
+    expect(cutter?.inActiveBranch).toBe(true);
+    expect(cutter?.effectiveVisible).toBe(false);
+
+    // M_clip = inv(W_clipped_group) * W_cutter_hidden = T(-10, -5) * T(15, 25) = T(5, 20)
+    const clipped = res.nodes.get("clipped_shape");
+    expect(clipped?.resolvedClip?.clipShapeId).toBe("cutter_hidden");
+    expect(clipped?.resolvedClip?.matrix.e).toBeCloseTo(5, 6);
+    expect(clipped?.resolvedClip?.matrix.f).toBeCloseTo(20, 6);
+
+    // Inactive swap-slot target emits INACTIVE_CLIP_TARGET warning and skips clipping
+    expect(res.nodes.get("clipped_by_inactive")?.resolvedClip).toBeUndefined();
+    expect(res.warnings).toHaveLength(1);
+    expect(res.warnings[0]).toMatchObject({
+      code: "INACTIVE_CLIP_TARGET",
+      nodeId: "clipped_by_inactive",
+      clipTargetId: "v_inactive",
+      source: "rig",
+    });
+
+    // Singular parent matrix (scaleX: 0) safely omits resolvedClip without NaN
+    const singularPose: PoseDocument = {
+      schemaVersion: "1.0",
+      type: "pose",
+      name: "Singular",
+      rig: "../rig.vstudio.json",
+      nodes: { clipped_group: { scaleX: 0 } },
+    };
+    const singularRes = evaluateScene(rig, { pose: singularPose });
+    expect(singularRes.nodes.get("clipped_shape")?.resolvedClip).toBeUndefined();
+  });
 });

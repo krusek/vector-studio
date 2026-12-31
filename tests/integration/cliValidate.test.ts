@@ -347,4 +347,158 @@ describe("vstudio validate (integration)", () => {
     const strictOut = JSON.parse(strictRes.stdout) as ValidateJsonOutput;
     expect(strictOut.ok).toBe(false);
   });
+
+  it("reports INVALID_CLIP_TARGET, CLIP_CYCLE, DEGENERATE_CLIP_SHAPE, and INACTIVE_CLIP_TARGET cleanly (including --strict)", async () => {
+    const dir = await makeTempDir();
+
+    // 1. INVALID_CLIP_TARGET (missing target + group target) and CLIP_CYCLE (self + descendant)
+    const badClipRig = path.join(dir, "bad-clip.vstudio.json");
+    await writeFile(
+      badClipRig,
+      JSON.stringify({
+        schemaVersion: "1.0",
+        type: "rig",
+        name: "BadClip",
+        canvas: { width: 100, height: 100, background: "transparent" },
+        root: {
+          id: "root",
+          name: "Root",
+          type: "group",
+          visible: true,
+          pivot: { x: 0, y: 0 },
+          transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+          children: [
+            {
+              id: "g_cycle",
+              name: "Cycle Group",
+              type: "group",
+              visible: true,
+              clipBy: "s_child",
+              pivot: { x: 0, y: 0 },
+              transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+              children: [
+                {
+                  id: "s_child",
+                  name: "Child Shape",
+                  type: "shape",
+                  visible: true,
+                  clipBy: "missing_shape",
+                  pivot: { x: 0, y: 0 },
+                  transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+                  geometry: { kind: "circle", cx: 10, cy: 10, r: 5 },
+                  style: { fill: "#fff", stroke: "none", strokeWidth: 0 },
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+
+    const errRes = await runBin(["validate", badClipRig, "--json"]);
+    expect(errRes.exitCode).toBe(1);
+    const errOut = JSON.parse(errRes.stdout) as ValidateJsonOutput;
+    const errCodes = errOut.files[0].diagnostics.map((d) => d.code);
+    expect(errCodes).toContain("CLIP_CYCLE");
+    expect(errCodes).toContain("INVALID_CLIP_TARGET");
+
+    // 2. DEGENERATE_CLIP_SHAPE (line) & INACTIVE_CLIP_TARGET (swap slot) warnings -> exit 0 default, exit 1 --strict
+    const warnDir = await makeTempDir();
+    const warnRig = path.join(warnDir, "rig.vstudio.json");
+    await writeFile(
+      warnRig,
+      JSON.stringify({
+        schemaVersion: "1.0",
+        type: "rig",
+        name: "WarnClip",
+        canvas: { width: 100, height: 100, background: "transparent" },
+        root: {
+          id: "root",
+          name: "Root",
+          type: "group",
+          visible: true,
+          pivot: { x: 0, y: 0 },
+          transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+          children: [
+            {
+              id: "line_mask",
+              name: "Line Mask",
+              type: "shape",
+              visible: false,
+              pivot: { x: 0, y: 0 },
+              transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+              geometry: { kind: "line", x1: 0, y1: 0, x2: 50, y2: 50 },
+              style: { fill: "none", stroke: "#fff", strokeWidth: 2 },
+            },
+            {
+              id: "clipped_by_line",
+              name: "Clipped By Line",
+              type: "shape",
+              visible: true,
+              clipBy: "line_mask",
+              pivot: { x: 0, y: 0 },
+              transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+              geometry: { kind: "rect", x: 0, y: 0, width: 20, height: 20 },
+              style: { fill: "#f00", stroke: "none", strokeWidth: 0 },
+            },
+            {
+              id: "slot_a",
+              name: "Slot",
+              type: "group",
+              slot: true,
+              activeVariant: "v1",
+              visible: true,
+              pivot: { x: 0, y: 0 },
+              transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+              children: [
+                {
+                  id: "v1",
+                  name: "V1",
+                  type: "shape",
+                  visible: true,
+                  pivot: { x: 0, y: 0 },
+                  transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+                  geometry: { kind: "circle", cx: 10, cy: 10, r: 5 },
+                  style: { fill: "#fff", stroke: "none", strokeWidth: 0 },
+                },
+                {
+                  id: "v2",
+                  name: "V2",
+                  type: "shape",
+                  visible: true,
+                  pivot: { x: 0, y: 0 },
+                  transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+                  geometry: { kind: "circle", cx: 10, cy: 10, r: 5 },
+                  style: { fill: "#fff", stroke: "none", strokeWidth: 0 },
+                },
+              ],
+            },
+            {
+              id: "clipped_by_v2",
+              name: "Clipped By V2",
+              type: "shape",
+              visible: true,
+              clipBy: "v2",
+              pivot: { x: 0, y: 0 },
+              transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+              geometry: { kind: "rect", x: 0, y: 0, width: 10, height: 10 },
+              style: { fill: "#0f0", stroke: "none", strokeWidth: 0 },
+            },
+          ],
+        },
+      }),
+    );
+
+    const warnDefault = await runBin(["validate", warnRig, "--json"]);
+    expect(warnDefault.exitCode).toBe(0);
+    const warnOut = JSON.parse(warnDefault.stdout) as ValidateJsonOutput;
+    const warnCodes = warnOut.files[0].diagnostics.map((d) => d.code);
+    expect(warnCodes).toContain("DEGENERATE_CLIP_SHAPE");
+    expect(warnCodes).toContain("INACTIVE_CLIP_TARGET");
+
+    const warnStrict = await runBin(["validate", warnRig, "--strict", "--json"]);
+    expect(warnStrict.exitCode).toBe(1);
+    const warnStrictOut = JSON.parse(warnStrict.stdout) as ValidateJsonOutput;
+    expect(warnStrictOut.ok).toBe(false);
+  });
 });

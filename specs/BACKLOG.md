@@ -10,14 +10,12 @@ Queued feature specs for future iterations. Pull any item into `/speckit-specify
   Agent CLI (`vstudio`) with `validate`, `inspect`, `render` (headless PNG/SVG frames, labeled contact sheets, world-space pivot overlays), and atomic semantic `patch` operations.
 - **`003-character-swap-slots`** *(Completed — see [spec.md](./003-character-swap-slots/spec.md))*
   Drawing substitutions on any `GroupNode` (`slot: true`, `activeVariant`), Pose `variant` overrides, discrete step/hold `"property": "variant"` animation tracks, full `vstudio` CLI support (`validate`/`inspect`/`patch --set-variant`/`render`), mode-aware web editor controls, and expressive `eyes` + `mouth` slots on Pip the Bot and MonkeySee.
+- **`004-z-nudging-and-clipping`** *(Completed — see [spec.md](./004-z-nudging-and-clipping/spec.md))*
+  Dynamic sibling-scoped draw order (`zIndex` across rigs, poses, and animations with stable sorting), vector shape clipping/cutters (`clipBy` via SVG `<defs><clipPath>` with per-tile contact-sheet ID scoping), full `vstudio` CLI support (`--set-clip`, `zIndex`, `INVALID_CLIP_TARGET`/`CLIP_CYCLE`/`DEGENERATE_CLIP_SHAPE`/`INACTIVE_CLIP_TARGET`), mode-aware web editor UI, and upgraded MonkeySee demos (sclera-clipped glancing pupils and dynamic tail Z-nudging).
 
 ---
 
 ## Queued Specs (Prioritized)
-
-### 004 — Dynamic Draw Order (Z-Nudging) & Clipping/Masking
-- **Z-Nudging**: Keyframeable `zIndex` on nodes/groups so limbs or props can pass in front of or behind the torso mid-animation without reparenting the rig.
-- **Clipping / Cutters**: Mask a child group by a sibling or parent vector shape (e.g., pupils clipped inside `eye_white`, teeth/tongue clipped inside `mouth`).
 
 ### 005 — Bezier Path & Shape Authoring Tools
 - Direct anchor-point and bezier handle editing on the canvas (add/move/delete vertices, smooth vs. corner handles).

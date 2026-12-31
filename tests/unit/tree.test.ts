@@ -8,11 +8,14 @@ import {
   generateUniqueId,
   groupNodes,
   isDescendant,
+  listValidClipTargets,
   moveNodePivot,
   reorderNode,
   reparentNode,
+  sanitizeClipReferences,
   setActiveVariant,
   setGroupSlot,
+  setNodeClipBy,
   ungroupNode,
 } from "../../src/core/tree";
 import { DEFAULT_TRANSFORM, type GroupNode, type ShapeNode } from "../../src/core/types";
@@ -282,5 +285,60 @@ describe("immutable rig tree helpers", () => {
     const switched = setActiveVariant(reenabled, "eyes", "v3");
     expect((findNodeById(switched, "eyes") as GroupNode).activeVariant).toBe("v3");
     expect(setActiveVariant(switched, "eyes", "nonexistent")).toBe(switched);
+  });
+
+  it("manages clipBy references safely across setNodeClipBy, listValidClipTargets, deleteNode, and reparentNode", () => {
+    const root = makeTree();
+
+    // listValidClipTargets excludes self and descendants
+    expect(listValidClipTargets(root, "arm").map((s) => s.id)).toEqual([
+      "torso",
+      "head",
+    ]);
+    expect(listValidClipTargets(root, "torso").map((s) => s.id)).toEqual([
+      "hand",
+      "head",
+    ]);
+
+    // setNodeClipBy rejects self, missing, group, and descendant
+    expect(setNodeClipBy(root, "torso", "torso").ok).toBe(false);
+    expect(setNodeClipBy(root, "torso", "missing").ok).toBe(false);
+    expect(setNodeClipBy(root, "torso", "arm").ok).toBe(false);
+    expect(setNodeClipBy(root, "arm", "hand").ok).toBe(false);
+
+    // Valid setNodeClipBy
+    const clipped1 = setNodeClipBy(root, "arm", "torso");
+    expect(clipped1.ok).toBe(true);
+    expect(findNodeById(clipped1.root, "arm")?.clipBy).toBe("torso");
+
+    // Valid setNodeClipBy on head clipped by hand (inside arm -> forearm)
+    const clipped2 = setNodeClipBy(clipped1.root, "head", "hand");
+    expect(clipped2.ok).toBe(true);
+    expect(findNodeById(clipped2.root, "head")?.clipBy).toBe("hand");
+
+    // Reparenting torso into arm creates a cycle (arm.clipBy === "torso") -> auto-sanitized!
+    const reparentCycle = reparentNode(clipped2.root, "torso", "arm");
+    expect(reparentCycle.ok).toBe(true);
+    expect(findNodeById(reparentCycle.root, "arm")?.clipBy).toBeUndefined();
+    // head.clipBy === "hand" remains valid
+    expect(findNodeById(reparentCycle.root, "head")?.clipBy).toBe("hand");
+
+    // Reparenting hand to root (still valid for head) preserves head.clipBy!
+    const reparentValid = reparentNode(clipped2.root, "hand", "root");
+    expect(reparentValid.ok).toBe(true);
+    expect(findNodeById(reparentValid.root, "head")?.clipBy).toBe("hand");
+
+    // Deleting forearm (which contains hand) automatically clears head.clipBy
+    const afterDeleteGroup = deleteNode(clipped2.root, "forearm");
+    expect(findNodeById(afterDeleteGroup, "hand")).toBeNull();
+    expect(findNodeById(afterDeleteGroup, "head")?.clipBy).toBeUndefined();
+
+    // Clearing clipBy explicitly omits the key
+    const cleared = setNodeClipBy(clipped1.root, "arm", null);
+    expect(cleared.ok).toBe(true);
+    expect("clipBy" in (findNodeById(cleared.root, "arm") ?? {})).toBe(false);
+
+    // sanitizeClipReferences returns original reference when nothing is invalid
+    expect(sanitizeClipReferences(clipped1.root)).toBe(clipped1.root);
   });
 });

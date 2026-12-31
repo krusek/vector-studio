@@ -38,9 +38,9 @@ See [`characters/starter-mascot/`](characters/starter-mascot/) for a complete wo
 
 All three file formats use `"schemaVersion": "1.0"`, UTF-8 JSON with 2-space indentation, and preserve unknown metadata fields on round-trip save. Full contract details are documented in [`specs/001-core-rig-editor/data-model.md`](specs/001-core-rig-editor/data-model.md).
 
-- **Rig (`rig.vstudio.json`)**: Defines `canvas` (`width`, `height`, `background`) and a `root` group tree of `"group"` and `"shape"` nodes. Every node has a tree-wide unique semantic `id`, `name`, `visible`, `pivot` (`{ x, y }`), and `transform` (`x`, `y`, `rotation`, `scaleX`, `scaleY`, `opacity`). Any `"group"` can act as a **Swap Slot** (`slot: true`, `activeVariant: "<childId>"`) whose direct children are mutually exclusive drawing variants (e.g., `eyes`, `mouth`). Shape nodes specify `geometry` (`path`, `rect`, `circle`, `ellipse`, `polygon`, or `line`) and `style` (`fill`, `stroke`, `strokeWidth`, `strokeLinecap`, `strokeLinejoin`). Draw order is depth-first.
-- **Pose (`poses/*.pose.json`)**: References `"rig": "../rig.vstudio.json"` and maps semantic `nodeId`s under `nodes` to sparse absolute local transform overrides and/or `variant` slot overrides; omitted properties inherit from the rig rest pose.
-- **Animation (`animations/*.anim.json`)**: References `"rig": "../rig.vstudio.json"` with `duration`, `fps`, `loop`, and `tracks` (`nodeId`, `property`, `keyframes`). Transform tracks keyframe `{ time, value, easing }` (`"linear" | "easeIn" | "easeOut" | "easeInOut" | "step"`), and `"property": "variant"` tracks keyframe discrete step/hold drawing substitutions. Editing a pose or animation file never mutates `rig.vstudio.json`, and external edits on disk hot-reload live in the studio.
+- **Rig (`rig.vstudio.json`)**: Defines `canvas` (`width`, `height`, `background`) and a `root` group tree of `"group"` and `"shape"` nodes. Every node has a tree-wide unique semantic `id`, `name`, `visible`, `pivot` (`{ x, y }`), and `transform` (`x`, `y`, `rotation`, `scaleX`, `scaleY`, `opacity`, plus optional sibling-scoped `zIndex`). Any node can also specify `clipBy: "<shapeId>"` to mask itself using any non-descendant `ShapeNode` in the rig (rendered via SVG `<defs><clipPath>`). Any `"group"` can act as a **Swap Slot** (`slot: true`, `activeVariant: "<childId>"`) whose direct children are mutually exclusive drawing variants (e.g., `eyes`, `mouth`). Shape nodes specify `geometry` (`path`, `rect`, `circle`, `ellipse`, `polygon`, or `line`) and `style` (`fill`, `stroke`, `strokeWidth`, `strokeLinecap`, `strokeLinejoin`). Draw order is depth-first, stably sorted per group by `(zIndex, originalIndex)`.
+- **Pose (`poses/*.pose.json`)**: References `"rig": "../rig.vstudio.json"` and maps semantic `nodeId`s under `nodes` to sparse absolute local transform overrides (including `zIndex`) and/or `variant` slot overrides; omitted properties inherit from the rig rest pose.
+- **Animation (`animations/*.anim.json`)**: References `"rig": "../rig.vstudio.json"` with `duration`, `fps`, `loop`, and `tracks` (`nodeId`, `property`, `keyframes`). Transform tracks (including `"property": "zIndex"`) keyframe `{ time, value, easing }` (`"linear" | "easeIn" | "easeOut" | "easeInOut" | "step"`), and `"property": "variant"` tracks keyframe discrete step/hold drawing substitutions. Editing a pose or animation file never mutates `rig.vstudio.json`, and external edits on disk hot-reload live in the studio.
 
 ## Agent CLI (`vstudio`)
 
@@ -49,10 +49,10 @@ Vector Studio includes a zero-browser Node CLI (`vstudio`) for autonomous agent 
 ```bash
 npm run build:cli
 
-# 1. Validate schemas, duplicate IDs, relative rig refs, swap slots, and orphaned nodeIds
+# 1. Validate schemas, duplicate IDs, relative rig refs, swap slots, clip masks, and orphaned nodeIds
 node ./bin/vstudio.mjs validate characters/ --strict --json
 
-# 2. Compact semantic inspection (surfaces swap slots & variants without dumping raw paths)
+# 2. Compact semantic inspection (surfaces swap slots, clipBy masks, and zIndex without dumping raw paths)
 node ./bin/vstudio.mjs inspect characters/monkeysee
 node ./bin/vstudio.mjs inspect characters/monkeysee --node right_upper_arm --json
 
@@ -64,10 +64,12 @@ node ./bin/vstudio.mjs render characters/starter-mascot/animations/wave.anim.jso
 # 4. Atomic, schema-validated semantic patches (--dry-run supported)
 node ./bin/vstudio.mjs patch characters/starter-mascot/rig.vstudio.json \
   --set-pivot right_upper_arm x=335,y=252 --compensate --dry-run --json
+node ./bin/vstudio.mjs patch characters/monkeysee/rig.vstudio.json \
+  --set-clip left_eye_pupil=left_eye_sclera --dry-run --json
 node ./bin/vstudio.mjs patch characters/starter-mascot/poses/wave-high.pose.json \
   --set-variant eyes=eyes_happy --set-variant mouth=mouth_open --dry-run --json
-node ./bin/vstudio.mjs patch characters/starter-mascot/animations/wave.anim.json \
-  --set-keyframe node=eyes,prop=variant,time=0.35,value=eyes_happy
+node ./bin/vstudio.mjs patch characters/monkeysee/animations/jump-cheer.anim.json \
+  --set-keyframe node=tail_base,prop=zIndex,time=0.45,value=1,easing=step --dry-run --json
 ```
 
 All subcommands support `--json` (strictly one valid JSON object on `stdout`) and deterministic exit codes (`0` = valid/ok, `1` = domain/schema error, `2` = usage/I/O error).
@@ -89,8 +91,9 @@ All subcommands support `--json` (strictly one valid JSON object on `stdout`) an
 This repository uses [GitHub Spec Kit](https://github.com/github/spec-kit) with the Antigravity (`agy`) integration:
 
 - **Constitution**: [`.specify/memory/constitution.md`](.specify/memory/constitution.md) — core architectural principles.
-- **Feature Backlog**: [`specs/BACKLOG.md`](specs/BACKLOG.md) — completed and queued specs (z-nudging, bezier editing, onion skinning, IK, exports, Antigravity plugin/skill).
+- **Feature Backlog**: [`specs/BACKLOG.md`](specs/BACKLOG.md) — completed and queued specs (bezier editing, onion skinning, IK, exports, Antigravity plugin/skill).
 - **Completed Specs**:
   - [`specs/001-core-rig-editor/spec.md`](specs/001-core-rig-editor/spec.md) — Lean v1 Core Rig & Keyframe Editor.
   - [`specs/002-agent-cli-render/spec.md`](specs/002-agent-cli-render/spec.md) — Agent CLI & Visual Feedback Loop (`vstudio`).
   - [`specs/003-character-swap-slots/spec.md`](specs/003-character-swap-slots/spec.md) — Character Swap Slots (Drawing Substitutions).
+  - [`specs/004-z-nudging-and-clipping/spec.md`](specs/004-z-nudging-and-clipping/spec.md) — Dynamic Draw Order (Z-Nudging) & Clipping/Masking.

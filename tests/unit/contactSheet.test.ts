@@ -167,4 +167,41 @@ describe("composeContactSheetSvg", () => {
     });
     expect(labeledSheet.svg).toContain(">arm</text>");
   });
+
+  it("scopes <clipPath> IDs uniquely per tile with zero duplicate clipPath IDs across tiles", () => {
+    const rig = makeTestRig(300, 300);
+    rig.root.children.push({
+      id: "mask_circle",
+      name: "Mask",
+      type: "shape",
+      visible: false,
+      pivot: { x: 0, y: 0 },
+      transform: { ...DEFAULT_TRANSFORM },
+      geometry: { kind: "circle", cx: 100, cy: 100, r: 30 },
+      style: { fill: "#fff", stroke: "none", strokeWidth: 0 },
+    });
+    rig.root.children[0].clipBy = "mask_circle";
+
+    const anim = makeTestAnim(2);
+    const tiles = [
+      { index: 0, time: 0, animation: anim },
+      { index: 1, time: 1, animation: anim },
+      { index: 2, time: 2, animation: anim },
+    ];
+    const sheet = composeContactSheetSvg(rig, tiles, { cols: 3, tileWidth: 200 });
+
+    expect(sheet.svg).toContain('id="tile-0-vstudio-clip-arm-mask_circle"');
+    expect(sheet.svg).toContain('id="tile-1-vstudio-clip-arm-mask_circle"');
+    expect(sheet.svg).toContain('id="tile-2-vstudio-clip-arm-mask_circle"');
+    expect(sheet.svg).toContain('clip-path="url(#tile-0-vstudio-clip-arm-mask_circle)"');
+    expect(sheet.svg).toContain('clip-path="url(#tile-1-vstudio-clip-arm-mask_circle)"');
+    expect(sheet.svg).toContain('clip-path="url(#tile-2-vstudio-clip-arm-mask_circle)"');
+
+    const clipIds = Array.from(
+      sheet.svg.matchAll(/<clipPath id="([^"]+)"/g),
+      (m) => m[1],
+    );
+    expect(clipIds).toHaveLength(3);
+    expect(new Set(clipIds).size).toBe(3);
+  });
 });

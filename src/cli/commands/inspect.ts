@@ -125,7 +125,9 @@ async function checkRigRef(
 
 function formatCompactTransform(t?: CompactTransform): string {
   if (!t) return "";
-  const parts = Object.entries(t).map(([k, v]) => `${k}=${v}`);
+  const parts = Object.entries(t).map(([k, v]) =>
+    k === "zIndex" ? `z=${v}` : `${k}=${v}`,
+  );
   return parts.length > 0 ? ` [${parts.join(", ")}]` : "";
 }
 
@@ -147,6 +149,7 @@ function formatTreeLines(
       ? ` pivot(${node.pivot.x},${node.pivot.y})`
       : "";
   const xfTag = formatCompactTransform(node.transform);
+  const clipTag = node.clipBy !== undefined ? ` clipBy=${node.clipBy}` : "";
   const slotTag =
     node.slot === true
       ? node.variants && node.variants.length > 0
@@ -154,7 +157,7 @@ function formatTreeLines(
         : " [slot: empty]"
       : "";
   lines.push(
-    `${prefix}${connector}${node.id} (${kindTag}) "${node.name}"${pivotTag}${xfTag}${slotTag}${visTag}`,
+    `${prefix}${connector}${node.id} (${kindTag}) "${node.name}"${pivotTag}${xfTag}${clipTag}${slotTag}${visTag}`,
   );
 
   if (node.children && node.children.length > 0) {
@@ -232,14 +235,19 @@ function formatHumanAnimation(anim: AnimationInspectionSummary): string {
 
 function formatHumanNode(out: InspectNodeJsonOutput): string {
   const n = out.node;
+  const zSuffix =
+    n.transform.zIndex !== undefined ? `, zIndex=${n.transform.zIndex}` : "";
   const lines: string[] = [
     `Node: ${n.id} (${n.type}) "${n.name}"`,
     `Rig: ${out.rigFile}`,
     `Parent: ${n.parentId ?? "(none)"}`,
     `Visible: ${n.visible}`,
     `Pivot: (${n.pivot.x}, ${n.pivot.y})`,
-    `Transform: x=${n.transform.x}, y=${n.transform.y}, rotation=${n.transform.rotation}, scaleX=${n.transform.scaleX}, scaleY=${n.transform.scaleY}, opacity=${n.transform.opacity}`,
+    `Transform: x=${n.transform.x}, y=${n.transform.y}, rotation=${n.transform.rotation}, scaleX=${n.transform.scaleX}, scaleY=${n.transform.scaleY}, opacity=${n.transform.opacity}${zSuffix}`,
   ];
+  if (n.clipBy !== undefined) {
+    lines.push(`ClipBy: ${n.clipBy}`);
+  }
   if (n.slot === true) {
     const slotDetail =
       n.variants && n.variants.length > 0

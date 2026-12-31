@@ -230,6 +230,7 @@ export function App() {
       onSetSlotVariant={store.setSlotVariant}
       onClearPoseVariant={store.clearPoseVariant}
       onUpdateTransform={store.updateNodeTransform}
+      onUpdateNodeClipBy={store.updateNodeClipBy}
       onMovePivot={store.movePivot}
       onUpdateStyle={store.updateStyle}
       onUpsertKeyframe={store.upsertKeyframe}

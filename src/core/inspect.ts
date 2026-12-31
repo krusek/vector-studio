@@ -17,6 +17,7 @@ export interface CompactTransform {
   scaleX?: number;
   scaleY?: number;
   opacity?: number;
+  zIndex?: number;
 }
 
 export interface NodeTreeSummary {
@@ -26,6 +27,7 @@ export interface NodeTreeSummary {
   visible: boolean;
   pivot: { x: number; y: number };
   transform?: CompactTransform;
+  clipBy?: string;
   /** Present when type === "group" && node.slot === true */
   slot?: true;
   /** Resolved active variant ID (node.activeVariant ?? children[0]?.id) when slot === true */
@@ -72,7 +74,9 @@ export interface NodeInspectionDetail {
     scaleX: number;
     scaleY: number;
     opacity: number;
+    zIndex?: number;
   };
+  clipBy?: string;
   slot?: true;
   activeVariant?: string;
   variants?: string[];
@@ -157,6 +161,10 @@ export function compactTransform(
     out.opacity = transform.opacity;
     hasAny = true;
   }
+  if (transform.zIndex !== undefined && transform.zIndex !== 0) {
+    out.zIndex = transform.zIndex;
+    hasAny = true;
+  }
 
   return hasAny ? out : undefined;
 }
@@ -171,6 +179,7 @@ export function compactPartialTransform(
   if (partial.scaleX !== undefined) out.scaleX = partial.scaleX;
   if (partial.scaleY !== undefined) out.scaleY = partial.scaleY;
   if (partial.opacity !== undefined) out.opacity = partial.opacity;
+  if (partial.zIndex !== undefined) out.zIndex = partial.zIndex;
   return out;
 }
 
@@ -256,6 +265,7 @@ export function inspectRig(
         visible: node.visible,
         pivot: { x: node.pivot.x, y: node.pivot.y },
         ...(compact ? { transform: compact } : {}),
+        ...(node.clipBy !== undefined ? { clipBy: node.clipBy } : {}),
         ...slotFields,
         childCount: children.length,
         children,
@@ -270,6 +280,7 @@ export function inspectRig(
       visible: node.visible,
       pivot: { x: node.pivot.x, y: node.pivot.y },
       ...(compact ? { transform: compact } : {}),
+      ...(node.clipBy !== undefined ? { clipBy: node.clipBy } : {}),
       shapeKind: node.geometry.kind,
       ...(fullGeometry
         ? { geometry: summarizeGeometry(node.geometry, true) }
@@ -323,7 +334,11 @@ export function inspectNode(
       scaleX: node.transform.scaleX,
       scaleY: node.transform.scaleY,
       opacity: node.transform.opacity,
+      ...(node.transform.zIndex !== undefined
+        ? { zIndex: node.transform.zIndex }
+        : {}),
     },
+    ...(node.clipBy !== undefined ? { clipBy: node.clipBy } : {}),
   };
 
   if (node.type === "group" && node.slot === true) {

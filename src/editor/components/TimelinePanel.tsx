@@ -334,10 +334,11 @@ export function TimelinePanel({
             animation.tracks.map((track) => {
               const isNodeSelected = track.nodeId === selectedNodeId;
               const isVariantTrack = track.property === "variant";
+              const isZIndexTrack = track.property === "zIndex";
               return (
                 <div
                   key={`${track.nodeId}:${track.property}`}
-                  className={`timeline-track-row ${isNodeSelected ? "is-selected-node" : ""} ${isVariantTrack ? "is-variant-track" : ""}`}
+                  className={`timeline-track-row ${isNodeSelected ? "is-selected-node" : ""} ${isVariantTrack ? "is-variant-track" : ""} ${isZIndexTrack ? "is-zindex-track" : ""}`}
                 >
                   <button
                     type="button"
@@ -347,7 +348,7 @@ export function TimelinePanel({
                   >
                     <span className="track-node-id">{track.nodeId}</span>
                     <span
-                      className={`track-prop-badge ${isVariantTrack ? "track-prop-badge--variant" : ""}`}
+                      className={`track-prop-badge ${isVariantTrack ? "track-prop-badge--variant" : isZIndexTrack ? "track-prop-badge--zindex" : ""}`}
                     >
                       {track.property}
                     </span>
@@ -378,7 +379,7 @@ export function TimelinePanel({
                         <button
                           key={`${kf.time}-${idx}`}
                           type="button"
-                          className={`kf-diamond ${isVariantTrack ? "kf-diamond--variant" : ""} ${isKfSelected ? "is-selected" : ""}`}
+                          className={`kf-diamond ${isVariantTrack ? "kf-diamond--variant" : isZIndexTrack ? "kf-diamond--zindex" : ""} ${isKfSelected ? "is-selected" : ""}`}
                           style={{ left: `${pct}%` }}
                           title={`${track.nodeId}.${track.property} = ${kf.value} @ ${kf.time.toFixed(2)}s (${isVariantTrack ? "step" : (kf.easing ?? "linear")})`}
                           aria-label={`Keyframe at ${kf.time.toFixed(2)}s`}
@@ -448,7 +449,9 @@ export function TimelinePanel({
               className={
                 activeKfData.kind === "variant"
                   ? "kf-accent kf-accent--variant"
-                  : "kf-accent"
+                  : activeKfData.track.property === "zIndex"
+                    ? "kf-accent kf-accent--zindex"
+                    : "kf-accent"
               }
             />
             <span>

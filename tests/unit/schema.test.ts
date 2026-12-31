@@ -450,4 +450,163 @@ describe("schema validation & serialization", () => {
       }).ok,
     ).toBe(false);
   });
+
+  it("validates finite zIndex on rigs, poses, and animations while rejecting non-finite values and omitting zIndex by default", () => {
+    const rig = makeValidRig();
+    const restRes = validateRig(rig);
+    expect(restRes.ok).toBe(true);
+    if (restRes.ok) {
+      // Backward compatibility: omitted zIndex is NOT injected as 0
+      expect("zIndex" in restRes.data.root.transform).toBe(false);
+    }
+
+    // Valid finite zIndex values (negative, zero, fractional, positive)
+    rig.root.children[0].transform = { ...rig.root.children[0].transform, zIndex: -2.5 };
+    rig.root.children[1].transform = { ...rig.root.children[1].transform, zIndex: 3 };
+    expect(validateRig(rig).ok).toBe(true);
+
+    // Non-finite zIndex rejected on rig
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const badRig = makeValidRig();
+      badRig.root.children[0].transform = { ...badRig.root.children[0].transform, zIndex: bad };
+      expect(validateRig(badRig).ok).toBe(false);
+    }
+
+    // Valid & invalid zIndex on pose
+    expect(
+      validatePose({
+        schemaVersion: "1.0",
+        type: "pose",
+        name: "Z Pose",
+        rig: "../rig.vstudio.json",
+        nodes: { shape_rect: { zIndex: -1 } },
+      }).ok,
+    ).toBe(true);
+    expect(
+      validatePose({
+        schemaVersion: "1.0",
+        type: "pose",
+        name: "Bad Z Pose",
+        rig: "../rig.vstudio.json",
+        nodes: { shape_rect: { zIndex: Number.POSITIVE_INFINITY } },
+      }).ok,
+    ).toBe(false);
+
+    // Valid & invalid zIndex animation track
+    expect(
+      validateAnimation({
+        schemaVersion: "1.0",
+        type: "animation",
+        name: "Z Anim",
+        rig: "../rig.vstudio.json",
+        duration: 1.5,
+        fps: 24,
+        loop: true,
+        tracks: [
+          {
+            nodeId: "shape_rect",
+            property: "zIndex",
+            keyframes: [
+              { time: 0, value: 0, easing: "step" },
+              { time: 0.5, value: 1, easing: "step" },
+            ],
+          },
+        ],
+      }).ok,
+    ).toBe(true);
+    expect(
+      validateAnimation({
+        schemaVersion: "1.0",
+        type: "animation",
+        name: "Bad Z Anim",
+        rig: "../rig.vstudio.json",
+        duration: 1.5,
+        fps: 24,
+        loop: true,
+        tracks: [
+          {
+            nodeId: "shape_rect",
+            property: "zIndex",
+            keyframes: [{ time: 0, value: Number.NaN }],
+          },
+        ],
+      }).ok,
+    ).toBe(false);
+  });
+
+  it("validates clipBy targets and rejects INVALID_CLIP_TARGET and CLIP_CYCLE", () => {
+    // Valid sibling clipBy
+    const validRig = makeValidRig();
+    validRig.root.children[1].clipBy = "shape_circle";
+    expect(validateRig(validRig).ok).toBe(true);
+
+    // Missing target -> INVALID_CLIP_TARGET
+    const missingRig = makeValidRig();
+    missingRig.root.children[0].clipBy = "does_not_exist";
+    const missingRes = validateRig(missingRig);
+    expect(missingRes.ok).toBe(false);
+    if (!missingRes.ok) {
+      expect(missingRes.errors[0].path).toBe("root.children[0].clipBy");
+      expect(missingRes.errors[0].message).toContain("[INVALID_CLIP_TARGET]");
+    }
+
+    // Group target -> INVALID_CLIP_TARGET
+    const groupTargetRig = makeValidRig();
+    groupTargetRig.root.children[0].clipBy = "root";
+    const groupTargetRes = validateRig(groupTargetRig);
+    expect(groupTargetRes.ok).toBe(false);
+    if (!groupTargetRes.ok) {
+      expect(groupTargetRes.errors[0].message).toContain("[INVALID_CLIP_TARGET]");
+    }
+
+    // Self-clip -> CLIP_CYCLE
+    const selfRig = makeValidRig();
+    selfRig.root.children[0].clipBy = "shape_path";
+    const selfRes = validateRig(selfRig);
+    expect(selfRes.ok).toBe(false);
+    if (!selfRes.ok) {
+      expect(selfRes.errors[0].message).toContain("[CLIP_CYCLE]");
+    }
+
+    // Direct child & deeply nested descendant clip -> CLIP_CYCLE
+    const cycleRig = makeValidRig();
+    cycleRig.root.children.push({
+      id: "outer_group",
+      name: "Outer",
+      type: "group",
+      visible: true,
+      clipBy: "deep_shape",
+      pivot: { x: 0, y: 0 },
+      transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+      children: [
+        {
+          id: "inner_group",
+          name: "Inner",
+          type: "group",
+          visible: true,
+          clipBy: "deep_shape",
+          pivot: { x: 0, y: 0 },
+          transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+          children: [
+            {
+              id: "deep_shape",
+              name: "Deep Shape",
+              type: "shape",
+              visible: true,
+              pivot: { x: 0, y: 0 },
+              transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+              geometry: { kind: "circle", cx: 0, cy: 0, r: 10 },
+              style: { fill: "#fff", stroke: "none", strokeWidth: 0 },
+            },
+          ],
+        },
+      ],
+    });
+    const cycleRes = validateRig(cycleRig);
+    expect(cycleRes.ok).toBe(false);
+    if (!cycleRes.ok) {
+      const cycleMsgs = cycleRes.errors.filter((e) => e.message.includes("[CLIP_CYCLE]"));
+      expect(cycleMsgs).toHaveLength(2);
+    }
+  });
 });

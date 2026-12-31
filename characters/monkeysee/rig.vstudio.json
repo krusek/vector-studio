@@ -1898,6 +1898,7 @@
                             "name": "Left Eye Pupil",
                             "type": "shape",
                             "visible": true,
+                            "clipBy": "left_eye_sclera",
                             "pivot": {
                               "x": 225.93,
                               "y": 168.32
@@ -1928,6 +1929,7 @@
                             "name": "Left Eye Highlight Large",
                             "type": "shape",
                             "visible": true,
+                            "clipBy": "left_eye_sclera",
                             "pivot": {
                               "x": 221.97,
                               "y": 164.0
@@ -1958,6 +1960,7 @@
                             "name": "Left Eye Highlight Small",
                             "type": "shape",
                             "visible": true,
+                            "clipBy": "left_eye_sclera",
                             "pivot": {
                               "x": 227.91,
                               "y": 161.66
@@ -2038,6 +2041,7 @@
                             "name": "Right Eye Pupil",
                             "type": "shape",
                             "visible": true,
+                            "clipBy": "right_eye_sclera",
                             "pivot": {
                               "x": 291.99,
                               "y": 165.8
@@ -2068,6 +2072,7 @@
                             "name": "Right Eye Highlight Large",
                             "type": "shape",
                             "visible": true,
+                            "clipBy": "right_eye_sclera",
                             "pivot": {
                               "x": 288.03,
                               "y": 161.48
@@ -2098,6 +2103,7 @@
                             "name": "Right Eye Highlight Small",
                             "type": "shape",
                             "visible": true,
+                            "clipBy": "right_eye_sclera",
                             "pivot": {
                               "x": 293.97,
                               "y": 159.14

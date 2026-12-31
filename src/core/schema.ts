@@ -26,6 +26,7 @@ export const Transform2DSchema = z
     scaleX: finiteNumber.default(1),
     scaleY: finiteNumber.default(1),
     opacity: finiteNumber.min(0).max(1).default(1),
+    zIndex: finiteNumber.optional(),
   })
   .passthrough();
 
@@ -37,6 +38,7 @@ export const PartialTransform2DSchema = z
     scaleX: finiteNumber.optional(),
     scaleY: finiteNumber.optional(),
     opacity: finiteNumber.min(0).max(1).optional(),
+    zIndex: finiteNumber.optional(),
   })
   .passthrough();
 
@@ -115,6 +117,7 @@ const BaseNodeFields = {
     scaleY: 1,
     opacity: 1,
   }),
+  clipBy: z.string().min(1, "clipBy must be a non-empty node id").optional(),
 };
 
 export const ShapeNodeSchema = z
@@ -165,8 +168,16 @@ export const RigDocumentSchema = z
   .passthrough()
   .superRefine((doc, ctx) => {
     const seen = new Map<string, (string | number)[]>();
+    const nodeById = new Map<string, RigNode>();
+    const ancestorsById = new Map<string, Set<string>>();
+    const clippedEntries: Array<{ node: RigNode; path: (string | number)[] }> =
+      [];
 
-    const walk = (node: RigNode, path: (string | number)[]) => {
+    const walk = (
+      node: RigNode,
+      path: (string | number)[],
+      ancestors: Set<string>,
+    ) => {
       const existing = seen.get(node.id);
       if (existing) {
         ctx.addIssue({
@@ -176,6 +187,12 @@ export const RigDocumentSchema = z
         });
       } else {
         seen.set(node.id, path);
+        nodeById.set(node.id, node);
+        ancestorsById.set(node.id, new Set(ancestors));
+      }
+
+      if (node.clipBy !== undefined) {
+        clippedEntries.push({ node, path });
       }
 
       if (node.type === "group") {
@@ -196,13 +213,54 @@ export const RigDocumentSchema = z
           }
         }
 
+        const nextAncestors = new Set(ancestors);
+        nextAncestors.add(node.id);
         node.children.forEach((child, index) => {
-          walk(child, [...path, "children", index]);
+          walk(child, [...path, "children", index], nextAncestors);
         });
       }
     };
 
-    walk(doc.root, ["root"]);
+    walk(doc.root, ["root"], new Set<string>());
+
+    for (const { node, path } of clippedEntries) {
+      const targetId = node.clipBy!;
+      if (targetId === node.id) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [...path, "clipBy"],
+          message: `[CLIP_CYCLE] Node "${node.id}" cannot clip itself (clipBy "${targetId}").`,
+        });
+        continue;
+      }
+
+      const target = nodeById.get(targetId);
+      if (!target) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [...path, "clipBy"],
+          message: `[INVALID_CLIP_TARGET] clipBy "${targetId}" on node "${node.id}" does not match any node in rig.`,
+        });
+        continue;
+      }
+
+      if (target.type !== "shape") {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [...path, "clipBy"],
+          message: `[INVALID_CLIP_TARGET] clipBy "${targetId}" on node "${node.id}" must reference a shape node (got "${target.type}").`,
+        });
+        continue;
+      }
+
+      if (ancestorsById.get(targetId)?.has(node.id)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [...path, "clipBy"],
+          message: `[CLIP_CYCLE] clipBy "${targetId}" on node "${node.id}" creates a clipping cycle because "${targetId}" is a descendant of "${node.id}".`,
+        });
+      }
+    }
   });
 
 export const PoseNodeOverrideSchema = PartialTransform2DSchema.extend({
@@ -234,6 +292,7 @@ export const TransformPropertySchema = z.enum([
   "scaleX",
   "scaleY",
   "opacity",
+  "zIndex",
 ]);
 
 export const AnimationPropertySchema = z.enum([
@@ -243,6 +302,7 @@ export const AnimationPropertySchema = z.enum([
   "scaleX",
   "scaleY",
   "opacity",
+  "zIndex",
   "variant",
 ]);
 
@@ -265,7 +325,7 @@ export const VariantKeyframeSchema = z
   .passthrough();
 
 const makeNumericTrackSchema = <
-  P extends "x" | "y" | "rotation" | "scaleX" | "scaleY" | "opacity",
+  P extends "x" | "y" | "rotation" | "scaleX" | "scaleY" | "opacity" | "zIndex",
 >(
   prop: P,
 ) =>
@@ -292,6 +352,7 @@ export const AnimationTrackSchema = z.discriminatedUnion("property", [
   makeNumericTrackSchema("scaleX"),
   makeNumericTrackSchema("scaleY"),
   makeNumericTrackSchema("opacity"),
+  makeNumericTrackSchema("zIndex"),
   VariantAnimationTrackSchema,
 ]);
 

@@ -506,5 +506,119 @@ describe("bundled monkeysee character", () => {
     expect(idleSvg).not.toBe(restSvg);
     expect(midJumpSvg).not.toBe(restSvg);
   });
+
+  it("renders Z-sorted SVG element order and <defs><clipPath> with cross-branch, nested, chained, visible:false cutter, and idPrefix scoping", () => {
+    const rig: RigDocument = {
+      schemaVersion: "1.0",
+      type: "rig",
+      name: "Z & Clip SVG Rig",
+      canvas: { width: 300, height: 300, background: "transparent" },
+      root: {
+        id: "root",
+        name: "Root",
+        type: "group",
+        visible: true,
+        pivot: { x: 0, y: 0 },
+        transform: { ...DEFAULT_TRANSFORM },
+        children: [
+          {
+            id: "front_nudged",
+            name: "Front Nudged",
+            type: "shape",
+            visible: true,
+            pivot: { x: 0, y: 0 },
+            transform: { ...DEFAULT_TRANSFORM, zIndex: 2 },
+            geometry: { kind: "rect", x: 0, y: 0, width: 20, height: 20 },
+            style: { fill: "#f00", stroke: "none", strokeWidth: 0 },
+          },
+          {
+            id: "cutter_invisible",
+            name: "Hidden Cutter",
+            type: "shape",
+            visible: false,
+            pivot: { x: 0, y: 0 },
+            transform: { ...DEFAULT_TRANSFORM, x: 30, y: 40 },
+            geometry: { kind: "ellipse", cx: 50, cy: 50, rx: 20, ry: 10 },
+            style: { fill: "#ffffff", stroke: "#000000", strokeWidth: 3 },
+          },
+          {
+            id: "outer_clipped",
+            name: "Outer Clipped Group",
+            type: "group",
+            visible: true,
+            clipBy: "cutter_invisible",
+            pivot: { x: 0, y: 0 },
+            transform: { ...DEFAULT_TRANSFORM, x: 10, y: 20 },
+            children: [
+              {
+                id: "mid_clip_shape",
+                name: "Mid Clip Shape",
+                type: "shape",
+                visible: true,
+                clipBy: "cutter_invisible",
+                pivot: { x: 0, y: 0 },
+                transform: { ...DEFAULT_TRANSFORM },
+                geometry: { kind: "circle", cx: 50, cy: 50, r: 15 },
+                style: { fill: "#00ff00", stroke: "none", strokeWidth: 0 },
+              },
+              {
+                id: "chained_target",
+                name: "Chained Target",
+                type: "shape",
+                visible: true,
+                clipBy: "mid_clip_shape",
+                pivot: { x: 0, y: 0 },
+                transform: { ...DEFAULT_TRANSFORM },
+                geometry: { kind: "rect", x: 30, y: 30, width: 40, height: 40 },
+                style: { fill: "#0000ff", stroke: "none", strokeWidth: 0 },
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const svg = exportFrameToSvg(rig, { idPrefix: "frame-0-" });
+
+    // Z-sorted order: outer_clipped (z=0) renders BEFORE front_nudged (z=2)
+    expect(svg.indexOf('id="outer_clipped"')).toBeLessThan(
+      svg.indexOf('id="front_nudged"'),
+    );
+
+    // Hidden cutter is NOT painted as a visible element, but IS used in <clipPath>
+    expect(svg).not.toContain('id="cutter_invisible"');
+    expect(svg).toContain("<defs>");
+    expect(svg).toContain(
+      '<clipPath id="frame-0-vstudio-clip-outer_clipped-cutter_invisible" clipPathUnits="userSpaceOnUse">',
+    );
+    expect(svg).toContain(
+      '<g clip-path="url(#frame-0-vstudio-clip-outer_clipped-cutter_invisible)">',
+    );
+    // Cross-branch matrix for mid_clip_shape inside outer_clipped(10,20) clipped by cutter_invisible(30,40):
+    // M_clip = T(-10,-20) * T(30,40) = T(20,20)
+    expect(svg).toContain(
+      '<clipPath id="frame-0-vstudio-clip-mid_clip_shape-cutter_invisible" clipPathUnits="userSpaceOnUse">\n      <ellipse transform="matrix(1 0 0 1 20 20)" cx="50" cy="50" rx="20" ry="10" />\n    </clipPath>',
+    );
+    // Chained clipPath emits only mid_clip_shape geometry (no recursive clip-path inside <clipPath>)
+    expect(svg).toContain(
+      '<clipPath id="frame-0-vstudio-clip-chained_target-mid_clip_shape" clipPathUnits="userSpaceOnUse">\n      <circle transform="matrix(1 0 0 1 0 0)" cx="50" cy="50" r="15" />\n    </clipPath>',
+    );
+    // No paint/id attrs leaked into <defs>
+    const defsSection = svg.slice(svg.indexOf("<defs>"), svg.indexOf("</defs>"));
+    expect(defsSection).not.toContain("fill=");
+    expect(defsSection).not.toContain("stroke=");
+
+    // Singular parent matrix safely exports without NaN
+    const singularSvg = exportFrameToSvg(rig, {
+      pose: {
+        schemaVersion: "1.0",
+        type: "pose",
+        name: "Singular",
+        rig: "../rig.vstudio.json",
+        nodes: { outer_clipped: { scaleX: 0 } },
+      },
+    });
+    expect(singularSvg).not.toContain("NaN");
+  });
 });
 

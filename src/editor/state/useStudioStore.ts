@@ -20,6 +20,7 @@ import {
   reparentNode,
   setActiveVariant,
   setGroupSlot,
+  setNodeClipBy,
   ungroupNode,
   updateNode,
 } from "../../core/tree";
@@ -35,6 +36,7 @@ import type {
   PoseNodeOverride,
   RigDocument,
   Style,
+  Transform2D,
   TransformProperty,
   ValidationIssue,
 } from "../../core/types";
@@ -80,7 +82,7 @@ export interface SelectedKeyframe {
 }
 
 export function getWarningKey(w: EvaluationWarning): string {
-  return `${w.code}:${w.source}:${w.nodeId}:${w.variantId ?? ""}`;
+  return `${w.code}:${w.source}:${w.nodeId}:${w.variantId ?? ""}:${w.clipTargetId ?? ""}`;
 }
 
 interface HistorySnapshot {
@@ -154,6 +156,8 @@ function upsertTrackKeyframe(
     property === "opacity"
       ? Math.max(0, Math.min(1, roundNumber(rawValue, 4)))
       : roundNumber(rawValue, 3);
+  const defaultEasing: EasingType =
+    property === "zIndex" ? "step" : "easeInOut";
 
   const trackIndex = anim.tracks.findIndex(
     (tr) => tr.nodeId === nodeId && tr.property === property,
@@ -167,7 +171,7 @@ function upsertTrackKeyframe(
         {
           nodeId,
           property,
-          keyframes: [{ time, value, easing: easing ?? "easeInOut" }],
+          keyframes: [{ time, value, easing: easing ?? defaultEasing }],
         },
       ],
     };
@@ -189,14 +193,14 @@ function upsertTrackKeyframe(
             ...kf,
             time,
             value,
-            easing: easing ?? kf.easing ?? "easeInOut",
+            easing: easing ?? kf.easing ?? defaultEasing,
           }
         : kf,
     );
   } else {
     nextKeyframes = [
       ...targetTrack.keyframes,
-      { time, value, easing: easing ?? "easeInOut" },
+      { time, value, easing: easing ?? defaultEasing },
     ].sort((a, b) => a.time - b.time);
   }
 
@@ -889,11 +893,22 @@ export function useStudioStore() {
           if (!prev) return prev;
           return {
             ...prev,
-            root: updateNode(prev.root, nodeId, (node) => ({
-              ...node,
-              transform: {
-                x: patch.x !== undefined ? roundNumber(patch.x) : node.transform.x,
-                y: patch.y !== undefined ? roundNumber(patch.y) : node.transform.y,
+            root: updateNode(prev.root, nodeId, (node) => {
+              const nextZIndex =
+                patch.zIndex !== undefined
+                  ? roundNumber(patch.zIndex)
+                  : node.transform.zIndex;
+              const { zIndex: _prevZ, ...baseTransform } = node.transform;
+              const nextTransform: Transform2D = {
+                ...baseTransform,
+                x:
+                  patch.x !== undefined
+                    ? roundNumber(patch.x)
+                    : node.transform.x,
+                y:
+                  patch.y !== undefined
+                    ? roundNumber(patch.y)
+                    : node.transform.y,
                 rotation:
                   patch.rotation !== undefined
                     ? roundNumber(patch.rotation)
@@ -910,8 +925,15 @@ export function useStudioStore() {
                   patch.opacity !== undefined
                     ? Math.max(0, Math.min(1, roundNumber(patch.opacity, 4)))
                     : node.transform.opacity,
-              },
-            })),
+              };
+              if (nextZIndex !== undefined && nextZIndex !== 0) {
+                nextTransform.zIndex = nextZIndex;
+              }
+              return {
+                ...node,
+                transform: nextTransform,
+              };
+            }),
           };
         });
         setRigDirty(true);
@@ -937,6 +959,8 @@ export function useStudioStore() {
               0,
               Math.min(1, roundNumber(patch.opacity, 4)),
             );
+          if (patch.zIndex !== undefined)
+            nextOverride.zIndex = roundNumber(patch.zIndex);
           return {
             ...prev,
             nodes: {
@@ -971,6 +995,27 @@ export function useStudioStore() {
       }
     },
     [pushUndoSnapshot],
+  );
+
+  // Rig-mode clip mask assignment
+  const updateNodeClipBy = useCallback(
+    (nodeId: string, shapeId: string | undefined) => {
+      const s = stateRef.current;
+      if (!s.rig || s.mode !== "rig") return;
+      const target = findNodeById(s.rig.root, nodeId);
+      if (!target) return;
+      const normalized = shapeId && shapeId.trim() ? shapeId.trim() : null;
+      if ((target.clipBy ?? null) === normalized) return;
+      const res = setNodeClipBy(s.rig.root, nodeId, normalized);
+      if (!res.ok) {
+        if (res.reason) showToast(res.reason);
+        return;
+      }
+      pushUndoSnapshot();
+      setRig((prev) => (prev ? { ...prev, root: res.root } : prev));
+      setRigDirty(true);
+    },
+    [pushUndoSnapshot, showToast],
   );
 
   // Mode-aware swap-slot operations
@@ -1615,7 +1660,7 @@ export function useStudioStore() {
           s.selectedNodeId!,
           prop,
           t,
-          evalNode.localTransform[prop],
+          evalNode.localTransform[prop] ?? 0,
         );
       }
       return next;
@@ -1813,6 +1858,7 @@ export function useStudioStore() {
     // Mutations
     pushUndoSnapshot,
     updateNodeTransform,
+    updateNodeClipBy,
     toggleNodeSlot,
     setSlotVariant,
     clearPoseVariant,

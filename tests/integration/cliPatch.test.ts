@@ -320,4 +320,104 @@ describe("vstudio patch (integration)", () => {
     ]);
     expect(animDel.exitCode).toBe(0);
   });
+
+  it("supports --set-clip (rig-only) and zIndex across rig, pose, and animation patches", async () => {
+    const dir = await makeTempCopyOfMascot();
+    const rigPath = path.join(dir, "rig.vstudio.json");
+    const posePath = path.join(dir, "poses", "wave-high.pose.json");
+    const animPath = path.join(dir, "animations", "wave.anim.json");
+
+    // Set clipBy + zIndex on rig
+    const rigSet = await runBin([
+      "patch",
+      rigPath,
+      "--set-clip",
+      "left_eye=head_visor",
+      "--set-transform",
+      "left_upper_arm",
+      "zIndex=-1",
+      "--json",
+    ]);
+    expect(rigSet.exitCode).toBe(0);
+    const rigSetOut = JSON.parse(rigSet.stdout) as PatchJsonOutput;
+    expect(rigSetOut.ok).toBe(true);
+    expect(rigSetOut.written).toBe(true);
+
+    // Inspect confirms z=-1 and clipBy=head_visor
+    const inspectAfter = await runBin(["inspect", rigPath]);
+    expect(inspectAfter.exitCode).toBe(0);
+    expect(inspectAfter.stdout).toContain("z=-1");
+    expect(inspectAfter.stdout).toContain("clipBy=head_visor");
+
+    // Clear clipBy with =none
+    const rigClear = await runBin([
+      "patch",
+      rigPath,
+      "--set-clip",
+      "left_eye=none",
+      "--json",
+    ]);
+    expect(rigClear.exitCode).toBe(0);
+    const inspectCleared = await runBin(["inspect", rigPath, "--node", "left_eye", "--json"]);
+    expect(inspectCleared.exitCode).toBe(0);
+    expect(JSON.parse(inspectCleared.stdout).node.clipBy).toBeUndefined();
+
+    // Invalid target (group) and cycle -> exit 1
+    const rigGroupTarget = await runBin([
+      "patch",
+      rigPath,
+      "--set-clip",
+      "left_eye=head",
+      "--json",
+    ]);
+    expect(rigGroupTarget.exitCode).toBe(1);
+
+    const rigCycle = await runBin([
+      "patch",
+      rigPath,
+      "--set-clip",
+      "head=head_visor",
+      "--json",
+    ]);
+    expect(rigCycle.exitCode).toBe(1);
+
+    // --set-clip on pose or animation -> exit 2 (usage error)
+    const poseClipErr = await runBin([
+      "patch",
+      posePath,
+      "--set-clip",
+      "left_eye=head_visor",
+    ]);
+    expect(poseClipErr.exitCode).toBe(2);
+
+    const animClipErr = await runBin([
+      "patch",
+      animPath,
+      "--set-clip",
+      "left_eye=head_visor",
+    ]);
+    expect(animClipErr.exitCode).toBe(2);
+
+    // Pose zIndex + animation prop=zIndex
+    const poseZ = await runBin([
+      "patch",
+      posePath,
+      "--set-transform",
+      "left_upper_arm",
+      "zIndex=2",
+      "--strict",
+      "--json",
+    ]);
+    expect(poseZ.exitCode).toBe(0);
+
+    const animZ = await runBin([
+      "patch",
+      animPath,
+      "--set-keyframe",
+      "node=left_upper_arm,prop=zIndex,time=0.5,value=1,easing=step",
+      "--strict",
+      "--json",
+    ]);
+    expect(animZ.exitCode).toBe(0);
+  });
 });

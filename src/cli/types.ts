@@ -41,7 +41,11 @@ export type DiagnosticCode =
   | "KEYFRAME_BEYOND_DURATION"
   | "EMPTY_SLOT"
   | "INVALID_SLOT_TARGET"
-  | "ORPHANED_VARIANT";
+  | "ORPHANED_VARIANT"
+  | "INVALID_CLIP_TARGET"
+  | "CLIP_CYCLE"
+  | "DEGENERATE_CLIP_SHAPE"
+  | "INACTIVE_CLIP_TARGET";
 
 export interface ValidationDiagnostic {
   severity: DiagnosticSeverity;

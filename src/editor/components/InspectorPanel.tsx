@@ -1,5 +1,5 @@
-import { Diamond, Eye, EyeOff, Lock, RotateCcw } from "lucide-react";
-import { findNodeById } from "../../core/tree";
+import { Diamond, Eye, EyeOff, Lock, RotateCcw, Scissors } from "lucide-react";
+import { findNodeById, listValidClipTargets } from "../../core/tree";
 import type {
   AnimationDocument,
   EvaluationResult,
@@ -31,6 +31,7 @@ export interface InspectorPanelProps {
   onSetSlotVariant: (nodeId: string, variantId: string) => void;
   onClearPoseVariant: (nodeId: string) => void;
   onUpdateTransform: (nodeId: string, patch: PartialTransform2D) => void;
+  onUpdateNodeClipBy: (nodeId: string, shapeId: string | undefined) => void;
   onMovePivot: (nodeId: string, pivot: Point2D) => void;
   onUpdateStyle: (nodeId: string, patch: Partial<Style>) => void;
   onUpsertKeyframe: (
@@ -73,6 +74,7 @@ export function InspectorPanel({
   onSetSlotVariant,
   onClearPoseVariant,
   onUpdateTransform,
+  onUpdateNodeClipBy,
   onMovePivot,
   onUpdateStyle,
   onUpsertKeyframe,
@@ -407,8 +409,66 @@ export function InspectorPanel({
                 evaluated.localTransform.scaleY,
                 0.05,
               )}
+              {renderNumberField(
+                "Z-Index",
+                "zIndex",
+                evaluated.localTransform.zIndex ?? 0,
+                1,
+              )}
             </div>
           </section>
+
+          {/* Clip Mask Section */}
+          {rig && (isRigMode || Boolean(node.clipBy)) && (
+            <section className="inspector-section">
+              <div className="section-title">
+                <span>Clip Mask</span>
+                {!isRigMode && (
+                  <span
+                    className="section-lock"
+                    title="Switch to Rig mode to change clip masks"
+                  >
+                    <Lock size={11} /> Rig only
+                  </span>
+                )}
+              </div>
+              {isRigMode ? (
+                <div className="inspector-field">
+                  <label
+                    className="inspector-field__label"
+                    htmlFor="node-clip-by"
+                  >
+                    Clip By Shape
+                  </label>
+                  <select
+                    id="node-clip-by"
+                    className="studio-select studio-select--clip"
+                    value={node.clipBy ?? ""}
+                    onChange={(e) =>
+                      onUpdateNodeClipBy(node.id, e.target.value || undefined)
+                    }
+                  >
+                    <option value="">None</option>
+                    {listValidClipTargets(rig.root, node.id).map((shape) => (
+                      <option key={shape.id} value={shape.id}>
+                        {shape.name} ({shape.id})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div
+                  className="clip-readonly-badge"
+                  title={`Clipped by ${node.clipBy}`}
+                >
+                  <Scissors size={12} />
+                  <span>
+                    Clipped by <code>{node.clipBy}</code>
+                  </span>
+                </div>
+              )}
+            </section>
+          )}
 
           {/* Pivot Section */}
           <section className="inspector-section">

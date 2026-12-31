@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { evaluateScene } from "../../core/evaluate";
 import {
   formatJsonPath,
   parseAnimationJson,
@@ -67,6 +68,33 @@ function collectEmptySlotWarnings(root: RigNode): ValidationDiagnostic[] {
   return out;
 }
 
+function collectDegenerateClipWarnings(
+  root: RigNode,
+  nodeMap: Map<string, RigNode>,
+): ValidationDiagnostic[] {
+  const out: ValidationDiagnostic[] = [];
+  const walk = (node: RigNode, pathSegments: (string | number)[]) => {
+    if (node.clipBy !== undefined) {
+      const target = nodeMap.get(node.clipBy);
+      if (target && target.type === "shape" && target.geometry.kind === "line") {
+        out.push({
+          severity: "warning",
+          code: "DEGENERATE_CLIP_SHAPE",
+          path: formatJsonPath([...pathSegments, "clipBy"]),
+          message: `Node "${node.id}" is clipped by "${target.id}", which is a zero-area "line" shape`,
+        });
+      }
+    }
+    if (node.type === "group") {
+      node.children.forEach((child, idx) => {
+        walk(child, [...pathSegments, "children", idx]);
+      });
+    }
+  };
+  walk(root, ["root"]);
+  return out;
+}
+
 function classifySchemaIssue(
   pathStr: string,
   message: string,
@@ -85,6 +113,22 @@ function classifySchemaIssue(
       code: "DUPLICATE_NODE_ID",
       path: pathStr,
       message,
+    };
+  }
+  if (message.startsWith("[INVALID_CLIP_TARGET] ")) {
+    return {
+      severity: "error",
+      code: "INVALID_CLIP_TARGET",
+      path: pathStr,
+      message: message.slice("[INVALID_CLIP_TARGET] ".length),
+    };
+  }
+  if (message.startsWith("[CLIP_CYCLE] ")) {
+    return {
+      severity: "error",
+      code: "CLIP_CYCLE",
+      path: pathStr,
+      message: message.slice("[CLIP_CYCLE] ".length),
     };
   }
   return {
@@ -181,12 +225,27 @@ async function validateSingleFile(
         errorMessage: parsed.errors[0]?.message ?? "Rig schema error",
       });
     } else {
+      const nodeMap = indexRigNodes(parsed.data.root);
       diagnostics.push(...collectEmptySlotWarnings(parsed.data.root));
+      diagnostics.push(
+        ...collectDegenerateClipWarnings(parsed.data.root, nodeMap),
+      );
+      const restEval = evaluateScene(parsed.data);
+      for (const w of restEval.warnings) {
+        if (w.code === "INACTIVE_CLIP_TARGET") {
+          diagnostics.push({
+            severity: "warning",
+            code: "INACTIVE_CLIP_TARGET",
+            path: `${w.nodeId}.clipBy`,
+            message: w.message,
+          });
+        }
+      }
       rigCache.set(file.absPath, {
         status: "ok",
         rig: parsed.data,
         nodeIds: collectNodeIds(parsed.data.root),
-        nodeMap: indexRigNodes(parsed.data.root),
+        nodeMap,
       });
     }
   } else if (file.kind === "pose") {
@@ -215,7 +274,7 @@ async function validateSingleFile(
           path: "rig",
           message: rigResult.errorMessage ?? `Referenced rig "${rigDisplay}" is invalid`,
         });
-      } else if (rigResult.nodeMap) {
+      } else if (rigResult.nodeMap && rigResult.rig) {
         for (const [nodeId, override] of Object.entries(pose.nodes)) {
           const target = rigResult.nodeMap.get(nodeId);
           if (!target) {
@@ -247,6 +306,17 @@ async function validateSingleFile(
             }
           }
         }
+        const poseEval = evaluateScene(rigResult.rig, { pose });
+        for (const w of poseEval.warnings) {
+          if (w.code === "INACTIVE_CLIP_TARGET") {
+            diagnostics.push({
+              severity: "warning",
+              code: "INACTIVE_CLIP_TARGET",
+              path: `${w.nodeId}.clipBy`,
+              message: w.message,
+            });
+          }
+        }
       }
     }
   } else {
@@ -275,7 +345,7 @@ async function validateSingleFile(
           path: "rig",
           message: rigResult.errorMessage ?? `Referenced rig "${rigDisplay}" is invalid`,
         });
-      } else if (rigResult.nodeMap) {
+      } else if (rigResult.nodeMap && rigResult.rig) {
         anim.tracks.forEach((track, trackIdx) => {
           const target = rigResult.nodeMap!.get(track.nodeId);
           if (!target) {
@@ -310,6 +380,36 @@ async function validateSingleFile(
             }
           }
         });
+
+        const sampleTimes = new Set<number>([0]);
+        for (const track of anim.tracks) {
+          if (track.property === "variant") {
+            for (const kf of track.keyframes) {
+              sampleTimes.add(kf.time);
+            }
+          }
+        }
+        const seenInactiveClip = new Set<string>();
+        for (const t of sampleTimes) {
+          const animEval = evaluateScene(rigResult.rig, {
+            animation: anim,
+            time: t,
+          });
+          for (const w of animEval.warnings) {
+            if (w.code === "INACTIVE_CLIP_TARGET") {
+              const key = `${w.nodeId}:${w.clipTargetId ?? ""}`;
+              if (!seenInactiveClip.has(key)) {
+                seenInactiveClip.add(key);
+                diagnostics.push({
+                  severity: "warning",
+                  code: "INACTIVE_CLIP_TARGET",
+                  path: `${w.nodeId}.clipBy`,
+                  message: w.message,
+                });
+              }
+            }
+          }
+        }
       }
 
       anim.tracks.forEach((track, trackIdx) => {

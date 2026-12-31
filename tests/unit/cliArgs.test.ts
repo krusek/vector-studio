@@ -299,4 +299,39 @@ describe("CLI argument parsing", () => {
     expectUsageError(() => parsePatchArgs(["rig.vstudio.json", "--set-variant", "=eyes_happy"]));
     expectUsageError(() => parsePatchArgs(["rig.vstudio.json", "--set-variant", "eyes="]));
   });
+
+  it("parses repeatable --set-clip <nodeId>=<shapeId|none> and zIndex transform/keyframe args", () => {
+    const parsed = parsePatchArgs([
+      "rig.vstudio.json",
+      "--set-clip",
+      "left_eye_pupil=left_eye_sclera",
+      "--set-clip",
+      "right_eye_pupil=none",
+      "--set-transform",
+      "tail_base",
+      "zIndex=-1",
+      "--set-keyframe",
+      "node=tail_base,prop=zIndex,time=0.5,value=1,easing=step",
+    ]);
+    expect(parsed.ops).toEqual([
+      { kind: "set-clip", nodeId: "left_eye_pupil", clipBy: "left_eye_sclera" },
+      { kind: "set-clip", nodeId: "right_eye_pupil", clipBy: null },
+      { kind: "set-transform", nodeId: "tail_base", pairs: { zIndex: "-1" } },
+      {
+        kind: "set-keyframe",
+        pairs: {
+          node: "tail_base",
+          prop: "zIndex",
+          time: "0.5",
+          value: "1",
+          easing: "step",
+        },
+      },
+    ]);
+
+    expectUsageError(() => parsePatchArgs(["rig.vstudio.json", "--set-clip"]));
+    expectUsageError(() => parsePatchArgs(["rig.vstudio.json", "--set-clip", "pupil"]));
+    expectUsageError(() => parsePatchArgs(["rig.vstudio.json", "--set-clip", "=sclera"]));
+    expectUsageError(() => parsePatchArgs(["rig.vstudio.json", "--set-clip", "pupil="]));
+  });
 });

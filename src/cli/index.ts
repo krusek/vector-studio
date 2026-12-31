@@ -38,10 +38,10 @@ const SUBCOMMAND_HELP: Record<SubcommandName, string> = {
 
 Validate a single file, character folder, or workspace directory against
 Vector Studio v1.0 schemas, duplicate node IDs, swap-slot invariants,
-relative rig paths, and orphaned nodeId/variant references.
+clipBy targets/cycles, relative rig paths, and orphaned nodeId/variant references.
 
 Options:
-  --strict             Promote warnings (orphaned nodeIds, empty slots, invalid slot targets, orphaned variants) to errors (exit 1)
+  --strict             Promote warnings (orphaned nodeIds, empty slots, invalid slot targets, orphaned variants, degenerate/inactive clip targets) to errors (exit 1)
   --json               Emit ValidateJsonOutput on stdout
   -h, --help           Show this help message
 `,
@@ -84,22 +84,23 @@ Options:
 Apply atomic, schema-validated semantic edits to a rig, pose, or animation file.
 
 Rig operations:
-  --set-transform <nodeId> <k=v,...>   Update x, y, rotation, scaleX, scaleY, opacity
+  --set-transform <nodeId> <k=v,...>   Update x, y, rotation, scaleX, scaleY, opacity, zIndex
   --set-pivot <nodeId> <x=X,y=Y>       Update node pivot
   --compensate                         Keep geometry stationary on --set-pivot
   --set-style <nodeId> <k=v,...>       Update shape fill, stroke, strokeWidth, strokeLinecap, strokeLinejoin
   --set-visible <nodeId> <true|false>  Update node visibility
   --rename <nodeId> <newName>          Update node name
   --set-variant <nodeId>=<variantId>   Update activeVariant on a swap-slot group
+  --set-clip <nodeId>=<shapeId|none>   Set or clear clipBy vector clip mask on a node
 
 Pose operations:
-  --set-transform <nodeId> <k=v,...>   Upsert sparse transform override
+  --set-transform <nodeId> <k=v,...>   Upsert sparse transform override (including zIndex)
   --set-variant <nodeId>=<variantId>   Upsert swap-slot variant override
   --remove-node <nodeId>               Remove node override entry
 
 Animation operations:
   --set-keyframe node=<id>,prop=<p>,time=<t>,value=<v>[,easing=<e>]
-                                       prop: x, y, rotation, scaleX, scaleY, opacity, or variant (step/hold)
+                                       prop: x, y, rotation, scaleX, scaleY, opacity, zIndex, or variant (step/hold)
   --delete-keyframe node=<id>,prop=<p>,time=<t>
   --set-meta <k=v,...>                 Update duration, fps, loop
 

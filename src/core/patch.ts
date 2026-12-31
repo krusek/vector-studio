@@ -1,7 +1,7 @@
 import { compensatePivotMove } from "./math";
 import { validateAnimation, validatePose, validateRig } from "./schema";
 import { pruneAnimationDocument, prunePoseDocument } from "./serialize";
-import { findNodeById, updateNode } from "./tree";
+import { findNodeById, setNodeClipBy, updateNode } from "./tree";
 import type {
   AnimationDocument,
   AnimationProperty,
@@ -46,7 +46,8 @@ export type RigPatchOp =
   | { kind: "set-style"; nodeId: string; style: Partial<Style> }
   | { kind: "set-visible"; nodeId: string; visible: boolean }
   | { kind: "rename"; nodeId: string; newName: string }
-  | { kind: "set-variant"; nodeId: string; variantId: string };
+  | { kind: "set-variant"; nodeId: string; variantId: string }
+  | { kind: "set-clip"; nodeId: string; clipBy: string | null };
 
 export type PosePatchOp =
   | { kind: "set-transform"; nodeId: string; patch: PartialTransform2D }
@@ -117,6 +118,16 @@ export function applyRigPatches(
           errors.push({
             path: `${op.nodeId}.transform.opacity`,
             message: `Opacity must be between 0 and 1 (got ${op.patch.opacity})`,
+          });
+          continue;
+        }
+        if (
+          op.patch.zIndex !== undefined &&
+          !Number.isFinite(op.patch.zIndex)
+        ) {
+          errors.push({
+            path: `${op.nodeId}.transform.zIndex`,
+            message: `zIndex must be a finite number (got ${op.patch.zIndex})`,
           });
           continue;
         }
@@ -258,6 +269,29 @@ export function applyRigPatches(
         });
         break;
       }
+
+      case "set-clip": {
+        const res = setNodeClipBy(currentRoot, op.nodeId, op.clipBy);
+        if (!res.ok) {
+          errors.push({
+            path: `${op.nodeId}.clipBy`,
+            message:
+              res.reason ??
+              `Invalid clipBy "${op.clipBy}" on node "${op.nodeId}"`,
+          });
+          continue;
+        }
+        currentRoot = res.root;
+        changes.push({
+          op: "set-clip",
+          target: op.nodeId,
+          summary:
+            op.clipBy === null
+              ? `Cleared clipBy on "${op.nodeId}"`
+              : `Set clipBy on "${op.nodeId}" to "${op.clipBy}"`,
+        });
+        break;
+      }
     }
   }
 
@@ -304,6 +338,16 @@ export function applyPosePatches(
           errors.push({
             path: `nodes.${op.nodeId}.opacity`,
             message: `Opacity must be between 0 and 1 (got ${op.patch.opacity})`,
+          });
+          continue;
+        }
+        if (
+          op.patch.zIndex !== undefined &&
+          !Number.isFinite(op.patch.zIndex)
+        ) {
+          errors.push({
+            path: `nodes.${op.nodeId}.zIndex`,
+            message: `zIndex must be a finite number (got ${op.patch.zIndex})`,
           });
           continue;
         }

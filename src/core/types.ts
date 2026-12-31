@@ -10,6 +10,8 @@ export interface Transform2D {
   scaleX: number;
   scaleY: number;
   opacity: number;
+  /** Optional sibling-scoped draw-order offset (finite number, defaults to 0 during evaluation). */
+  zIndex?: number;
 }
 
 export type PartialTransform2D = Partial<Transform2D>;
@@ -23,6 +25,7 @@ export const TRANSFORM_PROPERTIES: readonly TransformProperty[] = [
   "scaleX",
   "scaleY",
   "opacity",
+  "zIndex",
 ] as const;
 
 export const DEFAULT_TRANSFORM: Readonly<Transform2D> = {
@@ -75,6 +78,8 @@ export interface BaseRigNode {
   visible: boolean;
   pivot: Point2D;
   transform: Transform2D;
+  /** Optional semantic ID of a ShapeNode in the same rig used as a vector SVG <clipPath> mask. */
+  clipBy?: string;
 }
 
 export interface GroupNode extends BaseRigNode {
@@ -198,6 +203,21 @@ export interface Matrix2D {
   f: number;
 }
 
+export interface ResolvedClipMask {
+  /** Semantic ID of the clipping ShapeNode. */
+  clipShapeId: string;
+  /** Direct reference to the clipping ShapeNode for geometry emission. */
+  clipShapeNode: ShapeNode;
+  /**
+   * Transform mapping the clip shape's local geometry into the clipped node's
+   * parent coordinate space:
+   *   M_clip = invertMatrix(W_parent) * W_clipShape
+   */
+  matrix: Matrix2D;
+}
+
+export type ResolvedClip = ResolvedClipMask;
+
 export interface EvaluatedNode {
   id: string;
   node: RigNode;
@@ -207,22 +227,37 @@ export interface EvaluatedNode {
   worldMatrix: Matrix2D;
   effectiveOpacity: number;
   effectiveVisible: boolean;
+  /** True iff this node is not inside an inactive swap-slot variant branch. */
+  inActiveBranch: boolean;
   /** Resolved active variant child ID for `slot: true` GroupNodes (undefined if empty or non-slot). */
   resolvedVariant?: string;
+  /**
+   * For `GroupNode`s: direct child IDs stably sorted by ascending
+   * `(effectiveZIndex, originalChildIndex)`.
+   */
+  sortedChildIds?: string[];
+  /**
+   * Present when `node.clipBy` resolves to an active-branch `ShapeNode` and
+   * the parent's `worldMatrix` is invertible.
+   */
+  resolvedClip?: ResolvedClipMask;
 }
 
 export type EvaluationWarningCode =
   | "ORPHANED_NODE"
   | "INVALID_SLOT_TARGET"
-  | "ORPHANED_VARIANT";
+  | "ORPHANED_VARIANT"
+  | "INACTIVE_CLIP_TARGET";
 
 export interface EvaluationWarning {
   code: EvaluationWarningCode;
   nodeId: string;
-  source: "pose" | "animation";
+  source: "rig" | "pose" | "animation";
   message: string;
   /** Present on `ORPHANED_VARIANT` warnings. */
   variantId?: string;
+  /** Present on `INACTIVE_CLIP_TARGET` warnings. */
+  clipTargetId?: string;
 }
 
 export interface EvaluationResult {

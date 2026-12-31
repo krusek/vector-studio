@@ -3,6 +3,7 @@ import { applyMatrixToPoint, formatSvgNumber, matrixToSvg } from "./math";
 import type {
   EvaluatedNode,
   EvaluationResult,
+  Matrix2D,
   RigDocument,
   RigNode,
   ShapeNode,
@@ -12,12 +13,25 @@ export interface SvgExportOptions extends EvaluateSceneOptions {
   background?: string;
   showPivots?: boolean;
   pivotLabels?: boolean;
+  idPrefix?: string;
 }
 
 export type ExportFrameOptions = SvgExportOptions;
 
 export interface PivotOverlayOptions {
   showLabels?: boolean;
+}
+
+export function sanitizeSvgId(raw: string): string {
+  return raw.replace(/[^A-Za-z0-9_-]/g, "_");
+}
+
+export function buildClipPathId(
+  nodeId: string,
+  clipShapeId: string,
+  idPrefix = "",
+): string {
+  return `${sanitizeSvgId(idPrefix)}vstudio-clip-${sanitizeSvgId(nodeId)}-${sanitizeSvgId(clipShapeId)}`;
 }
 
 function escapeXmlAttr(value: string): string {
@@ -53,6 +67,43 @@ function buildStyleAttrs(node: ShapeNode): string {
     attrs.push(`stroke-linejoin="${escapeXmlAttr(node.style.strokeLinejoin)}"`);
   }
   return attrs.join(" ");
+}
+
+function renderClipGeometryElement(
+  shapeNode: ShapeNode,
+  matrix: Matrix2D,
+  indent: string,
+): string {
+  const transformAttr = `transform="${matrixToSvg(matrix)}"`;
+  const g = shapeNode.geometry;
+
+  switch (g.kind) {
+    case "path":
+      return `${indent}<path ${transformAttr} d="${escapeXmlAttr(g.d)}" />`;
+    case "rect": {
+      const rectAttrs = [
+        `x="${formatSvgNumber(g.x)}"`,
+        `y="${formatSvgNumber(g.y)}"`,
+        `width="${formatSvgNumber(g.width)}"`,
+        `height="${formatSvgNumber(g.height)}"`,
+      ];
+      if (g.rx !== undefined) {
+        rectAttrs.push(`rx="${formatSvgNumber(g.rx)}"`);
+      }
+      if (g.ry !== undefined) {
+        rectAttrs.push(`ry="${formatSvgNumber(g.ry)}"`);
+      }
+      return `${indent}<rect ${transformAttr} ${rectAttrs.join(" ")} />`;
+    }
+    case "circle":
+      return `${indent}<circle ${transformAttr} cx="${formatSvgNumber(g.cx)}" cy="${formatSvgNumber(g.cy)}" r="${formatSvgNumber(g.r)}" />`;
+    case "ellipse":
+      return `${indent}<ellipse ${transformAttr} cx="${formatSvgNumber(g.cx)}" cy="${formatSvgNumber(g.cy)}" rx="${formatSvgNumber(g.rx)}" ry="${formatSvgNumber(g.ry)}" />`;
+    case "polygon":
+      return `${indent}<polygon ${transformAttr} points="${escapeXmlAttr(g.points)}" />`;
+    case "line":
+      return `${indent}<line ${transformAttr} x1="${formatSvgNumber(g.x1)}" y1="${formatSvgNumber(g.y1)}" x2="${formatSvgNumber(g.x2)}" y2="${formatSvgNumber(g.y2)}" />`;
+  }
 }
 
 function renderShapeElement(
@@ -105,41 +156,98 @@ function renderNode(
   node: RigNode,
   evaluatedMap: Map<string, EvaluatedNode>,
   depth: number,
+  idPrefix: string,
+  clipDefs: string[],
+  emittedClipIds: Set<string>,
 ): string | null {
   const evaluated = evaluatedMap.get(node.id);
   if (!evaluated || !evaluated.effectiveVisible) {
     return null;
   }
 
-  const indent = "  ".repeat(depth);
+  const clip = evaluated.resolvedClip;
+  let clipId: string | undefined;
+  if (clip) {
+    clipId = buildClipPathId(node.id, clip.clipShapeId, idPrefix);
+    if (!emittedClipIds.has(clipId)) {
+      emittedClipIds.add(clipId);
+      const geomLine = renderClipGeometryElement(
+        clip.clipShapeNode,
+        clip.matrix,
+        "      ",
+      );
+      clipDefs.push(
+        [
+          `    <clipPath id="${escapeXmlAttr(clipId)}" clipPathUnits="userSpaceOnUse">`,
+          geomLine,
+          "    </clipPath>",
+        ].join("\n"),
+      );
+    }
+  }
+
+  const outerIndent = "  ".repeat(depth);
+  const innerDepth = clipId ? depth + 1 : depth;
+  const innerIndent = "  ".repeat(innerDepth);
+
+  let innerMarkup: string;
 
   if (node.type === "shape") {
-    return renderShapeElement(node, evaluated, indent);
+    innerMarkup = renderShapeElement(node, evaluated, innerIndent);
+  } else {
+    const groupAttrs: string[] = [
+      `id="${escapeXmlAttr(node.id)}"`,
+      `transform="${matrixToSvg(evaluated.localMatrix)}"`,
+    ];
+    if (evaluated.localTransform.opacity < 1) {
+      groupAttrs.push(
+        `opacity="${formatSvgNumber(evaluated.localTransform.opacity)}"`,
+      );
+    }
+
+    let orderedChildren: RigNode[];
+    if (evaluated.sortedChildIds) {
+      const childById = new Map(node.children.map((c) => [c.id, c]));
+      orderedChildren = evaluated.sortedChildIds
+        .map((id) => childById.get(id))
+        .filter((c): c is RigNode => c !== undefined);
+    } else {
+      orderedChildren = node.children;
+    }
+
+    const renderedChildren = orderedChildren
+      .map((child) =>
+        renderNode(
+          child,
+          evaluatedMap,
+          innerDepth + 1,
+          idPrefix,
+          clipDefs,
+          emittedClipIds,
+        ),
+      )
+      .filter((line): line is string => line !== null);
+
+    if (renderedChildren.length === 0) {
+      innerMarkup = `${innerIndent}<g ${groupAttrs.join(" ")} />`;
+    } else {
+      innerMarkup = [
+        `${innerIndent}<g ${groupAttrs.join(" ")}>`,
+        ...renderedChildren,
+        `${innerIndent}</g>`,
+      ].join("\n");
+    }
   }
 
-  const groupAttrs: string[] = [
-    `id="${escapeXmlAttr(node.id)}"`,
-    `transform="${matrixToSvg(evaluated.localMatrix)}"`,
-  ];
-  if (evaluated.localTransform.opacity < 1) {
-    groupAttrs.push(
-      `opacity="${formatSvgNumber(evaluated.localTransform.opacity)}"`,
-    );
+  if (clipId) {
+    return [
+      `${outerIndent}<g clip-path="url(#${escapeXmlAttr(clipId)})">`,
+      innerMarkup,
+      `${outerIndent}</g>`,
+    ].join("\n");
   }
 
-  const renderedChildren = node.children
-    .map((child) => renderNode(child, evaluatedMap, depth + 1))
-    .filter((line): line is string => line !== null);
-
-  if (renderedChildren.length === 0) {
-    return `${indent}<g ${groupAttrs.join(" ")} />`;
-  }
-
-  return [
-    `${indent}<g ${groupAttrs.join(" ")}>`,
-    ...renderedChildren,
-    `${indent}</g>`,
-  ].join("\n");
+  return innerMarkup;
 }
 
 /**
@@ -243,8 +351,26 @@ export function renderFrameInnerSvg(
     options?.background !== undefined
       ? options.background
       : rig.canvas.background;
+  const idPrefix = options?.idPrefix ?? "";
+  const clipDefs: string[] = [];
+  const emittedClipIds = new Set<string>();
+
+  const rootSvg = renderNode(
+    rig.root,
+    evaluated.nodes,
+    1,
+    idPrefix,
+    clipDefs,
+    emittedClipIds,
+  );
 
   const lines: string[] = [];
+
+  if (clipDefs.length > 0) {
+    lines.push("  <defs>");
+    lines.push(...clipDefs);
+    lines.push("  </defs>");
+  }
 
   if (
     effectiveBackground &&
@@ -256,7 +382,6 @@ export function renderFrameInnerSvg(
     );
   }
 
-  const rootSvg = renderNode(rig.root, evaluated.nodes, 1);
   if (rootSvg) {
     lines.push(rootSvg);
   }

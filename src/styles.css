@@ -1432,6 +1432,107 @@ code {
   white-space: nowrap;
 }
 
+/* Z-Nudging & Clipping/Masking (Rig Tree, Inspector, Timeline) */
+.tree-z-pill {
+  font-size: 9.5px;
+  font-family: ui-monospace, monospace;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(251, 191, 36, 0.38);
+  color: #fbbf24;
+  flex-shrink: 0;
+  line-height: 1.25;
+}
+
+.tree-z-pill.is-neg {
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.35);
+  color: #7dd3fc;
+}
+
+.tree-clip-badge {
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  background: rgba(244, 114, 182, 0.14);
+  border: 1px solid rgba(244, 114, 182, 0.35);
+  color: #f472b6;
+  flex-shrink: 0;
+}
+
+.studio-select--clip {
+  border-color: rgba(244, 114, 182, 0.35);
+}
+
+.studio-select--clip:focus {
+  border-color: #f472b6;
+}
+
+.clip-readonly-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  background: rgba(244, 114, 182, 0.1);
+  border: 1px solid rgba(244, 114, 182, 0.3);
+  color: #fbcfe8;
+  font-size: 11px;
+}
+
+.clip-readonly-badge svg {
+  color: #f472b6;
+  flex-shrink: 0;
+}
+
+.clip-readonly-badge code {
+  font-family: ui-monospace, monospace;
+  color: #f9a8d4;
+}
+
+.timeline-track-row.is-zindex-track {
+  background: rgba(245, 158, 11, 0.04);
+}
+
+.timeline-track-row.is-zindex-track.is-selected-node {
+  background: rgba(245, 158, 11, 0.11);
+}
+
+.track-prop-badge--zindex {
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(251, 191, 36, 0.38);
+  color: #fbbf24;
+}
+
+.kf-diamond--zindex {
+  color: #f59e0b;
+}
+
+.kf-diamond--zindex svg {
+  fill: #f59e0b;
+}
+
+.kf-diamond--zindex:hover {
+  color: #fcd34d;
+}
+
+.kf-diamond--zindex.is-selected {
+  color: #fef08a;
+}
+
+.kf-diamond--zindex.is-selected svg {
+  fill: #fef08a;
+}
+
+.kf-accent--zindex {
+  color: #fbbf24;
+}
+
 /* Toast */
 .studio-toast {
   position: fixed;

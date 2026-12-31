@@ -209,4 +209,38 @@ describe("vstudio inspect (integration)", () => {
     expect(waveAnim.stdout).toContain("eyes.variant:");
     expect(waveAnim.stdout).toContain("variants=[eyes_neutral, eyes_happy, eyes_blink]");
   });
+
+  it("displays clipBy and zIndex in human and JSON inspect output on monkeysee", async () => {
+    const humanMonkey = await runBin(["inspect", "characters/monkeysee"]);
+    expect(humanMonkey.exitCode).toBe(0);
+    expect(humanMonkey.stdout).toContain("clipBy=left_eye_sclera");
+    expect(humanMonkey.stdout).toContain("clipBy=right_eye_sclera");
+
+    const nodeHuman = await runBin([
+      "inspect",
+      "characters/monkeysee",
+      "--node",
+      "left_eye_pupil",
+    ]);
+    expect(nodeHuman.exitCode).toBe(0);
+    expect(nodeHuman.stdout).toContain("ClipBy: left_eye_sclera");
+
+    const nodeJson = await runBin([
+      "inspect",
+      "characters/monkeysee",
+      "--node",
+      "left_eye_pupil",
+      "--json",
+    ]);
+    expect(nodeJson.exitCode).toBe(0);
+    const parsed = JSON.parse(nodeJson.stdout) as InspectNodeJsonOutput;
+    expect(parsed.node.clipBy).toBe("left_eye_sclera");
+
+    const jumpAnim = await runBin([
+      "inspect",
+      "characters/monkeysee/animations/jump-cheer.anim.json",
+    ]);
+    expect(jumpAnim.exitCode).toBe(0);
+    expect(jumpAnim.stdout).toContain("tail_base.zIndex:");
+  });
 });
