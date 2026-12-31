@@ -1,0 +1,24 @@
+{
+  "schemaVersion": "1.0",
+  "type": "pose",
+  "name": "Crouch Ready",
+  "rig": "../rig.vstudio.json",
+  "nodes": {
+    "body_root": { "y": 16, "scaleX": 1.08, "scaleY": 0.91 },
+    "ground_shadow": { "scaleX": 1.12, "scaleY": 1.08, "opacity": 0.52 },
+    "head": { "y": 3, "rotation": 5 },
+    "eyes": { "variant": "eyes_blink" },
+    "mouth": { "variant": "mouth_smile" },
+    "left_upper_arm": { "rotation": -18 },
+    "left_forearm": { "rotation": -22 },
+    "right_upper_arm": { "rotation": 18 },
+    "right_forearm": { "rotation": 22 },
+    "left_leg": { "rotation": 10 },
+    "left_foot": { "rotation": -10 },
+    "right_leg": { "rotation": -10 },
+    "right_foot": { "rotation": 10 },
+    "tail_base": { "rotation": 12 },
+    "tail_mid": { "rotation": 16 },
+    "tail_tip": { "rotation": 18 }
+  }
+}

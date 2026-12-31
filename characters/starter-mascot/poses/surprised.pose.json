@@ -1,0 +1,20 @@
+{
+  "schemaVersion": "1.0",
+  "type": "pose",
+  "name": "Surprised",
+  "rig": "../rig.vstudio.json",
+  "nodes": {
+    "body_root": { "y": -5 },
+    "ground_shadow": { "scaleX": 0.94, "scaleY": 0.94 },
+    "head": { "y": -2, "rotation": -5 },
+    "antenna": { "rotation": -16 },
+    "eyes": { "variant": "eyes_wide" },
+    "mouth": { "variant": "mouth_o" },
+    "left_upper_arm": { "rotation": 58 },
+    "left_forearm": { "rotation": 28 },
+    "left_hand": { "rotation": 12 },
+    "right_upper_arm": { "rotation": -58 },
+    "right_forearm": { "rotation": -28 },
+    "right_hand": { "rotation": -12 }
+  }
+}

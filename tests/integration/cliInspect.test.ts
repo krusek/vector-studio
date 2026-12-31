@@ -69,8 +69,11 @@ describe("vstudio inspect (integration)", () => {
     expect(parsed.targetKind).toBe("character");
     expect(parsed.rig.stats.totalNodes).toBeGreaterThan(10);
     expect(JSON.stringify(parsed)).not.toContain('"d":');
-    expect(JSON.stringify(parsed).length).toBeLessThanOrEqual(
+    expect(JSON.stringify(parsed.rig).length).toBeLessThanOrEqual(
       rawRig.length * 0.25,
+    );
+    expect(JSON.stringify(parsed).length).toBeLessThanOrEqual(
+      rawRig.length * 0.35,
     );
   });
 

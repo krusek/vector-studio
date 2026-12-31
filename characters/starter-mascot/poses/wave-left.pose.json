@@ -1,0 +1,18 @@
+{
+  "schemaVersion": "1.0",
+  "type": "pose",
+  "name": "Wave Left",
+  "rig": "../rig.vstudio.json",
+  "nodes": {
+    "body_root": { "y": -4 },
+    "left_upper_arm": { "rotation": 128 },
+    "right_upper_arm": { "rotation": -14 },
+    "left_forearm": { "rotation": 28 },
+    "right_forearm": { "rotation": -10 },
+    "left_hand": { "rotation": 10 },
+    "head": { "rotation": -8 },
+    "antenna": { "rotation": -14 },
+    "eyes": { "variant": "eyes_happy" },
+    "mouth": { "variant": "mouth_open" }
+  }
+}

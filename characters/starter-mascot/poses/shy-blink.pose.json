@@ -1,0 +1,19 @@
+{
+  "schemaVersion": "1.0",
+  "type": "pose",
+  "name": "Shy Blink",
+  "rig": "../rig.vstudio.json",
+  "nodes": {
+    "body_root": { "y": 4 },
+    "head": { "y": 2, "rotation": 10 },
+    "antenna": { "rotation": 14 },
+    "eyes": { "variant": "eyes_blink" },
+    "mouth": { "variant": "mouth_smile" },
+    "left_upper_arm": { "rotation": -12 },
+    "left_forearm": { "rotation": -18 },
+    "right_upper_arm": { "rotation": 12 },
+    "right_forearm": { "rotation": 18 },
+    "left_leg": { "rotation": -4 },
+    "right_leg": { "rotation": 4 }
+  }
+}

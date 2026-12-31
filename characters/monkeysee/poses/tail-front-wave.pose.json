@@ -1,0 +1,20 @@
+{
+  "schemaVersion": "1.0",
+  "type": "pose",
+  "name": "Tail Front Wave",
+  "rig": "../rig.vstudio.json",
+  "nodes": {
+    "body_root": { "y": -4 },
+    "head": { "y": -2, "rotation": -6 },
+    "eyes": { "variant": "eyes_happy" },
+    "mouth": { "variant": "mouth_open" },
+    "right_upper_arm": { "rotation": -132 },
+    "right_forearm": { "rotation": -24 },
+    "right_hand": { "rotation": -12 },
+    "left_upper_arm": { "rotation": 14 },
+    "left_forearm": { "rotation": -10 },
+    "tail_base": { "rotation": -12, "zIndex": 1 },
+    "tail_mid": { "rotation": -14 },
+    "tail_tip": { "rotation": -16 }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "schemaVersion": "1.0",
+  "type": "pose",
+  "name": "Glance Right",
+  "rig": "../rig.vstudio.json",
+  "nodes": {
+    "head": { "y": -1, "rotation": 8 },
+    "eyes": { "variant": "eyes_neutral" },
+    "mouth": { "variant": "mouth_smile" },
+    "left_eye_pupil": { "x": 11, "y": -1.5 },
+    "left_eye_highlight_lg": { "x": 11, "y": -1.5 },
+    "left_eye_highlight_sm": { "x": 11, "y": -1.5 },
+    "right_eye_pupil": { "x": 11, "y": -1.5 },
+    "right_eye_highlight_lg": { "x": 11, "y": -1.5 },
+    "right_eye_highlight_sm": { "x": 11, "y": -1.5 },
+    "left_upper_arm": { "rotation": 10 },
+    "left_forearm": { "rotation": -14 },
+    "right_upper_arm": { "rotation": -16 },
+    "right_forearm": { "rotation": -12 },
+    "tail_base": { "rotation": -10 },
+    "tail_mid": { "rotation": -20 },
+    "tail_tip": { "rotation": -24 }
+  }
+}
