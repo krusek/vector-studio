@@ -1,0 +1,194 @@
+import { describe, expect, it } from "vitest";
+import { applyMatrixToPoint, composeLocalMatrix, multiplyMatrices } from "../../src/core/math";
+import {
+  collectNodeIds,
+  deleteNode,
+  findNodeById,
+  findParentOf,
+  generateUniqueId,
+  groupNodes,
+  isDescendant,
+  moveNodePivot,
+  reorderNode,
+  reparentNode,
+  ungroupNode,
+} from "../../src/core/tree";
+import { DEFAULT_TRANSFORM, type GroupNode, type ShapeNode } from "../../src/core/types";
+
+function makeShape(id: string, x = 0, y = 0, rotation = 0): ShapeNode {
+  return {
+    id,
+    name: id,
+    type: "shape",
+    visible: true,
+    pivot: { x: 100, y: 100 },
+    transform: { ...DEFAULT_TRANSFORM, x, y, rotation },
+    geometry: { kind: "circle", cx: 120, cy: 100, r: 10 },
+    style: { fill: "#38bdf8", stroke: "none", strokeWidth: 0 },
+  };
+}
+
+function makeTree(): GroupNode {
+  return {
+    id: "root",
+    name: "Root",
+    type: "group",
+    visible: true,
+    pivot: { x: 250, y: 250 },
+    transform: { ...DEFAULT_TRANSFORM },
+    children: [
+      {
+        id: "arm",
+        name: "Arm",
+        type: "group",
+        visible: true,
+        pivot: { x: 100, y: 100 },
+        transform: { ...DEFAULT_TRANSFORM, x: 20, rotation: 30 },
+        children: [
+          {
+            id: "forearm",
+            name: "Forearm",
+            type: "group",
+            visible: true,
+            pivot: { x: 140, y: 100 },
+            transform: { ...DEFAULT_TRANSFORM, rotation: 15 },
+            children: [makeShape("hand", 0, 0, 0)],
+          },
+        ],
+      },
+      makeShape("torso"),
+      makeShape("head"),
+    ],
+  };
+}
+
+describe("immutable rig tree helpers", () => {
+  it("finds nodes, parents, descendants, and generates unique IDs", () => {
+    const root = makeTree();
+    expect(findNodeById(root, "hand")?.id).toBe("hand");
+    expect(findNodeById(root, "missing")).toBeNull();
+    expect(findParentOf(root, "hand")?.id).toBe("forearm");
+    expect(findParentOf(root, "root")).toBeNull();
+    expect(isDescendant(root, "arm", "hand")).toBe(true);
+    expect(isDescendant(root, "hand", "arm")).toBe(false);
+    expect(isDescendant(root, "arm", "arm")).toBe(false);
+
+    const ids = collectNodeIds(root);
+    expect(ids.size).toBe(6);
+    expect(generateUniqueId(root, "Arm")).toBe("arm_2");
+    expect(generateUniqueId(root, "Left Leg!")).toBe("left_leg");
+  });
+
+  it("groups and ungroups siblings while preserving world transforms", () => {
+    const root = makeTree();
+    const { root: grouped, groupId } = groupNodes(root, ["torso", "head"], {
+      name: "Upper Body",
+    });
+    expect(groupId).toBe("upper_body");
+    expect(grouped.children.map((c) => c.id)).toEqual(["arm", "upper_body"]);
+
+    const upper = findNodeById(grouped, "upper_body") as GroupNode;
+    expect(upper.children.map((c) => c.id)).toEqual(["torso", "head"]);
+
+    // Apply a rotation to the new group, then ungroup and verify child world placement stays intact
+    const rotatedGrouped: GroupNode = {
+      ...grouped,
+      children: grouped.children.map((c) =>
+        c.id === "upper_body"
+          ? { ...c, transform: { ...c.transform, x: 15, rotation: 45 } }
+          : c,
+      ),
+    };
+    const beforeUpper = findNodeById(rotatedGrouped, "upper_body") as GroupNode;
+    const beforeHead = findNodeById(rotatedGrouped, "head") as ShapeNode;
+    const beforeWorld = multiplyMatrices(
+      composeLocalMatrix(beforeUpper.transform, beforeUpper.pivot),
+      composeLocalMatrix(beforeHead.transform, beforeHead.pivot),
+    );
+
+    const ungrouped = ungroupNode(rotatedGrouped, "upper_body");
+    expect(ungrouped.children.map((c) => c.id)).toEqual(["arm", "torso", "head"]);
+
+    const afterHead = findNodeById(ungrouped, "head") as ShapeNode;
+    const afterWorld = composeLocalMatrix(afterHead.transform, afterHead.pivot);
+    const pBefore = applyMatrixToPoint(beforeWorld, { x: 120, y: 100 });
+    const pAfter = applyMatrixToPoint(afterWorld, { x: 120, y: 100 });
+    expect(pAfter.x).toBeCloseTo(pBefore.x, 4);
+    expect(pAfter.y).toBeCloseTo(pBefore.y, 4);
+  });
+
+  it("reorders sibling nodes up, down, and to explicit index", () => {
+    const root = makeTree();
+    expect(root.children.map((c) => c.id)).toEqual(["arm", "torso", "head"]);
+
+    const movedUp = reorderNode(root, "head", "up");
+    expect(movedUp.children.map((c) => c.id)).toEqual(["arm", "head", "torso"]);
+
+    const movedDown = reorderNode(movedUp, "arm", "down");
+    expect(movedDown.children.map((c) => c.id)).toEqual(["head", "arm", "torso"]);
+
+    const movedToFront = reorderNode(movedDown, "torso", 0);
+    expect(movedToFront.children.map((c) => c.id)).toEqual(["torso", "head", "arm"]);
+  });
+
+  it("blocks cyclic reparenting and preserves world transform on valid reparent", () => {
+    const root = makeTree();
+
+    // Cyclic: arm -> forearm (descendant)
+    const cycleAttempt = reparentNode(root, "arm", "forearm");
+    expect(cycleAttempt.ok).toBe(false);
+    expect(cycleAttempt.root).toBe(root);
+
+    // Self: arm -> arm
+    const selfAttempt = reparentNode(root, "arm", "arm");
+    expect(selfAttempt.ok).toBe(false);
+
+    // Root cannot be reparented
+    const rootAttempt = reparentNode(root, "root", "arm");
+    expect(rootAttempt.ok).toBe(false);
+
+    // Valid: reparent `hand` from `forearm` directly to `root`, preserving world point
+    const arm = findNodeById(root, "arm") as GroupNode;
+    const forearm = findNodeById(root, "forearm") as GroupNode;
+    const hand = findNodeById(root, "hand") as ShapeNode;
+    const beforeWorld = multiplyMatrices(
+      multiplyMatrices(
+        composeLocalMatrix(arm.transform, arm.pivot),
+        composeLocalMatrix(forearm.transform, forearm.pivot),
+      ),
+      composeLocalMatrix(hand.transform, hand.pivot),
+    );
+    const ptBefore = applyMatrixToPoint(beforeWorld, { x: 120, y: 100 });
+
+    const reparented = reparentNode(root, "hand", "root", 0);
+    expect(reparented.ok).toBe(true);
+    expect(reparented.root.children[0].id).toBe("hand");
+
+    const movedHand = findNodeById(reparented.root, "hand") as ShapeNode;
+    const afterWorld = composeLocalMatrix(movedHand.transform, movedHand.pivot);
+    const ptAfter = applyMatrixToPoint(afterWorld, { x: 120, y: 100 });
+
+    expect(ptAfter.x).toBeCloseTo(ptBefore.x, 4);
+    expect(ptAfter.y).toBeCloseTo(ptBefore.y, 4);
+  });
+
+  it("moves node pivot with compensation and deletes non-root nodes safely", () => {
+    const root = makeTree();
+    const armBefore = findNodeById(root, "arm") as GroupNode;
+    const mBefore = composeLocalMatrix(armBefore.transform, armBefore.pivot);
+
+    const updated = moveNodePivot(root, "arm", { x: 160, y: 130 });
+    const armAfter = findNodeById(updated, "arm") as GroupNode;
+    const mAfter = composeLocalMatrix(armAfter.transform, armAfter.pivot);
+
+    const pBefore = applyMatrixToPoint(mBefore, { x: 120, y: 100 });
+    const pAfter = applyMatrixToPoint(mAfter, { x: 120, y: 100 });
+    expect(pAfter.x).toBeCloseTo(pBefore.x, 4);
+    expect(pAfter.y).toBeCloseTo(pBefore.y, 4);
+
+    // Delete leaf and verify root cannot be deleted
+    const deleted = deleteNode(root, "torso");
+    expect(findNodeById(deleted, "torso")).toBeNull();
+    expect(deleteNode(root, "root")).toBe(root);
+  });
+});

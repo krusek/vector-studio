@@ -1,0 +1,293 @@
+import { describe, expect, it } from "vitest";
+import {
+  parseAnimationJson,
+  parsePoseJson,
+  parseRigJson,
+  validateAnimation,
+  validatePose,
+  validateRig,
+} from "../../src/core/schema";
+import {
+  pruneAnimationDocument,
+  prunePoseDocument,
+  serializeDocument,
+} from "../../src/core/serialize";
+import type {
+  AnimationDocument,
+  PoseDocument,
+  RigDocument,
+} from "../../src/core/types";
+
+function makeValidRig(): RigDocument {
+  return {
+    schemaVersion: "1.0",
+    type: "rig",
+    name: "Test Rig",
+    canvas: { width: 500, height: 500, background: "#0f172a" },
+    root: {
+      id: "root",
+      name: "Root",
+      type: "group",
+      visible: true,
+      pivot: { x: 250, y: 250 },
+      transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+      children: [
+        {
+          id: "shape_path",
+          name: "Path",
+          type: "shape",
+          visible: true,
+          pivot: { x: 10, y: 10 },
+          transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+          geometry: { kind: "path", d: "M 0 0 L 10 10 Z" },
+          style: { fill: "#fff", stroke: "#000", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" },
+        },
+        {
+          id: "shape_rect",
+          name: "Rect",
+          type: "shape",
+          visible: true,
+          pivot: { x: 50, y: 50 },
+          transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+          geometry: { kind: "rect", x: 10, y: 20, width: 80, height: 40, rx: 6, ry: 6 },
+          style: { fill: "#38bdf8", stroke: "none", strokeWidth: 0 },
+        },
+        {
+          id: "shape_circle",
+          name: "Circle",
+          type: "shape",
+          visible: true,
+          pivot: { x: 100, y: 100 },
+          transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+          geometry: { kind: "circle", cx: 100, cy: 100, r: 25 },
+          style: { fill: "#f472b6", stroke: "none", strokeWidth: 0 },
+        },
+        {
+          id: "shape_ellipse",
+          name: "Ellipse",
+          type: "shape",
+          visible: true,
+          pivot: { x: 150, y: 150 },
+          transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+          geometry: { kind: "ellipse", cx: 150, cy: 150, rx: 30, ry: 15 },
+          style: { fill: "#34d399", stroke: "none", strokeWidth: 0 },
+        },
+        {
+          id: "shape_polygon",
+          name: "Polygon",
+          type: "shape",
+          visible: true,
+          pivot: { x: 200, y: 200 },
+          transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+          geometry: { kind: "polygon", points: "0,0 20,0 10,20" },
+          style: { fill: "#fbbf24", stroke: "#000", strokeWidth: 1 },
+        },
+        {
+          id: "shape_line",
+          name: "Line",
+          type: "shape",
+          visible: true,
+          pivot: { x: 250, y: 250 },
+          transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+          geometry: { kind: "line", x1: 0, y1: 0, x2: 50, y2: 50 },
+          style: { fill: "none", stroke: "#ffffff", strokeWidth: 3, strokeLinecap: "round" },
+        },
+      ],
+    },
+  };
+}
+
+describe("schema validation & serialization", () => {
+  it("validates a rig containing all 6 shape primitives", () => {
+    const rig = makeValidRig();
+    const res = validateRig(rig);
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.data.root.children).toHaveLength(6);
+    }
+  });
+
+  it("rejects duplicate node IDs across the rig tree with exact JSON path", () => {
+    const rig = makeValidRig();
+    rig.root.children.push({
+      id: "nested_group",
+      name: "Nested",
+      type: "group",
+      visible: true,
+      pivot: { x: 0, y: 0 },
+      transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+      children: [
+        {
+          id: "shape_rect",
+          name: "Duplicate Rect",
+          type: "shape",
+          visible: true,
+          pivot: { x: 0, y: 0 },
+          transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+          geometry: { kind: "circle", cx: 0, cy: 0, r: 5 },
+          style: { fill: "#fff", stroke: "none", strokeWidth: 0 },
+        },
+      ],
+    });
+
+    const res = validateRig(rig);
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.errors.some((e) => e.path === "root.children[6].children[0].id")).toBe(true);
+      expect(res.errors.some((e) => e.message.includes('Duplicate node id "shape_rect"'))).toBe(true);
+    }
+  });
+
+  it("rejects malformed JSON with a friendly (json) path error", () => {
+    const res = parseRigJson("{ invalid json");
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.errors[0].path).toBe("(json)");
+      expect(res.errors[0].message).toContain("Failed to parse JSON");
+    }
+  });
+
+  it("rejects invalid schemaVersion and reports structured error path", () => {
+    const raw = { ...makeValidRig(), schemaVersion: "2.0" };
+    const res = validateRig(raw);
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.errors.some((e) => e.path === "schemaVersion")).toBe(true);
+    }
+  });
+
+  it("preserves unknown passthrough metadata on rig, node, pose, and animation round-trips", () => {
+    const rigWithMeta = {
+      ...makeValidRig(),
+      author: "agent-007",
+      tags: ["mascot", "v1"],
+      root: {
+        ...makeValidRig().root,
+        customJointHint: "pelvis",
+      },
+    };
+    const rigRes = parseRigJson(serializeDocument(rigWithMeta));
+    expect(rigRes.ok).toBe(true);
+    if (rigRes.ok) {
+      const roundTripped = JSON.parse(serializeDocument(rigRes.data)) as Record<string, unknown>;
+      expect(roundTripped.author).toBe("agent-007");
+      expect((roundTripped.root as Record<string, unknown>).customJointHint).toBe("pelvis");
+    }
+
+    const poseWithMeta = {
+      schemaVersion: "1.0",
+      type: "pose",
+      name: "Wave High",
+      rig: "../rig.vstudio.json",
+      nodes: { shape_rect: { rotation: -45 } },
+      generatedBy: "codex",
+    };
+    const poseRes = parsePoseJson(serializeDocument(poseWithMeta));
+    expect(poseRes.ok).toBe(true);
+    if (poseRes.ok) {
+      const out = serializeDocument(poseRes.data);
+      expect(out.endsWith("\n")).toBe(true);
+      expect(JSON.parse(out).generatedBy).toBe("codex");
+    }
+
+    const animWithMeta = {
+      schemaVersion: "1.0",
+      type: "animation",
+      name: "Wave",
+      rig: "../rig.vstudio.json",
+      duration: 1.5,
+      fps: 24,
+      loop: true,
+      tracks: [
+        {
+          nodeId: "shape_rect",
+          property: "rotation",
+          keyframes: [
+            { time: 0, value: 0, easing: "easeInOut" },
+            { time: 1.5, value: -90 },
+          ],
+          notes: "arm swing",
+        },
+      ],
+      prompt: "friendly wave",
+    };
+    const animRes = parseAnimationJson(serializeDocument(animWithMeta));
+    expect(animRes.ok).toBe(true);
+    if (animRes.ok) {
+      const parsed = JSON.parse(serializeDocument(animRes.data));
+      expect(parsed.prompt).toBe("friendly wave");
+      expect(parsed.tracks[0].notes).toBe("arm swing");
+    }
+  });
+
+  it("validates and rejects invalid poses and animations", () => {
+    const badPose = {
+      schemaVersion: "1.0",
+      type: "pose",
+      name: "Bad",
+      rig: "../rig.vstudio.json",
+      nodes: { arm: { opacity: 2.5 } },
+    };
+    const poseRes = validatePose(badPose);
+    expect(poseRes.ok).toBe(false);
+    if (!poseRes.ok) {
+      expect(poseRes.errors[0].path).toBe("nodes.arm.opacity");
+    }
+
+    const badAnim = {
+      schemaVersion: "1.0",
+      type: "animation",
+      name: "Bad Anim",
+      rig: "../rig.vstudio.json",
+      duration: -1,
+      fps: 24,
+      loop: true,
+      tracks: [],
+    };
+    const animRes = validateAnimation(badAnim);
+    expect(animRes.ok).toBe(false);
+    if (!animRes.ok) {
+      expect(animRes.errors[0].path).toBe("duration");
+    }
+  });
+
+  it("prunes empty pose overrides and empty animation tracks while sorting keyframes", () => {
+    const pose: PoseDocument = {
+      schemaVersion: "1.0",
+      type: "pose",
+      name: "Sparse",
+      rig: "../rig.vstudio.json",
+      nodes: {
+        empty_node: {},
+        active_node: { rotation: 20, x: undefined },
+      },
+    };
+    const cleanedPose = prunePoseDocument(pose);
+    expect(Object.keys(cleanedPose.nodes)).toEqual(["active_node"]);
+    expect(cleanedPose.nodes.active_node).toEqual({ rotation: 20 });
+
+    const anim: AnimationDocument = {
+      schemaVersion: "1.0",
+      type: "animation",
+      name: "Test",
+      rig: "../rig.vstudio.json",
+      duration: 2,
+      fps: 24,
+      loop: true,
+      tracks: [
+        { nodeId: "empty", property: "x", keyframes: [] },
+        {
+          nodeId: "arm",
+          property: "rotation",
+          keyframes: [
+            { time: 1.0, value: 45 },
+            { time: 0.0, value: 0 },
+          ],
+        },
+      ],
+    };
+    const cleanedAnim = pruneAnimationDocument(anim);
+    expect(cleanedAnim.tracks).toHaveLength(1);
+    expect(cleanedAnim.tracks[0].keyframes.map((k) => k.time)).toEqual([0, 1]);
+  });
+});

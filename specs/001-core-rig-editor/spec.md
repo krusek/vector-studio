@@ -88,7 +88,7 @@ A new user launches Vector Studio and immediately sees a bundled starter mascot 
 ### Functional Requirements
 
 - **FR-001**: System MUST define three versioned, human- and agent-readable JSON schemas:
-  - **Rig (`rig.vstudio.json`)**: canvas dimensions, hierarchical groups, vector primitives (`path`, `rect`, `ellipse`, `circle`, `polygon`, `line`), styling (`fill`, `stroke`, `strokeWidth`, `strokeLinecap`, `strokeLinejoin`, `opacity`), explicit local pivots, and rest-pose transforms.
+  - **Rig (`rig.vstudio.json`)**: canvas dimensions, hierarchical groups, vector primitives (`path`, `rect`, `ellipse`, `circle`, `polygon`, `line`), styling (`fill`, `stroke`, `strokeWidth`, `strokeLinecap`, `strokeLinejoin`), explicit local pivots, and rest-pose transforms (`x`, `y`, `rotation`, `scaleX`, `scaleY`, `opacity`).
   - **Animation (`*.anim.json`)**: relative `rig` file reference, `name`, `duration`, `fps`, `loop`, and per-node property tracks (`x`, `y`, `rotation`, `scaleX`, `scaleY`, `opacity`) with timestamped keyframes and easing (`linear`, `easeIn`, `easeOut`, `easeInOut`, `step`).
   - **Pose (`*.pose.json`)**: relative `rig` file reference, `name`, and a sparse map of per-node transform overrides applied on top of the rig's rest pose.
 - **FR-002**: System MUST provide a local file-sync bridge so the web editor can discover character folders, open/save `rig.vstudio.json`, `*.anim.json`, and `*.pose.json` files on disk, and watch them for automatic live reload on external edits.
@@ -120,7 +120,17 @@ A new user launches Vector Studio and immediately sees a bundled starter mascot 
 
 ## Assumptions
 
-- **Local-first v1**: Vector Studio runs as a local web app + lightweight local file server (e.g., Node/Vite dev server with file-watch endpoints) in v1; cloud hosting and multi-user collaboration are out of scope.
-- **Forward Kinematics (FK) first**: Limbs are posed by rotating parent/child groups around joint pivots; Inverse Kinematics (IK) is queued in `specs/BACKLOG.md` (`006-inverse-kinematics`).
-- **Primitive & path rendering first**: Agents and files can use full SVG path `d` strings and standard primitives; interactive bezier anchor-point editing on canvas is queued in `specs/BACKLOG.md` (`004-bezier-path-editing`).
+- **Local-first v1**: Vector Studio runs as a local web app + lightweight local file server (Vite dev server middleware with file-watch endpoints) in v1; cloud hosting and multi-user collaboration are out of scope.
+- **Forward Kinematics (FK) first**: Limbs are posed by rotating parent/child groups around joint pivots; Inverse Kinematics (IK) is queued in `specs/BACKLOG.md` (`007-inverse-kinematics`).
+- **Primitive & path rendering first**: Agents and files can use full SVG path `d` strings and standard primitives; interactive bezier anchor-point editing on canvas is queued in `specs/BACKLOG.md` (`005-bezier-path-editing`).
 - **Desktop browser focus**: Editor UI is designed for desktop mouse/trackpad workflows; touch/mobile editing is out of scope for v1.
+
+## Clarifications
+
+### Session 2026-12-30 (Autonomous Pre-Plan Resolution)
+
+- **Pivot & Transform Composition**: Local node transforms evaluate in standard pivot order: `Translate(x, y) · Translate(pivot.x, pivot.y) · Rotate(rotationDeg) · Scale(scaleX, scaleY) · Translate(-pivot.x, -pivot.y)`. With default transform (`0, 0, 0°, 1, 1`), changing `pivot` produces the identity matrix so rest artwork never shifts unexpectedly; dragging a pivot on an already-rotated/scaled node compensates `(x, y)` so rendered geometry stays visually stationary.
+- **Override Semantics (Pose & Animation)**: Pose overrides and animation keyframe values are **absolute** for the specified local property (replacing the rig's rest value for that property while untouched properties inherit from the rig rest pose). This keeps `.pose.json` and `.anim.json` files self-explanatory for both agents and humans.
+- **Edit Mode Isolation**: The editor exposes an explicit mode indicator (**Rig** | **Pose** | **Animation**). Transform edits in Pose or Animation mode mutate only the active `.pose.json` or `.anim.json` file (never `rig.vstudio.json`), while structural/art edits (grouping, reparenting, pivot placement, shape colors) are performed in Rig mode.
+- **File-Sync Transport & Safety**: Local file I/O runs via a Vite middleware REST + Server-Sent Events (SSE) bridge scoped strictly to the workspace `characters/` directory (rejecting path traversal). Saves are written atomically with deterministic 2-space JSON formatting and tracked by content hash so self-writes never trigger false external-conflict banners.
+- **Rendering & Export Parity**: The interactive canvas renders via SVG using the same pure scene-evaluation module as the standalone `.svg` exporter, guaranteeing 1:1 visual parity and infinite zoom crispness.

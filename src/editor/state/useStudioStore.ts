@@ -1,0 +1,1570 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { evaluateScene } from "../../core/evaluate";
+import {
+  parseAnimationJson,
+  parsePoseJson,
+  parseRigJson,
+} from "../../core/schema";
+import {
+  pruneAnimationDocument,
+  prunePoseDocument,
+  serializeDocument,
+} from "../../core/serialize";
+import { exportFrameToSvg } from "../../core/svgExport";
+import {
+  findNodeById,
+  findParentOf,
+  groupNodes,
+  moveNodePivot,
+  reorderNode,
+  reparentNode,
+  ungroupNode,
+  updateNode,
+} from "../../core/tree";
+import type {
+  AnimationDocument,
+  EasingType,
+  EvaluationResult,
+  EvaluationWarning,
+  PartialTransform2D,
+  Point2D,
+  PoseDocument,
+  RigDocument,
+  Style,
+  TransformProperty,
+  ValidationIssue,
+} from "../../core/types";
+import {
+  createFile,
+  listCharacters,
+  readFile,
+  subscribeFileEvents,
+  writeFile,
+  type CharacterSummary,
+  type FileChangedEvent,
+} from "../api";
+
+export type EditorMode = "rig" | "pose" | "animation";
+export type CanvasTool = "move" | "rotate" | "scale" | "pivot";
+
+export interface ViewportState {
+  panX: number;
+  panY: number;
+  zoom: number;
+}
+
+export interface ValidationErrorBanner {
+  filePath: string;
+  issues: ValidationIssue[];
+}
+
+export interface BrokenRigError {
+  filePath: string;
+  rigRef: string;
+  message: string;
+}
+
+export interface ExternalConflict {
+  filePath: string;
+  kind: "rig" | "pose" | "animation";
+}
+
+export interface SelectedKeyframe {
+  nodeId: string;
+  property: TransformProperty;
+  time: number;
+}
+
+interface HistorySnapshot {
+  rig: RigDocument | null;
+  activePose: PoseDocument | null;
+  activeAnimation: AnimationDocument | null;
+  rigDirty: boolean;
+  poseDirty: boolean;
+  animDirty: boolean;
+  selectedNodeId: string | null;
+}
+
+const MAX_HISTORY = 100;
+const TIME_EPSILON = 0.0005;
+
+function roundTime(t: number): number {
+  return Math.max(0, Number(t.toFixed(4)));
+}
+
+function roundNumber(n: number, decimals = 3): number {
+  const v = Number(n.toFixed(decimals));
+  return Object.is(v, -0) ? 0 : v;
+}
+
+function slugifyFileName(name: string, fallback: string): string {
+  const slug = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return slug || fallback;
+}
+
+/**
+ * Resolves a POSIX relative path like "../rig.vstudio.json" against a document path
+ * like "starter-mascot/animations/wave.anim.json".
+ * Returns null if the resolved path escapes above the characters root.
+ */
+function resolveRelativePath(fromFile: string, relRef: string): string | null {
+  if (!relRef || relRef.startsWith("/")) {
+    return null;
+  }
+  const baseParts = fromFile.split("/").slice(0, -1);
+  const refParts = relRef.replace(/\\/g, "/").split("/");
+  const stack = [...baseParts];
+
+  for (const part of refParts) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (stack.length === 0) {
+        return null;
+      }
+      stack.pop();
+    } else {
+      stack.push(part);
+    }
+  }
+  return stack.join("/");
+}
+
+function upsertTrackKeyframe(
+  anim: AnimationDocument,
+  nodeId: string,
+  property: TransformProperty,
+  rawTime: number,
+  rawValue: number,
+  easing?: EasingType,
+): AnimationDocument {
+  const time = roundTime(Math.min(anim.duration, Math.max(0, rawTime)));
+  const value =
+    property === "opacity"
+      ? Math.max(0, Math.min(1, roundNumber(rawValue, 4)))
+      : roundNumber(rawValue, 3);
+
+  const trackIndex = anim.tracks.findIndex(
+    (tr) => tr.nodeId === nodeId && tr.property === property,
+  );
+
+  if (trackIndex === -1) {
+    return {
+      ...anim,
+      tracks: [
+        ...anim.tracks,
+        {
+          nodeId,
+          property,
+          keyframes: [{ time, value, easing: easing ?? "easeInOut" }],
+        },
+      ],
+    };
+  }
+
+  const targetTrack = anim.tracks[trackIndex];
+  const existingIdx = targetTrack.keyframes.findIndex(
+    (kf) => Math.abs(kf.time - time) <= TIME_EPSILON,
+  );
+
+  let nextKeyframes;
+  if (existingIdx !== -1) {
+    nextKeyframes = targetTrack.keyframes.map((kf, idx) =>
+      idx === existingIdx
+        ? {
+            ...kf,
+            time,
+            value,
+            easing: easing ?? kf.easing ?? "easeInOut",
+          }
+        : kf,
+    );
+  } else {
+    nextKeyframes = [
+      ...targetTrack.keyframes,
+      { time, value, easing: easing ?? "easeInOut" },
+    ].sort((a, b) => a.time - b.time);
+  }
+
+  const nextTracks = anim.tracks.map((tr, idx) =>
+    idx === trackIndex ? { ...tr, keyframes: nextKeyframes } : tr,
+  );
+
+  return {
+    ...anim,
+    tracks: nextTracks,
+  };
+}
+
+export function useStudioStore() {
+  const [characters, setCharacters] = useState<CharacterSummary[]>([]);
+  const [activeCharacterId, setActiveCharacterId] = useState<string | null>(
+    null,
+  );
+  const [loading, setLoading] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const [mode, setModeState] = useState<EditorMode>("animation");
+  const [tool, setToolState] = useState<CanvasTool>("move");
+  const [showAllPivots, setShowAllPivots] = useState<boolean>(false);
+
+  const [rigPath, setRigPath] = useState<string | null>(null);
+  const [rig, setRig] = useState<RigDocument | null>(null);
+  const [rigDirty, setRigDirty] = useState<boolean>(false);
+
+  const [activePosePath, setActivePosePath] = useState<string | null>(null);
+  const [activePose, setActivePose] = useState<PoseDocument | null>(null);
+  const [poseDirty, setPoseDirty] = useState<boolean>(false);
+
+  const [activeAnimPath, setActiveAnimPath] = useState<string | null>(null);
+  const [activeAnimation, setActiveAnimation] =
+    useState<AnimationDocument | null>(null);
+  const [animDirty, setAnimDirty] = useState<boolean>(false);
+
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedKeyframe, setSelectedKeyframe] =
+    useState<SelectedKeyframe | null>(null);
+
+  const [currentTime, setCurrentTimeState] = useState<number>(0);
+  const [isPlaying, setIsPlaying] = useState<boolean>(false);
+
+  const [viewport, setViewport] = useState<ViewportState>({
+    panX: 0,
+    panY: 0,
+    zoom: 1,
+  });
+
+  const [validationError, setValidationError] =
+    useState<ValidationErrorBanner | null>(null);
+  const [brokenRigError, setBrokenRigError] = useState<BrokenRigError | null>(
+    null,
+  );
+  const [conflict, setConflict] = useState<ExternalConflict | null>(null);
+  const [dismissedWarnings, setDismissedWarnings] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const [undoStack, setUndoStack] = useState<HistorySnapshot[]>([]);
+  const [redoStack, setRedoStack] = useState<HistorySnapshot[]>([]);
+
+  const lastSavedHashesRef = useRef<Map<string, string>>(new Map());
+  const toastTimerRef = useRef<number | null>(null);
+
+  // Refs for latest state inside SSE handler and callbacks
+  const stateRef = useRef({
+    rig,
+    rigPath,
+    rigDirty,
+    activePose,
+    activePosePath,
+    poseDirty,
+    activeAnimation,
+    activeAnimPath,
+    animDirty,
+    selectedNodeId,
+    mode,
+    currentTime,
+    activeCharacterId,
+    characters,
+  });
+
+  stateRef.current = {
+    rig,
+    rigPath,
+    rigDirty,
+    activePose,
+    activePosePath,
+    poseDirty,
+    activeAnimation,
+    activeAnimPath,
+    animDirty,
+    selectedNodeId,
+    mode,
+    currentTime,
+    activeCharacterId,
+    characters,
+  };
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, 2600);
+  }, []);
+
+  const captureSnapshot = useCallback((): HistorySnapshot => {
+    const s = stateRef.current;
+    return {
+      rig: s.rig,
+      activePose: s.activePose,
+      activeAnimation: s.activeAnimation,
+      rigDirty: s.rigDirty,
+      poseDirty: s.poseDirty,
+      animDirty: s.animDirty,
+      selectedNodeId: s.selectedNodeId,
+    };
+  }, []);
+
+  const pushUndoSnapshot = useCallback(() => {
+    const snap = captureSnapshot();
+    setUndoStack((prev) => {
+      const next = [...prev, snap];
+      return next.length > MAX_HISTORY ? next.slice(next.length - MAX_HISTORY) : next;
+    });
+    setRedoStack([]);
+  }, [captureSnapshot]);
+
+  const undo = useCallback(() => {
+    setUndoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      const currentSnap = captureSnapshot();
+      setRedoStack((rPrev) => [...rPrev, currentSnap]);
+      setRig(last.rig);
+      setActivePose(last.activePose);
+      setActiveAnimation(last.activeAnimation);
+      setRigDirty(last.rigDirty);
+      setPoseDirty(last.poseDirty);
+      setAnimDirty(last.animDirty);
+      setSelectedNodeId(last.selectedNodeId);
+      return prev.slice(0, -1);
+    });
+  }, [captureSnapshot]);
+
+  const redo = useCallback(() => {
+    setRedoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const nextSnap = prev[prev.length - 1];
+      const currentSnap = captureSnapshot();
+      setUndoStack((uPrev) => [...uPrev, currentSnap]);
+      setRig(nextSnap.rig);
+      setActivePose(nextSnap.activePose);
+      setActiveAnimation(nextSnap.activeAnimation);
+      setRigDirty(nextSnap.rigDirty);
+      setPoseDirty(nextSnap.poseDirty);
+      setAnimDirty(nextSnap.animDirty);
+      setSelectedNodeId(nextSnap.selectedNodeId);
+      return prev.slice(0, -1);
+    });
+  }, [captureSnapshot]);
+
+  const validateRigReference = useCallback(
+    async (docPath: string, rigRef: string, expectedRigPath: string | null) => {
+      const resolved = resolveRelativePath(docPath, rigRef);
+      if (!resolved) {
+        setBrokenRigError({
+          filePath: docPath,
+          rigRef,
+          message: `Broken rig reference "${rigRef}" in ${docPath}: path resolves outside the characters directory.`,
+        });
+        return;
+      }
+      if (expectedRigPath && resolved === expectedRigPath) {
+        setBrokenRigError(null);
+        return;
+      }
+      try {
+        await readFile(resolved);
+        setBrokenRigError(null);
+      } catch {
+        setBrokenRigError({
+          filePath: docPath,
+          rigRef,
+          message: `Broken rig reference "${rigRef}" in ${docPath}: target "${resolved}" was not found on disk.`,
+        });
+      }
+    },
+    [],
+  );
+
+  const loadRigFile = useCallback(async (path: string): Promise<RigDocument | null> => {
+    try {
+      const res = await readFile(path);
+      lastSavedHashesRef.current.set(path, res.hash);
+      const parsed = parseRigJson(res.content);
+      if (!parsed.ok) {
+        setValidationError({ filePath: path, issues: parsed.errors });
+        return null;
+      }
+      setValidationError((curr) => (curr?.filePath === path ? null : curr));
+      setRigPath(path);
+      setRig(parsed.data);
+      setRigDirty(false);
+      return parsed.data;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setValidationError({
+        filePath: path,
+        issues: [{ path: "(file)", message: msg }],
+      });
+      return null;
+    }
+  }, []);
+
+  const loadPoseFile = useCallback(
+    async (path: string, expectedRigPath?: string | null): Promise<PoseDocument | null> => {
+      try {
+        const res = await readFile(path);
+        lastSavedHashesRef.current.set(path, res.hash);
+        const parsed = parsePoseJson(res.content);
+        if (!parsed.ok) {
+          setValidationError({ filePath: path, issues: parsed.errors });
+          return null;
+        }
+        setValidationError((curr) => (curr?.filePath === path ? null : curr));
+        setActivePosePath(path);
+        setActivePose(parsed.data);
+        setPoseDirty(false);
+        setDismissedWarnings(new Set());
+        await validateRigReference(
+          path,
+          parsed.data.rig,
+          expectedRigPath ?? stateRef.current.rigPath,
+        );
+        return parsed.data;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setValidationError({
+          filePath: path,
+          issues: [{ path: "(file)", message: msg }],
+        });
+        return null;
+      }
+    },
+    [validateRigReference],
+  );
+
+  const loadAnimationFile = useCallback(
+    async (
+      path: string,
+      expectedRigPath?: string | null,
+    ): Promise<AnimationDocument | null> => {
+      try {
+        const res = await readFile(path);
+        lastSavedHashesRef.current.set(path, res.hash);
+        const parsed = parseAnimationJson(res.content);
+        if (!parsed.ok) {
+          setValidationError({ filePath: path, issues: parsed.errors });
+          return null;
+        }
+        setValidationError((curr) => (curr?.filePath === path ? null : curr));
+        setActiveAnimPath(path);
+        setActiveAnimation(parsed.data);
+        setAnimDirty(false);
+        setCurrentTimeState(0);
+        setIsPlaying(false);
+        setSelectedKeyframe(null);
+        setDismissedWarnings(new Set());
+        await validateRigReference(
+          path,
+          parsed.data.rig,
+          expectedRigPath ?? stateRef.current.rigPath,
+        );
+        return parsed.data;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setValidationError({
+          filePath: path,
+          issues: [{ path: "(file)", message: msg }],
+        });
+        return null;
+      }
+    },
+    [validateRigReference],
+  );
+
+  const openCharacter = useCallback(
+    async (charSummary: CharacterSummary) => {
+      setActiveCharacterId(charSummary.id);
+      setUndoStack([]);
+      setRedoStack([]);
+      setConflict(null);
+      setBrokenRigError(null);
+      setValidationError(null);
+      setDismissedWarnings(new Set());
+      setIsPlaying(false);
+      setSelectedKeyframe(null);
+      setActivePose(null);
+      setActivePosePath(null);
+      setPoseDirty(false);
+      setActiveAnimation(null);
+      setActiveAnimPath(null);
+      setAnimDirty(false);
+
+      const loadedRig = await loadRigFile(charSummary.rigPath);
+      if (loadedRig) {
+        const firstChild = loadedRig.root.children[0];
+        setSelectedNodeId(firstChild ? firstChild.id : loadedRig.root.id);
+      } else {
+        setSelectedNodeId(null);
+      }
+
+      // Default to animation mode with wave.anim.json if available
+      const preferredAnim =
+        charSummary.animations.find((p) => p.endsWith("/wave.anim.json")) ??
+        charSummary.animations[0] ??
+        null;
+
+      const preferredPose =
+        charSummary.poses.find((p) => p.endsWith("/wave-high.pose.json")) ??
+        charSummary.poses[0] ??
+        null;
+
+      if (preferredPose) {
+        await loadPoseFile(preferredPose, charSummary.rigPath);
+      }
+
+      if (preferredAnim) {
+        await loadAnimationFile(preferredAnim, charSummary.rigPath);
+        setModeState("animation");
+      } else if (preferredPose) {
+        setModeState("pose");
+      } else {
+        setModeState("rig");
+      }
+    },
+    [loadAnimationFile, loadPoseFile, loadRigFile],
+  );
+
+  // Initial character discovery & auto-load starter-mascot
+  useEffect(() => {
+    let cancelled = false;
+    async function init() {
+      setLoading(true);
+      setLoadError(null);
+      try {
+        const list = await listCharacters();
+        if (cancelled) return;
+        setCharacters(list);
+        if (list.length === 0) {
+          setLoadError("No characters found in characters/ directory.");
+          setLoading(false);
+          return;
+        }
+        const starter =
+          list.find((c) => c.id === "starter-mascot") ?? list[0];
+        await openCharacter(starter);
+      } catch (err) {
+        if (!cancelled) {
+          setLoadError(
+            err instanceof Error ? err.message : "Failed to load characters.",
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    }
+    void init();
+    return () => {
+      cancelled = true;
+    };
+  }, [openCharacter]);
+
+  // SSE hot-reload subscription
+  useEffect(() => {
+    const unsubscribe = subscribeFileEvents((ev: FileChangedEvent) => {
+      const s = stateRef.current;
+
+      // Ignore self-writes with matching hash
+      if (ev.hash && lastSavedHashesRef.current.get(ev.path) === ev.hash) {
+        return;
+      }
+
+      // Refresh character directory listing on structural file changes
+      if (
+        ev.path.endsWith(".pose.json") ||
+        ev.path.endsWith(".anim.json") ||
+        ev.path.endsWith("rig.vstudio.json")
+      ) {
+        void listCharacters()
+          .then((list) => setCharacters(list))
+          .catch(() => {
+            // ignore transient listing errors
+          });
+      }
+
+      if (ev.path === s.rigPath) {
+        if (s.rigDirty) {
+          setConflict({ filePath: ev.path, kind: "rig" });
+        } else {
+          void loadRigFile(ev.path).then((ok) => {
+            if (ok) showToast(`Hot-reloaded ${ev.path}`);
+          });
+        }
+        return;
+      }
+
+      if (ev.path === s.activePosePath) {
+        if (s.poseDirty) {
+          setConflict({ filePath: ev.path, kind: "pose" });
+        } else {
+          void loadPoseFile(ev.path, s.rigPath).then((ok) => {
+            if (ok) showToast(`Hot-reloaded ${ev.path}`);
+          });
+        }
+        return;
+      }
+
+      if (ev.path === s.activeAnimPath) {
+        if (s.animDirty) {
+          setConflict({ filePath: ev.path, kind: "animation" });
+        } else {
+          void loadAnimationFile(ev.path, s.rigPath).then((ok) => {
+            if (ok) showToast(`Hot-reloaded ${ev.path}`);
+          });
+        }
+      }
+    });
+
+    return unsubscribe;
+  }, [loadAnimationFile, loadPoseFile, loadRigFile, showToast]);
+
+  const activeCharacter = useMemo(
+    () => characters.find((c) => c.id === activeCharacterId) ?? null,
+    [characters, activeCharacterId],
+  );
+
+  const selectCharacter = useCallback(
+    async (characterId: string) => {
+      const target = stateRef.current.characters.find(
+        (c) => c.id === characterId,
+      );
+      if (!target) return;
+      setLoading(true);
+      await openCharacter(target);
+      setLoading(false);
+    },
+    [openCharacter],
+  );
+
+  const setMode = useCallback(
+    (nextMode: EditorMode) => {
+      setModeState(nextMode);
+      if (nextMode !== "animation") {
+        setIsPlaying(false);
+      }
+      if (nextMode !== "rig") {
+        setToolState((t) => (t === "pivot" ? "move" : t));
+      }
+      const s = stateRef.current;
+      const char = s.characters.find((c) => c.id === s.activeCharacterId);
+      if (nextMode === "pose" && !s.activePose && char && char.poses.length > 0) {
+        void loadPoseFile(char.poses[0], s.rigPath);
+      }
+      if (
+        nextMode === "animation" &&
+        !s.activeAnimation &&
+        char &&
+        char.animations.length > 0
+      ) {
+        void loadAnimationFile(char.animations[0], s.rigPath);
+      }
+    },
+    [loadAnimationFile, loadPoseFile],
+  );
+
+  const setTool = useCallback((nextTool: CanvasTool) => {
+    if (nextTool === "pivot" && stateRef.current.mode !== "rig") {
+      return;
+    }
+    setToolState(nextTool);
+  }, []);
+
+  const toggleShowAllPivots = useCallback(() => {
+    setShowAllPivots((v) => !v);
+  }, []);
+
+  const selectPose = useCallback(
+    async (posePath: string) => {
+      setModeState("pose");
+      setIsPlaying(false);
+      setToolState((t) => (t === "pivot" ? "move" : t));
+      await loadPoseFile(posePath, stateRef.current.rigPath);
+    },
+    [loadPoseFile],
+  );
+
+  const selectAnimation = useCallback(
+    async (animPath: string) => {
+      setModeState("animation");
+      setToolState((t) => (t === "pivot" ? "move" : t));
+      await loadAnimationFile(animPath, stateRef.current.rigPath);
+    },
+    [loadAnimationFile],
+  );
+
+  const createPose = useCallback(
+    async (rawName: string): Promise<boolean> => {
+      const s = stateRef.current;
+      if (!s.activeCharacterId) return false;
+      const name = rawName.trim() || "New Pose";
+      const slug = slugifyFileName(name, "new-pose");
+      const relPath = `${s.activeCharacterId}/poses/${slug}.pose.json`;
+      const doc: PoseDocument = {
+        schemaVersion: "1.0",
+        type: "pose",
+        name,
+        rig: "../rig.vstudio.json",
+        nodes: {},
+      };
+      try {
+        const content = serializeDocument(doc);
+        const res = await createFile(relPath, content);
+        lastSavedHashesRef.current.set(relPath, res.hash);
+        const updatedChars = await listCharacters();
+        setCharacters(updatedChars);
+        setActivePosePath(relPath);
+        setActivePose(doc);
+        setPoseDirty(false);
+        setModeState("pose");
+        setIsPlaying(false);
+        setBrokenRigError(null);
+        showToast(`Created ${relPath}`);
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        showToast(`Could not create pose: ${msg}`);
+        return false;
+      }
+    },
+    [showToast],
+  );
+
+  const createAnimation = useCallback(
+    async (rawName: string): Promise<boolean> => {
+      const s = stateRef.current;
+      if (!s.activeCharacterId) return false;
+      const name = rawName.trim() || "New Animation";
+      const slug = slugifyFileName(name, "new-anim");
+      const relPath = `${s.activeCharacterId}/animations/${slug}.anim.json`;
+      const doc: AnimationDocument = {
+        schemaVersion: "1.0",
+        type: "animation",
+        name,
+        rig: "../rig.vstudio.json",
+        duration: 2,
+        fps: 24,
+        loop: true,
+        tracks: [],
+      };
+      try {
+        const content = serializeDocument(doc);
+        const res = await createFile(relPath, content);
+        lastSavedHashesRef.current.set(relPath, res.hash);
+        const updatedChars = await listCharacters();
+        setCharacters(updatedChars);
+        setActiveAnimPath(relPath);
+        setActiveAnimation(doc);
+        setAnimDirty(false);
+        setCurrentTimeState(0);
+        setIsPlaying(false);
+        setSelectedKeyframe(null);
+        setModeState("animation");
+        setBrokenRigError(null);
+        showToast(`Created ${relPath}`);
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        showToast(`Could not create animation: ${msg}`);
+        return false;
+      }
+    },
+    [showToast],
+  );
+
+  // Mode-isolated transform editing
+  const updateNodeTransform = useCallback(
+    (
+      nodeId: string,
+      patch: PartialTransform2D,
+      options?: { recordUndo?: boolean },
+    ) => {
+      const recordUndo = options?.recordUndo ?? true;
+      const s = stateRef.current;
+      if (!s.rig) return;
+
+      if (recordUndo) {
+        pushUndoSnapshot();
+      }
+
+      if (s.mode === "rig") {
+        setRig((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            root: updateNode(prev.root, nodeId, (node) => ({
+              ...node,
+              transform: {
+                x: patch.x !== undefined ? roundNumber(patch.x) : node.transform.x,
+                y: patch.y !== undefined ? roundNumber(patch.y) : node.transform.y,
+                rotation:
+                  patch.rotation !== undefined
+                    ? roundNumber(patch.rotation)
+                    : node.transform.rotation,
+                scaleX:
+                  patch.scaleX !== undefined
+                    ? roundNumber(patch.scaleX, 4)
+                    : node.transform.scaleX,
+                scaleY:
+                  patch.scaleY !== undefined
+                    ? roundNumber(patch.scaleY, 4)
+                    : node.transform.scaleY,
+                opacity:
+                  patch.opacity !== undefined
+                    ? Math.max(0, Math.min(1, roundNumber(patch.opacity, 4)))
+                    : node.transform.opacity,
+              },
+            })),
+          };
+        });
+        setRigDirty(true);
+        return;
+      }
+
+      if (s.mode === "pose") {
+        if (!s.activePose) return;
+        setActivePose((prev) => {
+          if (!prev) return prev;
+          const existing = prev.nodes[nodeId] ?? {};
+          const nextOverride: PartialTransform2D = { ...existing };
+          if (patch.x !== undefined) nextOverride.x = roundNumber(patch.x);
+          if (patch.y !== undefined) nextOverride.y = roundNumber(patch.y);
+          if (patch.rotation !== undefined)
+            nextOverride.rotation = roundNumber(patch.rotation);
+          if (patch.scaleX !== undefined)
+            nextOverride.scaleX = roundNumber(patch.scaleX, 4);
+          if (patch.scaleY !== undefined)
+            nextOverride.scaleY = roundNumber(patch.scaleY, 4);
+          if (patch.opacity !== undefined)
+            nextOverride.opacity = Math.max(
+              0,
+              Math.min(1, roundNumber(patch.opacity, 4)),
+            );
+          return {
+            ...prev,
+            nodes: {
+              ...prev.nodes,
+              [nodeId]: nextOverride,
+            },
+          };
+        });
+        setPoseDirty(true);
+        return;
+      }
+
+      // Animation mode: upsert keyframes at currentTime
+      if (s.mode === "animation") {
+        if (!s.activeAnimation) return;
+        const t = s.currentTime;
+        setActiveAnimation((prev) => {
+          if (!prev) return prev;
+          let next = prev;
+          const entries = Object.entries(patch) as [
+            TransformProperty,
+            number | undefined,
+          ][];
+          for (const [prop, val] of entries) {
+            if (val !== undefined) {
+              next = upsertTrackKeyframe(next, nodeId, prop, t, val);
+            }
+          }
+          return next;
+        });
+        setAnimDirty(true);
+      }
+    },
+    [pushUndoSnapshot],
+  );
+
+  // Rig-mode tree & style operations
+  const toggleVisibility = useCallback(
+    (nodeId: string) => {
+      if (!stateRef.current.rig) return;
+      pushUndoSnapshot();
+      setRig((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          root: updateNode(prev.root, nodeId, (node) => ({
+            ...node,
+            visible: !node.visible,
+          })),
+        };
+      });
+      setRigDirty(true);
+    },
+    [pushUndoSnapshot],
+  );
+
+  const renameNode = useCallback(
+    (nodeId: string, name: string) => {
+      const trimmed = name.trim();
+      if (!trimmed || !stateRef.current.rig) return;
+      pushUndoSnapshot();
+      setRig((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          root: updateNode(prev.root, nodeId, (node) => ({
+            ...node,
+            name: trimmed,
+          })),
+        };
+      });
+      setRigDirty(true);
+    },
+    [pushUndoSnapshot],
+  );
+
+  const updateStyle = useCallback(
+    (nodeId: string, patch: Partial<Style>) => {
+      if (!stateRef.current.rig || stateRef.current.mode !== "rig") return;
+      pushUndoSnapshot();
+      setRig((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          root: updateNode(prev.root, nodeId, (node) => {
+            if (node.type !== "shape") return node;
+            return {
+              ...node,
+              style: {
+                ...node.style,
+                ...patch,
+              },
+            };
+          }),
+        };
+      });
+      setRigDirty(true);
+    },
+    [pushUndoSnapshot],
+  );
+
+  const movePivot = useCallback(
+    (
+      nodeId: string,
+      newPivot: Point2D,
+      options?: { recordUndo?: boolean },
+    ) => {
+      if (!stateRef.current.rig || stateRef.current.mode !== "rig") return;
+      if (options?.recordUndo ?? true) {
+        pushUndoSnapshot();
+      }
+      const rounded: Point2D = {
+        x: roundNumber(newPivot.x),
+        y: roundNumber(newPivot.y),
+      };
+      setRig((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          root: moveNodePivot(prev.root, nodeId, rounded),
+        };
+      });
+      setRigDirty(true);
+    },
+    [pushUndoSnapshot],
+  );
+
+  const groupSelectedNode = useCallback(() => {
+    const s = stateRef.current;
+    if (!s.rig || !s.selectedNodeId || s.mode !== "rig") return;
+    if (s.selectedNodeId === s.rig.root.id) return;
+    const target = findNodeById(s.rig.root, s.selectedNodeId);
+    if (!target) return;
+    pushUndoSnapshot();
+    const res = groupNodes(s.rig.root, [s.selectedNodeId], {
+      name: `${target.name} Group`,
+    });
+    if (res.groupId) {
+      setRig({ ...s.rig, root: res.root });
+      setSelectedNodeId(res.groupId);
+      setRigDirty(true);
+    }
+  }, [pushUndoSnapshot]);
+
+  const ungroupSelectedNode = useCallback(() => {
+    const s = stateRef.current;
+    if (!s.rig || !s.selectedNodeId || s.mode !== "rig") return;
+    if (s.selectedNodeId === s.rig.root.id) return;
+    const target = findNodeById(s.rig.root, s.selectedNodeId);
+    if (!target || target.type !== "group") return;
+    const parent = findParentOf(s.rig.root, s.selectedNodeId);
+    pushUndoSnapshot();
+    const nextRoot = ungroupNode(s.rig.root, s.selectedNodeId);
+    setRig({ ...s.rig, root: nextRoot });
+    setSelectedNodeId(target.children[0]?.id ?? parent?.id ?? s.rig.root.id);
+    setRigDirty(true);
+  }, [pushUndoSnapshot]);
+
+  const reparentSelectedNode = useCallback(
+    (newParentId: string, index?: number): { ok: boolean; reason?: string } => {
+      const s = stateRef.current;
+      if (!s.rig || !s.selectedNodeId || s.mode !== "rig") {
+        return { ok: false, reason: "Switch to Rig mode to reparent nodes." };
+      }
+      const res = reparentNode(s.rig.root, s.selectedNodeId, newParentId, index);
+      if (!res.ok) {
+        if (res.reason) showToast(res.reason);
+        return { ok: false, reason: res.reason };
+      }
+      pushUndoSnapshot();
+      setRig({ ...s.rig, root: res.root });
+      setRigDirty(true);
+      return { ok: true };
+    },
+    [pushUndoSnapshot, showToast],
+  );
+
+  const reparentNodeById = useCallback(
+    (
+      nodeId: string,
+      newParentId: string,
+      index?: number,
+    ): { ok: boolean; reason?: string } => {
+      const s = stateRef.current;
+      if (!s.rig || s.mode !== "rig") {
+        return { ok: false, reason: "Switch to Rig mode to reparent nodes." };
+      }
+      const res = reparentNode(s.rig.root, nodeId, newParentId, index);
+      if (!res.ok) {
+        if (res.reason) showToast(res.reason);
+        return { ok: false, reason: res.reason };
+      }
+      pushUndoSnapshot();
+      setRig({ ...s.rig, root: res.root });
+      setRigDirty(true);
+      return { ok: true };
+    },
+    [pushUndoSnapshot, showToast],
+  );
+
+  const reorderSelectedNode = useCallback(
+    (direction: "up" | "down" | number) => {
+      const s = stateRef.current;
+      if (!s.rig || !s.selectedNodeId || s.mode !== "rig") return;
+      const nextRoot = reorderNode(s.rig.root, s.selectedNodeId, direction);
+      if (nextRoot !== s.rig.root) {
+        pushUndoSnapshot();
+        setRig({ ...s.rig, root: nextRoot });
+        setRigDirty(true);
+      }
+    },
+    [pushUndoSnapshot],
+  );
+
+  // Timeline operations
+  const setCurrentTime = useCallback((t: number) => {
+    const duration = stateRef.current.activeAnimation?.duration ?? 1;
+    const clamped = Math.max(0, Math.min(duration, t));
+    setCurrentTimeState(clamped);
+  }, []);
+
+  const togglePlay = useCallback(() => {
+    if (stateRef.current.mode !== "animation" || !stateRef.current.activeAnimation) {
+      return;
+    }
+    setIsPlaying((playing) => {
+      if (!playing) {
+        const dur = stateRef.current.activeAnimation?.duration ?? 0;
+        if (dur > 0 && stateRef.current.currentTime >= dur - 0.001) {
+          setCurrentTimeState(0);
+        }
+      }
+      return !playing;
+    });
+  }, []);
+
+  const stopPlayback = useCallback(() => {
+    setIsPlaying(false);
+    setCurrentTimeState(0);
+  }, []);
+
+  const toggleLoop = useCallback(() => {
+    if (!stateRef.current.activeAnimation) return;
+    pushUndoSnapshot();
+    setActiveAnimation((prev) => (prev ? { ...prev, loop: !prev.loop } : prev));
+    setAnimDirty(true);
+  }, [pushUndoSnapshot]);
+
+  const setAnimationDuration = useCallback(
+    (duration: number) => {
+      if (!Number.isFinite(duration) || duration <= 0.05) return;
+      if (!stateRef.current.activeAnimation) return;
+      pushUndoSnapshot();
+      const rounded = roundNumber(duration, 3);
+      setActiveAnimation((prev) =>
+        prev ? { ...prev, duration: rounded } : prev,
+      );
+      setCurrentTimeState((t) => Math.min(t, rounded));
+      setAnimDirty(true);
+    },
+    [pushUndoSnapshot],
+  );
+
+  const setAnimationFps = useCallback(
+    (fps: number) => {
+      if (!Number.isFinite(fps) || fps < 1 || fps > 120) return;
+      if (!stateRef.current.activeAnimation) return;
+      pushUndoSnapshot();
+      setActiveAnimation((prev) =>
+        prev ? { ...prev, fps: Math.round(fps) } : prev,
+      );
+      setAnimDirty(true);
+    },
+    [pushUndoSnapshot],
+  );
+
+  const upsertKeyframe = useCallback(
+    (
+      nodeId: string,
+      property: TransformProperty,
+      time: number,
+      value: number,
+      easing?: EasingType,
+      options?: { recordUndo?: boolean },
+    ) => {
+      if (!stateRef.current.activeAnimation) return;
+      if (options?.recordUndo ?? true) {
+        pushUndoSnapshot();
+      }
+      const roundedT = roundTime(
+        Math.min(stateRef.current.activeAnimation.duration, Math.max(0, time)),
+      );
+      setActiveAnimation((prev) =>
+        prev
+          ? upsertTrackKeyframe(prev, nodeId, property, roundedT, value, easing)
+          : prev,
+      );
+      setSelectedKeyframe({ nodeId, property, time: roundedT });
+      setAnimDirty(true);
+    },
+    [pushUndoSnapshot],
+  );
+
+  const moveKeyframeTime = useCallback(
+    (
+      nodeId: string,
+      property: TransformProperty,
+      oldTime: number,
+      newTime: number,
+      options?: { recordUndo?: boolean },
+    ) => {
+      const anim = stateRef.current.activeAnimation;
+      if (!anim) return;
+      if (options?.recordUndo ?? true) {
+        pushUndoSnapshot();
+      }
+      const clampedNew = roundTime(Math.min(anim.duration, Math.max(0, newTime)));
+      setActiveAnimation((prev) => {
+        if (!prev) return prev;
+        const nextTracks = prev.tracks.map((tr) => {
+          if (tr.nodeId !== nodeId || tr.property !== property) return tr;
+          const idx = tr.keyframes.findIndex(
+            (kf) => Math.abs(kf.time - oldTime) <= TIME_EPSILON,
+          );
+          if (idx === -1) return tr;
+          const moved = { ...tr.keyframes[idx], time: clampedNew };
+          const filtered = tr.keyframes.filter(
+            (kf, i) =>
+              i !== idx && Math.abs(kf.time - clampedNew) > TIME_EPSILON,
+          );
+          const sorted = [...filtered, moved].sort((a, b) => a.time - b.time);
+          return { ...tr, keyframes: sorted };
+        });
+        return { ...prev, tracks: nextTracks };
+      });
+      setSelectedKeyframe({ nodeId, property, time: clampedNew });
+      setAnimDirty(true);
+    },
+    [pushUndoSnapshot],
+  );
+
+  const setKeyframeEasing = useCallback(
+    (
+      nodeId: string,
+      property: TransformProperty,
+      time: number,
+      easing: EasingType,
+    ) => {
+      if (!stateRef.current.activeAnimation) return;
+      pushUndoSnapshot();
+      setActiveAnimation((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          tracks: prev.tracks.map((tr) => {
+            if (tr.nodeId !== nodeId || tr.property !== property) return tr;
+            return {
+              ...tr,
+              keyframes: tr.keyframes.map((kf) =>
+                Math.abs(kf.time - time) <= TIME_EPSILON
+                  ? { ...kf, easing }
+                  : kf,
+              ),
+            };
+          }),
+        };
+      });
+      setAnimDirty(true);
+    },
+    [pushUndoSnapshot],
+  );
+
+  const setKeyframeValue = useCallback(
+    (
+      nodeId: string,
+      property: TransformProperty,
+      time: number,
+      value: number,
+    ) => {
+      if (!stateRef.current.activeAnimation) return;
+      pushUndoSnapshot();
+      const clampedVal =
+        property === "opacity"
+          ? Math.max(0, Math.min(1, roundNumber(value, 4)))
+          : roundNumber(value, 3);
+      setActiveAnimation((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          tracks: prev.tracks.map((tr) => {
+            if (tr.nodeId !== nodeId || tr.property !== property) return tr;
+            return {
+              ...tr,
+              keyframes: tr.keyframes.map((kf) =>
+                Math.abs(kf.time - time) <= TIME_EPSILON
+                  ? { ...kf, value: clampedVal }
+                  : kf,
+              ),
+            };
+          }),
+        };
+      });
+      setAnimDirty(true);
+    },
+    [pushUndoSnapshot],
+  );
+
+  const deleteKeyframe = useCallback(
+    (nodeId: string, property: TransformProperty, time: number) => {
+      if (!stateRef.current.activeAnimation) return;
+      pushUndoSnapshot();
+      setActiveAnimation((prev) => {
+        if (!prev) return prev;
+        const nextTracks = prev.tracks
+          .map((tr) => {
+            if (tr.nodeId !== nodeId || tr.property !== property) return tr;
+            return {
+              ...tr,
+              keyframes: tr.keyframes.filter(
+                (kf) => Math.abs(kf.time - time) > TIME_EPSILON,
+              ),
+            };
+          })
+          .filter((tr) => tr.keyframes.length > 0);
+        return { ...prev, tracks: nextTracks };
+      });
+      setSelectedKeyframe((curr) =>
+        curr &&
+        curr.nodeId === nodeId &&
+        curr.property === property &&
+        Math.abs(curr.time - time) <= TIME_EPSILON
+          ? null
+          : curr,
+      );
+      setAnimDirty(true);
+    },
+    [pushUndoSnapshot],
+  );
+
+  // Scene evaluation
+  const evaluation: EvaluationResult | null = useMemo(() => {
+    if (!rig) return null;
+    if (mode === "pose" && activePose) {
+      return evaluateScene(rig, { pose: activePose });
+    }
+    if (mode === "animation" && activeAnimation) {
+      return evaluateScene(rig, {
+        animation: activeAnimation,
+        time: currentTime,
+      });
+    }
+    return evaluateScene(rig);
+  }, [rig, mode, activePose, activeAnimation, currentTime]);
+
+  const addKeyframeForSelectedNode = useCallback(() => {
+    const s = stateRef.current;
+    if (
+      s.mode !== "animation" ||
+      !s.activeAnimation ||
+      !s.selectedNodeId ||
+      !evaluation
+    ) {
+      return;
+    }
+    const evalNode = evaluation.nodes.get(s.selectedNodeId);
+    if (!evalNode) return;
+    pushUndoSnapshot();
+    const t = roundTime(s.currentTime);
+    const existingProps = s.activeAnimation.tracks
+      .filter((tr) => tr.nodeId === s.selectedNodeId)
+      .map((tr) => tr.property);
+    const propsToKey: TransformProperty[] =
+      existingProps.length > 0 ? existingProps : ["rotation"];
+
+    setActiveAnimation((prev) => {
+      if (!prev) return prev;
+      let next = prev;
+      for (const prop of propsToKey) {
+        next = upsertTrackKeyframe(
+          next,
+          s.selectedNodeId!,
+          prop,
+          t,
+          evalNode.localTransform[prop],
+        );
+      }
+      return next;
+    });
+    setSelectedKeyframe({
+      nodeId: s.selectedNodeId,
+      property: propsToKey[0],
+      time: t,
+    });
+    setAnimDirty(true);
+    showToast(`Keyframed ${s.selectedNodeId} at ${t.toFixed(2)}s`);
+  }, [evaluation, pushUndoSnapshot, showToast]);
+
+  // Save only dirty file(s)
+  const saveActive = useCallback(async () => {
+    const s = stateRef.current;
+    const savedPaths: string[] = [];
+
+    try {
+      if (s.rigDirty && s.rig && s.rigPath) {
+        const content = serializeDocument(s.rig);
+        const res = await writeFile(s.rigPath, content);
+        lastSavedHashesRef.current.set(s.rigPath, res.hash);
+        setRigDirty(false);
+        savedPaths.push(s.rigPath);
+      }
+
+      if (s.poseDirty && s.activePose && s.activePosePath) {
+        const pruned = prunePoseDocument(s.activePose);
+        const content = serializeDocument(pruned);
+        const res = await writeFile(s.activePosePath, content);
+        lastSavedHashesRef.current.set(s.activePosePath, res.hash);
+        setActivePose(pruned);
+        setPoseDirty(false);
+        savedPaths.push(s.activePosePath);
+      }
+
+      if (s.animDirty && s.activeAnimation && s.activeAnimPath) {
+        const pruned = pruneAnimationDocument(s.activeAnimation);
+        const content = serializeDocument(pruned);
+        const res = await writeFile(s.activeAnimPath, content);
+        lastSavedHashesRef.current.set(s.activeAnimPath, res.hash);
+        setActiveAnimation(pruned);
+        setAnimDirty(false);
+        savedPaths.push(s.activeAnimPath);
+      }
+
+      if (savedPaths.length > 0) {
+        setConflict((curr) =>
+          curr && savedPaths.includes(curr.filePath) ? null : curr,
+        );
+        showToast(`Saved ${savedPaths.join(", ")}`);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showToast(`Save failed: ${msg}`);
+    }
+  }, [showToast]);
+
+  const reloadFromDisk = useCallback(async () => {
+    if (!conflict) return;
+    const target = conflict;
+    setConflict(null);
+    if (target.kind === "rig") {
+      await loadRigFile(target.filePath);
+    } else if (target.kind === "pose") {
+      await loadPoseFile(target.filePath, stateRef.current.rigPath);
+    } else {
+      await loadAnimationFile(target.filePath, stateRef.current.rigPath);
+    }
+    showToast(`Reloaded ${target.filePath} from disk`);
+  }, [conflict, loadAnimationFile, loadPoseFile, loadRigFile, showToast]);
+
+  const keepLocalEdits = useCallback(() => {
+    setConflict(null);
+  }, []);
+
+  const dismissWarning = useCallback((key: string) => {
+    setDismissedWarnings((prev) => {
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+  }, []);
+
+  const resetViewport = useCallback(() => {
+    setViewport({ panX: 0, panY: 0, zoom: 1 });
+  }, []);
+
+  const exportCurrentSvg = useCallback(() => {
+    const s = stateRef.current;
+    if (!s.rig) return;
+    const opts =
+      s.mode === "pose" && s.activePose
+        ? { pose: s.activePose }
+        : s.mode === "animation" && s.activeAnimation
+          ? { animation: s.activeAnimation, time: s.currentTime }
+          : undefined;
+    const svg = exportFrameToSvg(s.rig, opts);
+    const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const baseName = s.activeCharacterId ?? "character";
+    const suffix =
+      s.mode === "pose" && s.activePose
+        ? slugifyFileName(s.activePose.name, "pose")
+        : s.mode === "animation" && s.activeAnimation
+          ? `${slugifyFileName(s.activeAnimation.name, "anim")}-${s.currentTime.toFixed(2)}s`
+          : "rest";
+    a.href = url;
+    a.download = `${baseName}-${suffix}.svg`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast(`Exported ${a.download}`);
+  }, [showToast]);
+
+  const warnings: EvaluationWarning[] = useMemo(() => {
+    if (!evaluation) return [];
+    return evaluation.warnings.filter(
+      (w) => !dismissedWarnings.has(`${w.source}:${w.nodeId}`),
+    );
+  }, [evaluation, dismissedWarnings]);
+
+  const dirtyFiles = useMemo(() => {
+    const files: string[] = [];
+    if (rigDirty && rigPath) files.push(rigPath);
+    if (poseDirty && activePosePath) files.push(activePosePath);
+    if (animDirty && activeAnimPath) files.push(activeAnimPath);
+    return files;
+  }, [rigDirty, rigPath, poseDirty, activePosePath, animDirty, activeAnimPath]);
+
+  const isDirty = dirtyFiles.length > 0;
+
+  return {
+    // Character discovery
+    characters,
+    activeCharacterId,
+    activeCharacter,
+    loading,
+    loadError,
+    selectCharacter,
+
+    // Mode & tool
+    mode,
+    setMode,
+    tool,
+    setTool,
+    showAllPivots,
+    toggleShowAllPivots,
+
+    // Documents & dirty flags
+    rigPath,
+    rig,
+    rigDirty,
+    activePosePath,
+    activePose,
+    poseDirty,
+    activeAnimPath,
+    activeAnimation,
+    animDirty,
+    isDirty,
+    dirtyFiles,
+
+    // Pose & animation selection / creation
+    selectPose,
+    selectAnimation,
+    createPose,
+    createAnimation,
+
+    // Selection & evaluation
+    selectedNodeId,
+    setSelectedNodeId,
+    selectedKeyframe,
+    setSelectedKeyframe,
+    evaluation,
+
+    // Viewport
+    viewport,
+    setViewport,
+    resetViewport,
+
+    // Timeline playback
+    currentTime,
+    setCurrentTime,
+    isPlaying,
+    setIsPlaying,
+    togglePlay,
+    stopPlayback,
+    toggleLoop,
+    setAnimationDuration,
+    setAnimationFps,
+
+    // Mutations
+    pushUndoSnapshot,
+    updateNodeTransform,
+    toggleVisibility,
+    renameNode,
+    updateStyle,
+    movePivot,
+    groupSelectedNode,
+    ungroupSelectedNode,
+    reparentSelectedNode,
+    reparentNodeById,
+    reorderSelectedNode,
+    upsertKeyframe,
+    addKeyframeForSelectedNode,
+    moveKeyframeTime,
+    setKeyframeEasing,
+    setKeyframeValue,
+    deleteKeyframe,
+
+    // History & persistence
+    canUndo: undoStack.length > 0,
+    canRedo: redoStack.length > 0,
+    undo,
+    redo,
+    saveActive,
+    exportCurrentSvg,
+
+    // Banners & diagnostics
+    validationError,
+    brokenRigError,
+    conflict,
+    reloadFromDisk,
+    keepLocalEdits,
+    warnings,
+    dismissWarning,
+    toastMessage,
+  };
+}
+
+export type StudioStore = ReturnType<typeof useStudioStore>;

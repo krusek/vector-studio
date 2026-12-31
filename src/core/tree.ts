@@ -1,0 +1,453 @@
+import {
+  IDENTITY_MATRIX,
+  compensatePivotMove,
+  composeLocalMatrix,
+  decomposeMatrixForPivot,
+  invertMatrix,
+  multiplyMatrices,
+} from "./math";
+import {
+  DEFAULT_TRANSFORM,
+  type GroupNode,
+  type Matrix2D,
+  type Point2D,
+  type RigNode,
+} from "./types";
+
+export function findNodeById(root: RigNode, id: string): RigNode | null {
+  if (root.id === id) {
+    return root;
+  }
+  if (root.type === "group") {
+    for (const child of root.children) {
+      const found = findNodeById(child, id);
+      if (found) {
+        return found;
+      }
+    }
+  }
+  return null;
+}
+
+export const findNode = findNodeById;
+
+export function findParentOf(root: GroupNode, id: string): GroupNode | null {
+  if (root.id === id) {
+    return null;
+  }
+  for (const child of root.children) {
+    if (child.id === id) {
+      return root;
+    }
+    if (child.type === "group") {
+      const found = findParentOf(child, id);
+      if (found) {
+        return found;
+      }
+    }
+  }
+  return null;
+}
+
+export const findParent = findParentOf;
+
+/**
+ * Returns true if `candidateId` is strictly a descendant of `ancestorId`.
+ */
+export function isDescendant(
+  root: RigNode,
+  ancestorId: string,
+  candidateId: string,
+): boolean {
+  if (ancestorId === candidateId) {
+    return false;
+  }
+  const ancestor = findNodeById(root, ancestorId);
+  if (!ancestor || ancestor.type !== "group") {
+    return false;
+  }
+  return findNodeById(ancestor, candidateId) !== null;
+}
+
+export function collectNodeIds(root: RigNode): Set<string> {
+  const ids = new Set<string>();
+  const walk = (node: RigNode) => {
+    ids.add(node.id);
+    if (node.type === "group") {
+      for (const child of node.children) {
+        walk(child);
+      }
+    }
+  };
+  walk(root);
+  return ids;
+}
+
+export function generateUniqueId(root: RigNode, baseName: string): string {
+  const existing = collectNodeIds(root);
+  const slug =
+    baseName
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_]+/g, "_")
+      .replace(/^_+|_+$/g, "") || "node";
+
+  if (!existing.has(slug)) {
+    return slug;
+  }
+  let counter = 2;
+  while (existing.has(`${slug}_${counter}`)) {
+    counter += 1;
+  }
+  return `${slug}_${counter}`;
+}
+
+export function updateNode(
+  root: GroupNode,
+  id: string,
+  updater: (node: RigNode) => RigNode,
+): GroupNode {
+  const visit = (node: RigNode): RigNode => {
+    if (node.id === id) {
+      return updater(node);
+    }
+    if (node.type === "group") {
+      let changed = false;
+      const nextChildren = node.children.map((child) => {
+        const updated = visit(child);
+        if (updated !== child) {
+          changed = true;
+        }
+        return updated;
+      });
+      return changed ? { ...node, children: nextChildren } : node;
+    }
+    return node;
+  };
+
+  const result = visit(root);
+  return result.type === "group" ? result : root;
+}
+
+export function deleteNode(root: GroupNode, id: string): GroupNode {
+  if (root.id === id) {
+    return root;
+  }
+  const visit = (group: GroupNode): GroupNode => {
+    let changed = false;
+    const nextChildren: RigNode[] = [];
+    for (const child of group.children) {
+      if (child.id === id) {
+        changed = true;
+        continue;
+      }
+      if (child.type === "group") {
+        const updated = visit(child);
+        if (updated !== child) {
+          changed = true;
+        }
+        nextChildren.push(updated);
+      } else {
+        nextChildren.push(child);
+      }
+    }
+    return changed ? { ...group, children: nextChildren } : group;
+  };
+  return visit(root);
+}
+
+/**
+ * Moves a node's pivot to `newPivot` while adjusting `transform.x` and `transform.y`
+ * so the node's rendered geometry does not shift.
+ */
+export function moveNodePivot(
+  root: GroupNode,
+  id: string,
+  newPivot: Point2D,
+): GroupNode {
+  return updateNode(root, id, (node) => ({
+    ...node,
+    pivot: { x: newPivot.x, y: newPivot.y },
+    transform: compensatePivotMove(node.transform, node.pivot, newPivot),
+  }));
+}
+
+function computeWorldMatrixMap(root: GroupNode): Map<string, Matrix2D> {
+  const map = new Map<string, Matrix2D>();
+  const walk = (node: RigNode, parentWorld: Matrix2D) => {
+    const local = composeLocalMatrix(node.transform, node.pivot);
+    const world = multiplyMatrices(parentWorld, local);
+    map.set(node.id, world);
+    if (node.type === "group") {
+      for (const child of node.children) {
+        walk(child, world);
+      }
+    }
+  };
+  walk(root, IDENTITY_MATRIX);
+  return map;
+}
+
+export interface GroupNodesOptions {
+  id?: string;
+  name?: string;
+}
+
+export interface GroupNodesResult {
+  root: GroupNode;
+  groupId: string | null;
+}
+
+/**
+ * Groups the specified sibling nodes (under the first valid node's parent) into a new GroupNode
+ * inserted at the earliest selected child's draw-order index.
+ */
+export function groupNodes(
+  root: GroupNode,
+  nodeIds: string[],
+  options?: GroupNodesOptions,
+): GroupNodesResult {
+  const uniqueIds = Array.from(new Set(nodeIds)).filter((id) => id !== root.id);
+  if (uniqueIds.length === 0) {
+    return { root, groupId: null };
+  }
+
+  const firstParent = findParentOf(root, uniqueIds[0]);
+  if (!firstParent) {
+    return { root, groupId: null };
+  }
+
+  const idSet = new Set(uniqueIds);
+  const siblingsToGroup: RigNode[] = [];
+  let insertIndex = -1;
+
+  firstParent.children.forEach((child, idx) => {
+    if (idSet.has(child.id)) {
+      if (insertIndex === -1) {
+        insertIndex = idx;
+      }
+      siblingsToGroup.push(child);
+    }
+  });
+
+  if (siblingsToGroup.length === 0) {
+    return { root, groupId: null };
+  }
+
+  const avgPivot: Point2D = {
+    x:
+      siblingsToGroup.reduce((sum, n) => sum + n.pivot.x, 0) /
+      siblingsToGroup.length,
+    y:
+      siblingsToGroup.reduce((sum, n) => sum + n.pivot.y, 0) /
+      siblingsToGroup.length,
+  };
+
+  const groupName = options?.name?.trim() || "Group";
+  const groupId =
+    options?.id && !collectNodeIds(root).has(options.id)
+      ? options.id
+      : generateUniqueId(root, options?.id ?? groupName);
+
+  const newGroup: GroupNode = {
+    id: groupId,
+    name: groupName,
+    type: "group",
+    visible: true,
+    pivot: {
+      x: Number(avgPivot.x.toFixed(4)),
+      y: Number(avgPivot.y.toFixed(4)),
+    },
+    transform: { ...DEFAULT_TRANSFORM },
+    children: siblingsToGroup,
+  };
+
+  const nextRoot = updateNode(root, firstParent.id, (parentNode) => {
+    if (parentNode.type !== "group") {
+      return parentNode;
+    }
+    const groupedSet = new Set(siblingsToGroup.map((n) => n.id));
+    const remaining: RigNode[] = [];
+    parentNode.children.forEach((child, idx) => {
+      if (idx === insertIndex) {
+        remaining.push(newGroup);
+      }
+      if (!groupedSet.has(child.id)) {
+        remaining.push(child);
+      }
+    });
+    return { ...parentNode, children: remaining };
+  });
+
+  return { root: nextRoot, groupId };
+}
+
+/**
+ * Ungroups `groupId` by splicing its children into its parent at the group's index.
+ * Preserves each child's composed transform when the group had non-identity transforms.
+ */
+export function ungroupNode(root: GroupNode, groupId: string): GroupNode {
+  if (root.id === groupId) {
+    return root;
+  }
+  const target = findNodeById(root, groupId);
+  if (!target || target.type !== "group") {
+    return root;
+  }
+  const parent = findParentOf(root, groupId);
+  if (!parent) {
+    return root;
+  }
+
+  const groupLocal = composeLocalMatrix(target.transform, target.pivot);
+  const promotedChildren: RigNode[] = target.children.map((child) => {
+    const childLocal = composeLocalMatrix(child.transform, child.pivot);
+    const combined = multiplyMatrices(groupLocal, childLocal);
+    const nextTransform = decomposeMatrixForPivot(
+      combined,
+      child.pivot,
+      Number((target.transform.opacity * child.transform.opacity).toFixed(6)),
+    );
+    return {
+      ...child,
+      transform: nextTransform,
+    };
+  });
+
+  return updateNode(root, parent.id, (parentNode) => {
+    if (parentNode.type !== "group") {
+      return parentNode;
+    }
+    const nextChildren: RigNode[] = [];
+    for (const child of parentNode.children) {
+      if (child.id === groupId) {
+        nextChildren.push(...promotedChildren);
+      } else {
+        nextChildren.push(child);
+      }
+    }
+    return { ...parentNode, children: nextChildren };
+  });
+}
+
+export interface ReparentResult {
+  root: GroupNode;
+  ok: boolean;
+  reason?: string;
+}
+
+/**
+ * Moves `nodeId` to become a child of `newParentId` (at optional `index`).
+ * Rejects cycles (moving a node into itself or any of its descendants) and root moves.
+ * Preserves the node's world-space transform after reparenting.
+ */
+export function reparentNode(
+  root: GroupNode,
+  nodeId: string,
+  newParentId: string,
+  index?: number,
+): ReparentResult {
+  if (nodeId === root.id) {
+    return { root, ok: false, reason: "Cannot reparent the root group." };
+  }
+  if (nodeId === newParentId) {
+    return { root, ok: false, reason: "Cannot reparent a node onto itself." };
+  }
+  const node = findNodeById(root, nodeId);
+  if (!node) {
+    return { root, ok: false, reason: `Node "${nodeId}" not found.` };
+  }
+  const newParent = findNodeById(root, newParentId);
+  if (!newParent || newParent.type !== "group") {
+    return {
+      root,
+      ok: false,
+      reason: `Target parent "${newParentId}" is not a group.`,
+    };
+  }
+  if (isDescendant(root, nodeId, newParentId)) {
+    return {
+      root,
+      ok: false,
+      reason: `Cannot move "${nodeId}" into its own descendant "${newParentId}".`,
+    };
+  }
+
+  const worldMatrices = computeWorldMatrixMap(root);
+  const nodeWorld = worldMatrices.get(nodeId) ?? IDENTITY_MATRIX;
+  const newParentWorld = worldMatrices.get(newParentId) ?? IDENTITY_MATRIX;
+  const invNewParentWorld = invertMatrix(newParentWorld);
+
+  let updatedNode: RigNode = node;
+  if (invNewParentWorld) {
+    const newLocalMatrix = multiplyMatrices(invNewParentWorld, nodeWorld);
+    updatedNode = {
+      ...node,
+      transform: decomposeMatrixForPivot(
+        newLocalMatrix,
+        node.pivot,
+        node.transform.opacity,
+      ),
+    };
+  }
+
+  const withoutNode = deleteNode(root, nodeId);
+  const insertedRoot = updateNode(withoutNode, newParentId, (parentNode) => {
+    if (parentNode.type !== "group") {
+      return parentNode;
+    }
+    const nextChildren = [...parentNode.children];
+    const insertAt =
+      index === undefined
+        ? nextChildren.length
+        : Math.max(0, Math.min(index, nextChildren.length));
+    nextChildren.splice(insertAt, 0, updatedNode);
+    return { ...parentNode, children: nextChildren };
+  });
+
+  return { root: insertedRoot, ok: true };
+}
+
+/**
+ * Reorders `nodeId` within its parent's `children` array.
+ * - `"up"`: move one step earlier (behind in draw order / higher in tree list)
+ * - `"down"`: move one step later (in front in draw order / lower in tree list)
+ * - `number`: move directly to that target index (clamped to valid range)
+ */
+export function reorderNode(
+  root: GroupNode,
+  nodeId: string,
+  target: "up" | "down" | number,
+): GroupNode {
+  const parent = findParentOf(root, nodeId);
+  if (!parent) {
+    return root;
+  }
+  const currentIndex = parent.children.findIndex((c) => c.id === nodeId);
+  if (currentIndex === -1) {
+    return root;
+  }
+
+  let nextIndex: number;
+  if (target === "up") {
+    nextIndex = Math.max(0, currentIndex - 1);
+  } else if (target === "down") {
+    nextIndex = Math.min(parent.children.length - 1, currentIndex + 1);
+  } else {
+    nextIndex = Math.max(0, Math.min(parent.children.length - 1, target));
+  }
+
+  if (nextIndex === currentIndex) {
+    return root;
+  }
+
+  return updateNode(root, parent.id, (parentNode) => {
+    if (parentNode.type !== "group") {
+      return parentNode;
+    }
+    const nextChildren = [...parentNode.children];
+    const [moved] = nextChildren.splice(currentIndex, 1);
+    nextChildren.splice(nextIndex, 0, moved);
+    return { ...parentNode, children: nextChildren };
+  });
+}

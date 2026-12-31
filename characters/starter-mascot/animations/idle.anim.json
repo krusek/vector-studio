@@ -1,0 +1,65 @@
+{
+  "schemaVersion": "1.0",
+  "type": "animation",
+  "name": "Gentle Idle",
+  "rig": "../rig.vstudio.json",
+  "duration": 2.4,
+  "fps": 24,
+  "loop": true,
+  "tracks": [
+    {
+      "nodeId": "torso",
+      "property": "y",
+      "keyframes": [
+        { "time": 0, "value": 0, "easing": "easeInOut" },
+        { "time": 1.2, "value": -4, "easing": "easeInOut" },
+        { "time": 2.4, "value": 0, "easing": "easeInOut" }
+      ]
+    },
+    {
+      "nodeId": "head",
+      "property": "y",
+      "keyframes": [
+        { "time": 0, "value": 0, "easing": "easeInOut" },
+        { "time": 1.2, "value": -4.5, "easing": "easeInOut" },
+        { "time": 2.4, "value": 0, "easing": "easeInOut" }
+      ]
+    },
+    {
+      "nodeId": "head",
+      "property": "rotation",
+      "keyframes": [
+        { "time": 0, "value": -2, "easing": "easeInOut" },
+        { "time": 1.2, "value": 2, "easing": "easeInOut" },
+        { "time": 2.4, "value": -2, "easing": "easeInOut" }
+      ]
+    },
+    {
+      "nodeId": "antenna",
+      "property": "rotation",
+      "keyframes": [
+        { "time": 0, "value": -6, "easing": "easeInOut" },
+        { "time": 1.2, "value": 6, "easing": "easeInOut" },
+        { "time": 2.4, "value": -6, "easing": "easeInOut" }
+      ]
+    },
+    {
+      "nodeId": "left_upper_arm",
+      "property": "rotation",
+      "keyframes": [
+        { "time": 0, "value": 3, "easing": "easeInOut" },
+        { "time": 1.2, "value": 8, "easing": "easeInOut" },
+        { "time": 2.4, "value": 3, "easing": "easeInOut" }
+      ]
+    },
+    {
+      "nodeId": "right_upper_arm",
+      "property": "rotation",
+      "keyframes": [
+        { "time": 0, "value": -3, "easing": "easeInOut" },
+        { "time": 1.2, "value": -8, "easing": "easeInOut" },
+        { "time": 2.4, "value": -3, "easing": "easeInOut" }
+      ]
+    }
+  ]
+}

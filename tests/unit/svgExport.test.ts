@@ -1,0 +1,246 @@
+import fs from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { evaluateScene } from "../../src/core/evaluate";
+import {
+  parseAnimationJson,
+  parsePoseJson,
+  parseRigJson,
+} from "../../src/core/schema";
+import { exportFrameToSvg } from "../../src/core/svgExport";
+import {
+  DEFAULT_TRANSFORM,
+  type AnimationDocument,
+  type PoseDocument,
+  type RigDocument,
+} from "../../src/core/types";
+
+function makeFullRig(): RigDocument {
+  return {
+    schemaVersion: "1.0",
+    type: "rig",
+    name: "SVG Export Test",
+    canvas: { width: 500, height: 400, background: "#0f172a" },
+    root: {
+      id: "root",
+      name: "Root",
+      type: "group",
+      visible: true,
+      pivot: { x: 250, y: 200 },
+      transform: { ...DEFAULT_TRANSFORM },
+      children: [
+        {
+          id: "arm",
+          name: "Arm",
+          type: "group",
+          visible: true,
+          pivot: { x: 100, y: 100 },
+          transform: { ...DEFAULT_TRANSFORM, opacity: 0.75 },
+          children: [
+            {
+              id: "p1",
+              name: "Path",
+              type: "shape",
+              visible: true,
+              pivot: { x: 0, y: 0 },
+              transform: { ...DEFAULT_TRANSFORM },
+              geometry: { kind: "path", d: "M 10 10 L 50 50" },
+              style: { fill: "none", stroke: "#38bdf8", strokeWidth: 4, strokeLinecap: "round", strokeLinejoin: "round" },
+            },
+            {
+              id: "r1",
+              name: "Rect",
+              type: "shape",
+              visible: true,
+              pivot: { x: 0, y: 0 },
+              transform: { ...DEFAULT_TRANSFORM },
+              geometry: { kind: "rect", x: 10, y: 20, width: 30, height: 40, rx: 5 },
+              style: { fill: "#f472b6", stroke: "none", strokeWidth: 0 },
+            },
+            {
+              id: "c1",
+              name: "Circle",
+              type: "shape",
+              visible: true,
+              pivot: { x: 0, y: 0 },
+              transform: { ...DEFAULT_TRANSFORM },
+              geometry: { kind: "circle", cx: 50, cy: 50, r: 15 },
+              style: { fill: "#34d399", stroke: "none", strokeWidth: 0 },
+            },
+            {
+              id: "e1",
+              name: "Ellipse",
+              type: "shape",
+              visible: true,
+              pivot: { x: 0, y: 0 },
+              transform: { ...DEFAULT_TRANSFORM },
+              geometry: { kind: "ellipse", cx: 60, cy: 60, rx: 20, ry: 10 },
+              style: { fill: "#fbbf24", stroke: "none", strokeWidth: 0 },
+            },
+            {
+              id: "poly1",
+              name: "Polygon",
+              type: "shape",
+              visible: true,
+              pivot: { x: 0, y: 0 },
+              transform: { ...DEFAULT_TRANSFORM },
+              geometry: { kind: "polygon", points: "0,0 10,0 5,10" },
+              style: { fill: "#a78bfa", stroke: "#000", strokeWidth: 1 },
+            },
+            {
+              id: "l1",
+              name: "Line",
+              type: "shape",
+              visible: true,
+              pivot: { x: 0, y: 0 },
+              transform: { ...DEFAULT_TRANSFORM },
+              geometry: { kind: "line", x1: 1, y1: 2, x2: 3, y2: 4 },
+              style: { fill: "none", stroke: "#fff", strokeWidth: 2 },
+            },
+          ],
+        },
+        {
+          id: "hidden_shape",
+          name: "Hidden",
+          type: "shape",
+          visible: false,
+          pivot: { x: 0, y: 0 },
+          transform: { ...DEFAULT_TRANSFORM },
+          geometry: { kind: "circle", cx: 200, cy: 200, r: 50 },
+          style: { fill: "#ff0000", stroke: "none", strokeWidth: 0 },
+        },
+      ],
+    },
+  };
+}
+
+describe("standalone SVG export", () => {
+  it("exports valid standalone SVG with viewBox, background, opacity, all 6 primitives, and omits hidden nodes", () => {
+    const svg = exportFrameToSvg(makeFullRig());
+
+    expect(svg).toContain('xmlns="http://www.w3.org/2000/svg"');
+    expect(svg).toContain('viewBox="0 0 500 400"');
+    expect(svg).toContain('<rect width="500" height="400" fill="#0f172a" />');
+    expect(svg).toContain('id="arm"');
+    expect(svg).toContain('opacity="0.75"');
+    expect(svg).toContain("<path ");
+    expect(svg).toContain("<rect id=\"r1\"");
+    expect(svg).toContain("<circle ");
+    expect(svg).toContain("<ellipse ");
+    expect(svg).toContain("<polygon ");
+    expect(svg).toContain("<line ");
+    expect(svg).not.toContain('id="hidden_shape"');
+    expect(svg.trim().endsWith("</svg>")).toBe(true);
+  });
+
+  it("applies pose and animation transforms at a given timestamp in exported SVG", () => {
+    const rig = makeFullRig();
+    const restSvg = exportFrameToSvg(rig);
+
+    const pose: PoseDocument = {
+      schemaVersion: "1.0",
+      type: "pose",
+      name: "Rotated",
+      rig: "../rig.vstudio.json",
+      nodes: { arm: { rotation: 90 } },
+    };
+    const poseSvg = exportFrameToSvg(rig, { pose });
+    expect(poseSvg).not.toBe(restSvg);
+    // 90 deg rotation around (100, 100) => matrix(0 1 -1 0 200 0)
+    expect(poseSvg).toContain('id="arm" transform="matrix(0 1 -1 0 200 0)"');
+
+    const animation: AnimationDocument = {
+      schemaVersion: "1.0",
+      type: "animation",
+      name: "Move",
+      rig: "../rig.vstudio.json",
+      duration: 1,
+      fps: 24,
+      loop: false,
+      tracks: [
+        {
+          nodeId: "arm",
+          property: "x",
+          keyframes: [
+            { time: 0, value: 0 },
+            { time: 1, value: 40 },
+          ],
+        },
+      ],
+    };
+    const animSvg = exportFrameToSvg(rig, { animation, time: 0.5 });
+    expect(animSvg).toContain('id="arm" transform="matrix(1 0 0 1 20 0)"');
+  });
+});
+
+describe("bundled starter-mascot (Pip the Bot)", () => {
+  const mascotDir = path.resolve(process.cwd(), "characters/starter-mascot");
+
+  it("validates rig, pose, and both animations with zero orphaned-node warnings and exports valid SVG", () => {
+    const rigRaw = fs.readFileSync(path.join(mascotDir, "rig.vstudio.json"), "utf8");
+    const poseRaw = fs.readFileSync(
+      path.join(mascotDir, "poses/wave-high.pose.json"),
+      "utf8",
+    );
+    const waveRaw = fs.readFileSync(
+      path.join(mascotDir, "animations/wave.anim.json"),
+      "utf8",
+    );
+    const idleRaw = fs.readFileSync(
+      path.join(mascotDir, "animations/idle.anim.json"),
+      "utf8",
+    );
+
+    const rigResult = parseRigJson(rigRaw);
+    expect(rigResult.ok).toBe(true);
+    if (!rigResult.ok) return;
+
+    const poseResult = parsePoseJson(poseRaw);
+    expect(poseResult.ok).toBe(true);
+    if (!poseResult.ok) return;
+
+    const waveResult = parseAnimationJson(waveRaw);
+    expect(waveResult.ok).toBe(true);
+    if (!waveResult.ok) return;
+
+    const idleResult = parseAnimationJson(idleRaw);
+    expect(idleResult.ok).toBe(true);
+    if (!idleResult.ok) return;
+
+    expect(rigResult.data.name).toBe("Pip the Bot");
+    expect(rigResult.data.canvas).toEqual({
+      width: 500,
+      height: 500,
+      background: "#0f172a",
+    });
+
+    // Zero orphaned-node warnings across pose, wave, and idle
+    expect(evaluateScene(rigResult.data, { pose: poseResult.data }).warnings).toEqual([]);
+    expect(
+      evaluateScene(rigResult.data, { animation: waveResult.data, time: 0.75 }).warnings,
+    ).toEqual([]);
+    expect(
+      evaluateScene(rigResult.data, { animation: idleResult.data, time: 1.2 }).warnings,
+    ).toEqual([]);
+
+    // Valid standalone SVG exports for rest, pose, and mid-wave frame
+    const restSvg = exportFrameToSvg(rigResult.data);
+    const poseSvg = exportFrameToSvg(rigResult.data, { pose: poseResult.data });
+    const midWaveSvg = exportFrameToSvg(rigResult.data, {
+      animation: waveResult.data,
+      time: 0.75,
+    });
+
+    for (const svg of [restSvg, poseSvg, midWaveSvg]) {
+      expect(svg).toContain('xmlns="http://www.w3.org/2000/svg"');
+      expect(svg).toContain('viewBox="0 0 500 500"');
+      expect(svg).toContain('id="head"');
+      expect(svg).toContain('id="antenna"');
+      expect(svg).toContain('id="right_upper_arm"');
+      expect(svg.trim().endsWith("</svg>")).toBe(true);
+    }
+
+    expect(poseSvg).not.toBe(restSvg);
+    expect(midWaveSvg).not.toBe(restSvg);
+  });
+});

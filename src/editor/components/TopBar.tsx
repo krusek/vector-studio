@@ -1,0 +1,304 @@
+import { useState, type FormEvent } from "react";
+import {
+  Clapperboard,
+  Download,
+  Layers,
+  Plus,
+  Redo2,
+  Save,
+  Sparkles,
+  Undo2,
+  User,
+} from "lucide-react";
+import type { CharacterSummary } from "../api";
+import type { EditorMode } from "../state/useStudioStore";
+
+export interface TopBarProps {
+  characters: CharacterSummary[];
+  activeCharacterId: string | null;
+  activeCharacter: CharacterSummary | null;
+  mode: EditorMode;
+  activePosePath: string | null;
+  activeAnimPath: string | null;
+  isDirty: boolean;
+  dirtyFiles: string[];
+  canUndo: boolean;
+  canRedo: boolean;
+  onSelectCharacter: (id: string) => void;
+  onSetMode: (mode: EditorMode) => void;
+  onSelectPose: (path: string) => void;
+  onSelectAnimation: (path: string) => void;
+  onCreatePose: (name: string) => Promise<boolean>;
+  onCreateAnimation: (name: string) => Promise<boolean>;
+  onUndo: () => void;
+  onRedo: () => void;
+  onSave: () => void;
+  onExportSvg: () => void;
+}
+
+function fileBasename(p: string): string {
+  const parts = p.split("/");
+  return parts[parts.length - 1] ?? p;
+}
+
+export function TopBar({
+  characters,
+  activeCharacterId,
+  activeCharacter,
+  mode,
+  activePosePath,
+  activeAnimPath,
+  isDirty,
+  dirtyFiles,
+  canUndo,
+  canRedo,
+  onSelectCharacter,
+  onSetMode,
+  onSelectPose,
+  onSelectAnimation,
+  onCreatePose,
+  onCreateAnimation,
+  onUndo,
+  onRedo,
+  onSave,
+  onExportSvg,
+}: TopBarProps) {
+  const [creatingKind, setCreatingKind] = useState<"pose" | "animation" | null>(
+    null,
+  );
+  const [newFileName, setNewFileName] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleOpenCreate = (kind: "pose" | "animation") => {
+    setCreatingKind(kind);
+    setNewFileName("");
+  };
+
+  const handleCreateSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!creatingKind || !newFileName.trim() || submitting) return;
+    setSubmitting(true);
+    const ok =
+      creatingKind === "pose"
+        ? await onCreatePose(newFileName.trim())
+        : await onCreateAnimation(newFileName.trim());
+    setSubmitting(false);
+    if (ok) {
+      setCreatingKind(null);
+      setNewFileName("");
+    }
+  };
+
+  const dirtySummary =
+    dirtyFiles.length > 0 ? dirtyFiles.map(fileBasename).join(", ") : "";
+
+  return (
+    <header className="studio-topbar">
+      <div className="topbar-section topbar-section--left">
+        <div className="studio-brand" title="Vector Studio — Rig & Keyframe Editor">
+          <span className="studio-brand__mark">
+            <Sparkles size={14} />
+          </span>
+          <span className="studio-brand__text">Vector Studio</span>
+        </div>
+
+        <div className="topbar-divider" />
+
+        <label className="topbar-field" title="Active Character">
+          <User size={13} className="topbar-field__icon" />
+          <select
+            className="studio-select"
+            value={activeCharacterId ?? ""}
+            onChange={(e) => onSelectCharacter(e.target.value)}
+            aria-label="Character"
+          >
+            {characters.map((ch) => (
+              <option key={ch.id} value={ch.id}>
+                {ch.name} ({ch.id})
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      <div className="topbar-section topbar-section--center">
+        <div className="mode-tabs" role="tablist" aria-label="Editor Mode">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "rig"}
+            className={`mode-tab mode-tab--rig ${mode === "rig" ? "is-active" : ""}`}
+            onClick={() => onSetMode("rig")}
+          >
+            <Layers size={13} />
+            <span>Rig</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "pose"}
+            className={`mode-tab mode-tab--pose ${mode === "pose" ? "is-active" : ""}`}
+            onClick={() => onSetMode("pose")}
+          >
+            <User size={13} />
+            <span>Pose</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "animation"}
+            className={`mode-tab mode-tab--anim ${mode === "animation" ? "is-active" : ""}`}
+            onClick={() => onSetMode("animation")}
+          >
+            <Clapperboard size={13} />
+            <span>Animation</span>
+          </button>
+        </div>
+
+        {mode === "pose" && activeCharacter && (
+          <div className="topbar-doc-picker">
+            <select
+              className="studio-select studio-select--compact"
+              value={activePosePath ?? ""}
+              onChange={(e) => {
+                if (e.target.value) onSelectPose(e.target.value);
+              }}
+              aria-label="Active Pose"
+            >
+              {activeCharacter.poses.length === 0 ? (
+                <option value="">No poses yet</option>
+              ) : (
+                activeCharacter.poses.map((p) => (
+                  <option key={p} value={p}>
+                    {fileBasename(p)}
+                  </option>
+                ))
+              )}
+            </select>
+            <button
+              type="button"
+              className="btn btn--sm btn--subtle"
+              onClick={() => handleOpenCreate("pose")}
+              title="Create new pose file"
+            >
+              <Plus size={13} />
+              <span>New</span>
+            </button>
+          </div>
+        )}
+
+        {mode === "animation" && activeCharacter && (
+          <div className="topbar-doc-picker">
+            <select
+              className="studio-select studio-select--compact"
+              value={activeAnimPath ?? ""}
+              onChange={(e) => {
+                if (e.target.value) onSelectAnimation(e.target.value);
+              }}
+              aria-label="Active Animation"
+            >
+              {activeCharacter.animations.length === 0 ? (
+                <option value="">No animations yet</option>
+              ) : (
+                activeCharacter.animations.map((a) => (
+                  <option key={a} value={a}>
+                    {fileBasename(a)}
+                  </option>
+                ))
+              )}
+            </select>
+            <button
+              type="button"
+              className="btn btn--sm btn--subtle"
+              onClick={() => handleOpenCreate("animation")}
+              title="Create new animation file"
+            >
+              <Plus size={13} />
+              <span>New</span>
+            </button>
+          </div>
+        )}
+
+        {creatingKind && (
+          <form className="topbar-create-popover" onSubmit={handleCreateSubmit}>
+            <input
+              type="text"
+              className="studio-input studio-input--compact"
+              placeholder={
+                creatingKind === "pose" ? "Pose name..." : "Animation name..."
+              }
+              value={newFileName}
+              onChange={(e) => setNewFileName(e.target.value)}
+              autoFocus
+            />
+            <button
+              type="submit"
+              className="btn btn--sm btn--primary"
+              disabled={!newFileName.trim() || submitting}
+            >
+              Create
+            </button>
+            <button
+              type="button"
+              className="btn btn--sm btn--ghost"
+              onClick={() => setCreatingKind(null)}
+            >
+              Cancel
+            </button>
+          </form>
+        )}
+      </div>
+
+      <div className="topbar-section topbar-section--right">
+        <div className="topbar-btn-group">
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onUndo}
+            disabled={!canUndo}
+            title="Undo (Ctrl/Cmd+Z)"
+            aria-label="Undo"
+          >
+            <Undo2 size={15} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onRedo}
+            disabled={!canRedo}
+            title="Redo (Ctrl/Cmd+Shift+Z)"
+            aria-label="Redo"
+          >
+            <Redo2 size={15} />
+          </button>
+        </div>
+
+        <button
+          type="button"
+          className={`btn btn--sm ${isDirty ? "btn--save-dirty" : "btn--subtle"}`}
+          onClick={onSave}
+          disabled={!isDirty}
+          title={
+            isDirty
+              ? `Save unsaved changes: ${dirtySummary} (Ctrl/Cmd+S)`
+              : "All changes saved (Ctrl/Cmd+S)"
+          }
+        >
+          <Save size={13} />
+          <span>{isDirty ? `Save ${dirtySummary}` : "Saved"}</span>
+          {isDirty && <span className="dirty-dot" aria-hidden="true" />}
+        </button>
+
+        <button
+          type="button"
+          className="btn btn--sm btn--subtle"
+          onClick={onExportSvg}
+          title="Export current frame as standalone SVG"
+        >
+          <Download size={13} />
+          <span>Export SVG</span>
+        </button>
+      </div>
+    </header>
+  );
+}

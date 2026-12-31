@@ -1,0 +1,455 @@
+import { Diamond, Eye, EyeOff, Lock } from "lucide-react";
+import { findNodeById } from "../../core/tree";
+import type {
+  AnimationDocument,
+  EvaluationResult,
+  PartialTransform2D,
+  Point2D,
+  PoseDocument,
+  RigDocument,
+  StrokeLinecap,
+  StrokeLinejoin,
+  Style,
+  TransformProperty,
+} from "../../core/types";
+import type { EditorMode } from "../state/useStudioStore";
+
+export interface InspectorPanelProps {
+  rig: RigDocument | null;
+  rigPath: string | null;
+  mode: EditorMode;
+  activePose: PoseDocument | null;
+  activePosePath: string | null;
+  activeAnimation: AnimationDocument | null;
+  activeAnimPath: string | null;
+  currentTime: number;
+  selectedNodeId: string | null;
+  evaluation: EvaluationResult | null;
+  onRenameNode: (nodeId: string, name: string) => void;
+  onToggleVisibility: (nodeId: string) => void;
+  onUpdateTransform: (nodeId: string, patch: PartialTransform2D) => void;
+  onMovePivot: (nodeId: string, pivot: Point2D) => void;
+  onUpdateStyle: (nodeId: string, patch: Partial<Style>) => void;
+  onUpsertKeyframe: (
+    nodeId: string,
+    property: TransformProperty,
+    time: number,
+    value: number,
+  ) => void;
+}
+
+function basename(path: string | null, fallback: string): string {
+  if (!path) return fallback;
+  const parts = path.split("/");
+  return parts[parts.length - 1] ?? path;
+}
+
+function isHexColor(value: string): boolean {
+  return /^#[0-9a-fA-F]{6}$/.test(value);
+}
+
+export function InspectorPanel({
+  rig,
+  rigPath,
+  mode,
+  activePose,
+  activePosePath,
+  activeAnimation,
+  activeAnimPath,
+  currentTime,
+  selectedNodeId,
+  evaluation,
+  onRenameNode,
+  onToggleVisibility,
+  onUpdateTransform,
+  onMovePivot,
+  onUpdateStyle,
+  onUpsertKeyframe,
+}: InspectorPanelProps) {
+  const node =
+    rig && selectedNodeId ? findNodeById(rig.root, selectedNodeId) : null;
+  const evaluated =
+    evaluation && selectedNodeId
+      ? evaluation.nodes.get(selectedNodeId) ?? null
+      : null;
+
+  const isRigMode = mode === "rig";
+
+  const targetBadge =
+    mode === "rig"
+      ? { label: basename(rigPath, "rig.vstudio.json"), cls: "target-badge--rig" }
+      : mode === "pose"
+        ? {
+            label: basename(activePosePath, "No pose selected"),
+            cls: "target-badge--pose",
+          }
+        : {
+            label: `${basename(activeAnimPath, "No animation")} @ ${currentTime.toFixed(2)}s`,
+            cls: "target-badge--anim",
+          };
+
+  const canEditTransform =
+    mode === "rig" ||
+    (mode === "pose" && Boolean(activePose)) ||
+    (mode === "animation" && Boolean(activeAnimation));
+
+  const poseOverrides =
+    mode === "pose" && activePose && node ? activePose.nodes[node.id] : undefined;
+
+  const hasTrackFor = (prop: TransformProperty): boolean => {
+    if (mode !== "animation" || !activeAnimation || !node) return false;
+    return activeAnimation.tracks.some(
+      (tr) => tr.nodeId === node.id && tr.property === prop,
+    );
+  };
+
+  const hasKeyframeNow = (prop: TransformProperty): boolean => {
+    if (mode !== "animation" || !activeAnimation || !node) return false;
+    const track = activeAnimation.tracks.find(
+      (tr) => tr.nodeId === node.id && tr.property === prop,
+    );
+    if (!track) return false;
+    return track.keyframes.some((kf) => Math.abs(kf.time - currentTime) < 0.015);
+  };
+
+  const renderNumberField = (
+    label: string,
+    prop: TransformProperty,
+    value: number,
+    step = 1,
+    min?: number,
+    max?: number,
+  ) => {
+    const isOverridden =
+      (mode === "pose" && poseOverrides?.[prop] !== undefined) ||
+      hasTrackFor(prop);
+    const isKeyedNow = hasKeyframeNow(prop);
+
+    return (
+      <div
+        key={prop}
+        className={`inspector-field ${isOverridden ? "is-overridden" : ""}`}
+      >
+        <div className="inspector-field__header">
+          <label className="inspector-field__label" htmlFor={`tf-${prop}`}>
+            {label}
+          </label>
+          {mode === "animation" && node && activeAnimation && (
+            <button
+              type="button"
+              className={`kf-mini-btn ${isKeyedNow ? "is-keyed" : ""}`}
+              onClick={() => onUpsertKeyframe(node.id, prop, currentTime, value)}
+              title={`Set keyframe for ${prop} at ${currentTime.toFixed(2)}s`}
+              aria-label={`Keyframe ${prop}`}
+            >
+              <Diamond size={10} />
+            </button>
+          )}
+        </div>
+        <input
+          id={`tf-${prop}`}
+          type="number"
+          className="studio-input"
+          value={Number(value.toFixed(3))}
+          step={step}
+          min={min}
+          max={max}
+          disabled={!canEditTransform}
+          onChange={(e) => {
+            if (!node) return;
+            const parsed = Number(e.target.value);
+            if (!Number.isFinite(parsed)) return;
+            onUpdateTransform(node.id, { [prop]: parsed });
+          }}
+        />
+      </div>
+    );
+  };
+
+  return (
+    <aside className="studio-panel studio-panel--right" aria-label="Inspector">
+      <div className="panel-header">
+        <span className="panel-header__title">Inspector</span>
+        <span className={`target-badge ${targetBadge.cls}`} title="Active edit target">
+          {targetBadge.label}
+        </span>
+      </div>
+
+      {!node || !evaluated ? (
+        <div className="panel-empty">
+          Select a node in the hierarchy or canvas to inspect its properties.
+        </div>
+      ) : (
+        <div className="inspector-scroll">
+          {/* Identity Section */}
+          <section className="inspector-section">
+            <div className="inspector-identity-row">
+              <input
+                type="text"
+                className="studio-input inspector-name-input"
+                value={node.name}
+                disabled={!isRigMode}
+                onChange={(e) => onRenameNode(node.id, e.target.value)}
+                aria-label="Node name"
+              />
+              <button
+                type="button"
+                className="icon-btn icon-btn--sm"
+                onClick={() => onToggleVisibility(node.id)}
+                title={node.visible ? "Hide node" : "Show node"}
+                aria-label="Toggle visibility"
+              >
+                {node.visible ? <Eye size={14} /> : <EyeOff size={14} />}
+              </button>
+            </div>
+            <div className="inspector-meta">
+              <span className="meta-pill">id: {node.id}</span>
+              <span className="meta-pill">
+                {node.type === "group" ? "group" : node.geometry.kind}
+              </span>
+            </div>
+          </section>
+
+          {/* Transform Section */}
+          <section className="inspector-section">
+            <div className="section-title">
+              <span>Transform</span>
+              {mode === "pose" && (
+                <span className="section-hint section-hint--pose">
+                  Edits Pose
+                </span>
+              )}
+              {mode === "animation" && (
+                <span className="section-hint section-hint--anim">
+                  Keys @ {currentTime.toFixed(2)}s
+                </span>
+              )}
+            </div>
+            <div className="inspector-grid-2">
+              {renderNumberField("X", "x", evaluated.localTransform.x, 1)}
+              {renderNumberField("Y", "y", evaluated.localTransform.y, 1)}
+              {renderNumberField(
+                "Rotation (°)",
+                "rotation",
+                evaluated.localTransform.rotation,
+                1,
+              )}
+              {renderNumberField(
+                "Opacity",
+                "opacity",
+                evaluated.localTransform.opacity,
+                0.05,
+                0,
+                1,
+              )}
+              {renderNumberField(
+                "Scale X",
+                "scaleX",
+                evaluated.localTransform.scaleX,
+                0.05,
+              )}
+              {renderNumberField(
+                "Scale Y",
+                "scaleY",
+                evaluated.localTransform.scaleY,
+                0.05,
+              )}
+            </div>
+          </section>
+
+          {/* Pivot Section */}
+          <section className="inspector-section">
+            <div className="section-title">
+              <span>Joint Pivot</span>
+              {!isRigMode && (
+                <span className="section-lock" title="Switch to Rig mode to move pivots">
+                  <Lock size={11} /> Rig only
+                </span>
+              )}
+            </div>
+            <div className="inspector-grid-2">
+              <div className="inspector-field">
+                <label className="inspector-field__label" htmlFor="pivot-x">
+                  Pivot X
+                </label>
+                <input
+                  id="pivot-x"
+                  type="number"
+                  className="studio-input"
+                  value={Number(node.pivot.x.toFixed(3))}
+                  step={1}
+                  disabled={!isRigMode}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v)) {
+                      onMovePivot(node.id, { x: v, y: node.pivot.y });
+                    }
+                  }}
+                />
+              </div>
+              <div className="inspector-field">
+                <label className="inspector-field__label" htmlFor="pivot-y">
+                  Pivot Y
+                </label>
+                <input
+                  id="pivot-y"
+                  type="number"
+                  className="studio-input"
+                  value={Number(node.pivot.y.toFixed(3))}
+                  step={1}
+                  disabled={!isRigMode}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v)) {
+                      onMovePivot(node.id, { x: node.pivot.x, y: v });
+                    }
+                  }}
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* Style Section (Shapes only) */}
+          {node.type === "shape" && (
+            <section className="inspector-section">
+              <div className="section-title">
+                <span>Style</span>
+                {!isRigMode && (
+                  <span className="section-lock" title="Switch to Rig mode to edit styles">
+                    <Lock size={11} /> Rig only
+                  </span>
+                )}
+              </div>
+
+              <div className="inspector-field">
+                <label className="inspector-field__label" htmlFor="style-fill">
+                  Fill
+                </label>
+                <div className="color-input-row">
+                  <input
+                    type="color"
+                    className="color-swatch"
+                    value={isHexColor(node.style.fill) ? node.style.fill : "#38bdf8"}
+                    disabled={!isRigMode}
+                    onChange={(e) =>
+                      onUpdateStyle(node.id, { fill: e.target.value })
+                    }
+                    aria-label="Fill color picker"
+                  />
+                  <input
+                    id="style-fill"
+                    type="text"
+                    className="studio-input"
+                    value={node.style.fill}
+                    disabled={!isRigMode}
+                    onChange={(e) =>
+                      onUpdateStyle(node.id, { fill: e.target.value })
+                    }
+                  />
+                </div>
+              </div>
+
+              <div className="inspector-field">
+                <label className="inspector-field__label" htmlFor="style-stroke">
+                  Stroke
+                </label>
+                <div className="color-input-row">
+                  <input
+                    type="color"
+                    className="color-swatch"
+                    value={
+                      isHexColor(node.style.stroke) ? node.style.stroke : "#0f172a"
+                    }
+                    disabled={!isRigMode}
+                    onChange={(e) =>
+                      onUpdateStyle(node.id, { stroke: e.target.value })
+                    }
+                    aria-label="Stroke color picker"
+                  />
+                  <input
+                    id="style-stroke"
+                    type="text"
+                    className="studio-input"
+                    value={node.style.stroke}
+                    disabled={!isRigMode}
+                    onChange={(e) =>
+                      onUpdateStyle(node.id, { stroke: e.target.value })
+                    }
+                  />
+                </div>
+              </div>
+
+              <div className="inspector-grid-2">
+                <div className="inspector-field">
+                  <label
+                    className="inspector-field__label"
+                    htmlFor="style-stroke-width"
+                  >
+                    Stroke Width
+                  </label>
+                  <input
+                    id="style-stroke-width"
+                    type="number"
+                    className="studio-input"
+                    min={0}
+                    step={0.5}
+                    value={node.style.strokeWidth}
+                    disabled={!isRigMode}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (Number.isFinite(v) && v >= 0) {
+                        onUpdateStyle(node.id, { strokeWidth: v });
+                      }
+                    }}
+                  />
+                </div>
+
+                <div className="inspector-field">
+                  <label className="inspector-field__label" htmlFor="style-cap">
+                    Line Cap
+                  </label>
+                  <select
+                    id="style-cap"
+                    className="studio-select studio-select--xs"
+                    value={node.style.strokeLinecap ?? "butt"}
+                    disabled={!isRigMode}
+                    onChange={(e) =>
+                      onUpdateStyle(node.id, {
+                        strokeLinecap: e.target.value as StrokeLinecap,
+                      })
+                    }
+                  >
+                    <option value="butt">butt</option>
+                    <option value="round">round</option>
+                    <option value="square">square</option>
+                  </select>
+                </div>
+
+                <div className="inspector-field">
+                  <label className="inspector-field__label" htmlFor="style-join">
+                    Line Join
+                  </label>
+                  <select
+                    id="style-join"
+                    className="studio-select studio-select--xs"
+                    value={node.style.strokeLinejoin ?? "miter"}
+                    disabled={!isRigMode}
+                    onChange={(e) =>
+                      onUpdateStyle(node.id, {
+                        strokeLinejoin: e.target.value as StrokeLinejoin,
+                      })
+                    }
+                  >
+                    <option value="miter">miter</option>
+                    <option value="round">round</option>
+                    <option value="bevel">bevel</option>
+                  </select>
+                </div>
+              </div>
+            </section>
+          )}
+        </div>
+      )}
+    </aside>
+  );
+}
