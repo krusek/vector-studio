@@ -1,0 +1,2137 @@
+{
+  "schemaVersion": "1.0",
+  "type": "rig",
+  "name": "MonkeySee",
+  "canvas": {
+    "width": 500,
+    "height": 500,
+    "background": "#0f172a"
+  },
+  "root": {
+    "id": "root",
+    "name": "Root",
+    "type": "group",
+    "visible": true,
+    "pivot": {
+      "x": 250,
+      "y": 250
+    },
+    "transform": {
+      "x": 0,
+      "y": 0,
+      "rotation": 0,
+      "scaleX": 1,
+      "scaleY": 1,
+      "opacity": 1
+    },
+    "children": [
+      {
+        "id": "ground_shadow",
+        "name": "Ground Shadow",
+        "type": "shape",
+        "visible": true,
+        "pivot": {
+          "x": 250,
+          "y": 430
+        },
+        "transform": {
+          "x": 0,
+          "y": 0,
+          "rotation": 0,
+          "scaleX": 1,
+          "scaleY": 1,
+          "opacity": 0.45
+        },
+        "geometry": {
+          "kind": "ellipse",
+          "cx": 250,
+          "cy": 430,
+          "rx": 84,
+          "ry": 14
+        },
+        "style": {
+          "fill": "#020617",
+          "stroke": "none",
+          "strokeWidth": 0
+        }
+      },
+      {
+        "id": "body_root",
+        "name": "Body Root",
+        "type": "group",
+        "visible": true,
+        "pivot": {
+          "x": 250,
+          "y": 344
+        },
+        "transform": {
+          "x": 0,
+          "y": 0,
+          "rotation": 0,
+          "scaleX": 1,
+          "scaleY": 1,
+          "opacity": 1
+        },
+        "children": [
+          {
+            "id": "tail_base",
+            "name": "Tail Base",
+            "type": "group",
+            "visible": true,
+            "pivot": {
+              "x": 284,
+              "y": 326
+            },
+            "transform": {
+              "x": 0,
+              "y": 0,
+              "rotation": 0,
+              "scaleX": 1,
+              "scaleY": 1,
+              "opacity": 1
+            },
+            "children": [
+              {
+                "id": "tail_base_cap",
+                "name": "Tail Base Cap",
+                "type": "shape",
+                "visible": true,
+                "pivot": {
+                  "x": 284,
+                  "y": 326
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 1
+                },
+                "geometry": {
+                  "kind": "circle",
+                  "cx": 284,
+                  "cy": 326,
+                  "r": 10
+                },
+                "style": {
+                  "fill": "#6b3900",
+                  "stroke": "#000000",
+                  "strokeWidth": 3.6
+                }
+              },
+              {
+                "id": "tail_base_seg",
+                "name": "Tail Base Segment",
+                "type": "shape",
+                "visible": true,
+                "pivot": {
+                  "x": 312,
+                  "y": 327
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 1
+                },
+                "geometry": {
+                  "kind": "path",
+                  "d": "M 284 326 Q 312 336 338 324"
+                },
+                "style": {
+                  "fill": "none",
+                  "stroke": "#000000",
+                  "strokeWidth": 18,
+                  "strokeLinecap": "round",
+                  "strokeLinejoin": "round"
+                }
+              },
+              {
+                "id": "tail_base_fill",
+                "name": "Tail Base Fur",
+                "type": "shape",
+                "visible": true,
+                "pivot": {
+                  "x": 312,
+                  "y": 327
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 1
+                },
+                "geometry": {
+                  "kind": "path",
+                  "d": "M 284 326 Q 312 336 338 324"
+                },
+                "style": {
+                  "fill": "none",
+                  "stroke": "#8a4b00",
+                  "strokeWidth": 11,
+                  "strokeLinecap": "round",
+                  "strokeLinejoin": "round"
+                }
+              },
+              {
+                "id": "tail_mid",
+                "name": "Tail Mid",
+                "type": "group",
+                "visible": true,
+                "pivot": {
+                  "x": 338,
+                  "y": 324
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 1
+                },
+                "children": [
+                  {
+                    "id": "tail_mid_cap",
+                    "name": "Tail Mid Cap",
+                    "type": "shape",
+                    "visible": true,
+                    "pivot": {
+                      "x": 338,
+                      "y": 324
+                    },
+                    "transform": {
+                      "x": 0,
+                      "y": 0,
+                      "rotation": 0,
+                      "scaleX": 1,
+                      "scaleY": 1,
+                      "opacity": 1
+                    },
+                    "geometry": {
+                      "kind": "circle",
+                      "cx": 338,
+                      "cy": 324,
+                      "r": 8.5
+                    },
+                    "style": {
+                      "fill": "#8a4b00",
+                      "stroke": "#000000",
+                      "strokeWidth": 3.2
+                    }
+                  },
+                  {
+                    "id": "tail_mid_seg",
+                    "name": "Tail Mid Segment",
+                    "type": "shape",
+                    "visible": true,
+                    "pivot": {
+                      "x": 360,
+                      "y": 306
+                    },
+                    "transform": {
+                      "x": 0,
+                      "y": 0,
+                      "rotation": 0,
+                      "scaleX": 1,
+                      "scaleY": 1,
+                      "opacity": 1
+                    },
+                    "geometry": {
+                      "kind": "path",
+                      "d": "M 338 324 Q 368 312 378 282"
+                    },
+                    "style": {
+                      "fill": "none",
+                      "stroke": "#000000",
+                      "strokeWidth": 17,
+                      "strokeLinecap": "round",
+                      "strokeLinejoin": "round"
+                    }
+                  },
+                  {
+                    "id": "tail_mid_fill",
+                    "name": "Tail Mid Fur",
+                    "type": "shape",
+                    "visible": true,
+                    "pivot": {
+                      "x": 360,
+                      "y": 306
+                    },
+                    "transform": {
+                      "x": 0,
+                      "y": 0,
+                      "rotation": 0,
+                      "scaleX": 1,
+                      "scaleY": 1,
+                      "opacity": 1
+                    },
+                    "geometry": {
+                      "kind": "path",
+                      "d": "M 338 324 Q 368 312 378 282"
+                    },
+                    "style": {
+                      "fill": "none",
+                      "stroke": "#8a4b00",
+                      "strokeWidth": 10.2,
+                      "strokeLinecap": "round",
+                      "strokeLinejoin": "round"
+                    }
+                  },
+                  {
+                    "id": "tail_tip",
+                    "name": "Tail Tip",
+                    "type": "group",
+                    "visible": true,
+                    "pivot": {
+                      "x": 378,
+                      "y": 282
+                    },
+                    "transform": {
+                      "x": 0,
+                      "y": 0,
+                      "rotation": 0,
+                      "scaleX": 1,
+                      "scaleY": 1,
+                      "opacity": 1
+                    },
+                    "children": [
+                      {
+                        "id": "tail_tip_cap",
+                        "name": "Tail Tip Cap",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": {
+                          "x": 378,
+                          "y": 282
+                        },
+                        "transform": {
+                          "x": 0,
+                          "y": 0,
+                          "rotation": 0,
+                          "scaleX": 1,
+                          "scaleY": 1,
+                          "opacity": 1
+                        },
+                        "geometry": {
+                          "kind": "circle",
+                          "cx": 378,
+                          "cy": 282,
+                          "r": 7.5
+                        },
+                        "style": {
+                          "fill": "#8a4b00",
+                          "stroke": "#000000",
+                          "strokeWidth": 3
+                        }
+                      },
+                      {
+                        "id": "tail_tip_curl_stroke",
+                        "name": "Tail Tip Curl Outline",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": {
+                          "x": 392,
+                          "y": 260
+                        },
+                        "transform": {
+                          "x": 0,
+                          "y": 0,
+                          "rotation": 0,
+                          "scaleX": 1,
+                          "scaleY": 1,
+                          "opacity": 1
+                        },
+                        "geometry": {
+                          "kind": "path",
+                          "d": "M 378 282 C 384 256 410 246 414 264 C 417 278 402 284 396 274"
+                        },
+                        "style": {
+                          "fill": "none",
+                          "stroke": "#000000",
+                          "strokeWidth": 15.5,
+                          "strokeLinecap": "round",
+                          "strokeLinejoin": "round"
+                        }
+                      },
+                      {
+                        "id": "tail_tip_curl_fill",
+                        "name": "Tail Tip Curl Fur",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": {
+                          "x": 392,
+                          "y": 260
+                        },
+                        "transform": {
+                          "x": 0,
+                          "y": 0,
+                          "rotation": 0,
+                          "scaleX": 1,
+                          "scaleY": 1,
+                          "opacity": 1
+                        },
+                        "geometry": {
+                          "kind": "path",
+                          "d": "M 378 282 C 384 256 410 246 414 264 C 417 278 402 284 396 274"
+                        },
+                        "style": {
+                          "fill": "none",
+                          "stroke": "#8a4b00",
+                          "strokeWidth": 9,
+                          "strokeLinecap": "round",
+                          "strokeLinejoin": "round"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "left_leg",
+            "name": "Left Leg",
+            "type": "group",
+            "visible": true,
+            "pivot": {
+              "x": 224,
+              "y": 340
+            },
+            "transform": {
+              "x": 0,
+              "y": 0,
+              "rotation": 0,
+              "scaleX": 1,
+              "scaleY": 1,
+              "opacity": 1
+            },
+            "children": [
+              {
+                "id": "left_hip_cap",
+                "name": "Left Hip Cap",
+                "type": "shape",
+                "visible": true,
+                "pivot": {
+                  "x": 224,
+                  "y": 340
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 1
+                },
+                "geometry": {
+                  "kind": "circle",
+                  "cx": 224,
+                  "cy": 340,
+                  "r": 15
+                },
+                "style": {
+                  "fill": "#6b3900",
+                  "stroke": "#000000",
+                  "strokeWidth": 3.6
+                }
+              },
+              {
+                "id": "left_leg_shaft",
+                "name": "Left Leg Shaft",
+                "type": "shape",
+                "visible": true,
+                "pivot": {
+                  "x": 224,
+                  "y": 368
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 1
+                },
+                "geometry": {
+                  "kind": "rect",
+                  "x": 210,
+                  "y": 340,
+                  "width": 28,
+                  "height": 58,
+                  "rx": 14
+                },
+                "style": {
+                  "fill": "#8a4b00",
+                  "stroke": "#000000",
+                  "strokeWidth": 3.6
+                }
+              },
+              {
+                "id": "left_foot",
+                "name": "Left Foot",
+                "type": "group",
+                "visible": true,
+                "pivot": {
+                  "x": 224,
+                  "y": 396
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 1
+                },
+                "children": [
+                  {
+                    "id": "left_ankle_cap",
+                    "name": "Left Ankle Cap",
+                    "type": "shape",
+                    "visible": true,
+                    "pivot": {
+                      "x": 224,
+                      "y": 396
+                    },
+                    "transform": {
+                      "x": 0,
+                      "y": 0,
+                      "rotation": 0,
+                      "scaleX": 1,
+                      "scaleY": 1,
+                      "opacity": 1
+                    },
+                    "geometry": {
+                      "kind": "circle",
+                      "cx": 224,
+                      "cy": 396,
+                      "r": 11.5
+                    },
+                    "style": {
+                      "fill": "#6b3900",
+                      "stroke": "#000000",
+                      "strokeWidth": 3.2
+                    }
+                  },
+                  {
+                    "id": "left_foot_paw",
+                    "name": "Left Foot Paw",
+                    "type": "shape",
+                    "visible": true,
+                    "pivot": {
+                      "x": 218,
+                      "y": 405
+                    },
+                    "transform": {
+                      "x": 0,
+                      "y": 0,
+                      "rotation": 0,
+                      "scaleX": 1,
+                      "scaleY": 1,
+                      "opacity": 1
+                    },
+                    "geometry": {
+                      "kind": "rect",
+                      "x": 196,
+                      "y": 392,
+                      "width": 44,
+                      "height": 25,
+                      "rx": 12.5
+                    },
+                    "style": {
+                      "fill": "#d0ba76",
+                      "stroke": "#000000",
+                      "strokeWidth": 3.6
+                    }
+                  },
+                  {
+                    "id": "left_foot_toe_1",
+                    "name": "Left Foot Toe Line 1",
+                    "type": "shape",
+                    "visible": true,
+                    "pivot": {
+                      "x": 207,
+                      "y": 406
+                    },
+                    "transform": {
+                      "x": 0,
+                      "y": 0,
+                      "rotation": 0,
+                      "scaleX": 1,
+                      "scaleY": 1,
+                      "opacity": 1
+                    },
+                    "geometry": {
+                      "kind": "line",
+                      "x1": 207,
+                      "y1": 403,
+                      "x2": 207,
+                      "y2": 414
+                    },
+                    "style": {
+                      "fill": "none",
+                      "stroke": "#000000",
+                      "strokeWidth": 2.4,
+                      "strokeLinecap": "round"
+                    }
+                  },
+                  {
+                    "id": "left_foot_toe_2",
+                    "name": "Left Foot Toe Line 2",
+                    "type": "shape",
+                    "visible": true,
+                    "pivot": {
+                      "x": 216,
+                      "y": 406
+                    },
+                    "transform": {
+                      "x": 0,
+                      "y": 0,
+                      "rotation": 0,
+                      "scaleX": 1,
+                      "scaleY": 1,
+                      "opacity": 1
+                    },
+                    "geometry": {
+                      "kind": "line",
+                      "x1": 216,
+                      "y1": 404,
+                      "x2": 216,
+                      "y2": 415
+                    },
+                    "style": {
+                      "fill": "none",
+                      "stroke": "#000000",
+                      "strokeWidth": 2.4,
+                      "strokeLinecap": "round"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "right_leg",
+            "name": "Right Leg",
+            "type": "group",
+            "visible": true,
+            "pivot": {
+              "x": 276,
+              "y": 340
+            },
+            "transform": {
+              "x": 0,
+              "y": 0,
+              "rotation": 0,
+              "scaleX": 1,
+              "scaleY": 1,
+              "opacity": 1
+            },
+            "children": [
+              {
+                "id": "right_hip_cap",
+                "name": "Right Hip Cap",
+                "type": "shape",
+                "visible": true,
+                "pivot": {
+                  "x": 276,
+                  "y": 340
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 1
+                },
+                "geometry": {
+                  "kind": "circle",
+                  "cx": 276,
+                  "cy": 340,
+                  "r": 15
+                },
+                "style": {
+                  "fill": "#6b3900",
+                  "stroke": "#000000",
+                  "strokeWidth": 3.6
+                }
+              },
+              {
+                "id": "right_leg_shaft",
+                "name": "Right Leg Shaft",
+                "type": "shape",
+                "visible": true,
+                "pivot": {
+                  "x": 276,
+                  "y": 368
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 1
+                },
+                "geometry": {
+                  "kind": "rect",
+                  "x": 262,
+                  "y": 340,
+                  "width": 28,
+                  "height": 58,
+                  "rx": 14
+                },
+                "style": {
+                  "fill": "#8a4b00",
+                  "stroke": "#000000",
+                  "strokeWidth": 3.6
+                }
+              },
+              {
+                "id": "right_foot",
+                "name": "Right Foot",
+                "type": "group",
+                "visible": true,
+                "pivot": {
+                  "x": 276,
+                  "y": 396
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 1
+                },
+                "children": [
+                  {
+                    "id": "right_ankle_cap",
+                    "name": "Right Ankle Cap",
+                    "type": "shape",
+                    "visible": true,
+                    "pivot": {
+                      "x": 276,
+                      "y": 396
+                    },
+                    "transform": {
+                      "x": 0,
+                      "y": 0,
+                      "rotation": 0,
+                      "scaleX": 1,
+                      "scaleY": 1,
+                      "opacity": 1
+                    },
+                    "geometry": {
+                      "kind": "circle",
+                      "cx": 276,
+                      "cy": 396,
+                      "r": 11.5
+                    },
+                    "style": {
+                      "fill": "#6b3900",
+                      "stroke": "#000000",
+                      "strokeWidth": 3.2
+                    }
+                  },
+                  {
+                    "id": "right_foot_paw",
+                    "name": "Right Foot Paw",
+                    "type": "shape",
+                    "visible": true,
+                    "pivot": {
+                      "x": 282,
+                      "y": 405
+                    },
+                    "transform": {
+                      "x": 0,
+                      "y": 0,
+                      "rotation": 0,
+                      "scaleX": 1,
+                      "scaleY": 1,
+                      "opacity": 1
+                    },
+                    "geometry": {
+                      "kind": "rect",
+                      "x": 260,
+                      "y": 392,
+                      "width": 44,
+                      "height": 25,
+                      "rx": 12.5
+                    },
+                    "style": {
+                      "fill": "#d0ba76",
+                      "stroke": "#000000",
+                      "strokeWidth": 3.6
+                    }
+                  },
+                  {
+                    "id": "right_foot_toe_1",
+                    "name": "Right Foot Toe Line 1",
+                    "type": "shape",
+                    "visible": true,
+                    "pivot": {
+                      "x": 293,
+                      "y": 406
+                    },
+                    "transform": {
+                      "x": 0,
+                      "y": 0,
+                      "rotation": 0,
+                      "scaleX": 1,
+                      "scaleY": 1,
+                      "opacity": 1
+                    },
+                    "geometry": {
+                      "kind": "line",
+                      "x1": 293,
+                      "y1": 403,
+                      "x2": 293,
+                      "y2": 414
+                    },
+                    "style": {
+                      "fill": "none",
+                      "stroke": "#000000",
+                      "strokeWidth": 2.4,
+                      "strokeLinecap": "round"
+                    }
+                  },
+                  {
+                    "id": "right_foot_toe_2",
+                    "name": "Right Foot Toe Line 2",
+                    "type": "shape",
+                    "visible": true,
+                    "pivot": {
+                      "x": 284,
+                      "y": 406
+                    },
+                    "transform": {
+                      "x": 0,
+                      "y": 0,
+                      "rotation": 0,
+                      "scaleX": 1,
+                      "scaleY": 1,
+                      "opacity": 1
+                    },
+                    "geometry": {
+                      "kind": "line",
+                      "x1": 284,
+                      "y1": 404,
+                      "x2": 284,
+                      "y2": 415
+                    },
+                    "style": {
+                      "fill": "none",
+                      "stroke": "#000000",
+                      "strokeWidth": 2.4,
+                      "strokeLinecap": "round"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "left_upper_arm",
+            "name": "Left Upper Arm",
+            "type": "group",
+            "visible": true,
+            "pivot": {
+              "x": 196,
+              "y": 250
+            },
+            "transform": {
+              "x": 0,
+              "y": 0,
+              "rotation": 0,
+              "scaleX": 1,
+              "scaleY": 1,
+              "opacity": 1
+            },
+            "children": [
+              {
+                "id": "left_shoulder_cap",
+                "name": "Left Shoulder Cap",
+                "type": "shape",
+                "visible": true,
+                "pivot": {
+                  "x": 196,
+                  "y": 250
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 1
+                },
+                "geometry": {
+                  "kind": "circle",
+                  "cx": 196,
+                  "cy": 250,
+                  "r": 15
+                },
+                "style": {
+                  "fill": "#6b3900",
+                  "stroke": "#000000",
+                  "strokeWidth": 3.6
+                }
+              },
+              {
+                "id": "left_upper_arm_limb",
+                "name": "Left Upper Arm Limb",
+                "type": "shape",
+                "visible": true,
+                "pivot": {
+                  "x": 196,
+                  "y": 276
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 1
+                },
+                "geometry": {
+                  "kind": "rect",
+                  "x": 184,
+                  "y": 250,
+                  "width": 24,
+                  "height": 54,
+                  "rx": 12
+                },
+                "style": {
+                  "fill": "#8a4b00",
+                  "stroke": "#000000",
+                  "strokeWidth": 3.6
+                }
+              },
+              {
+                "id": "left_forearm",
+                "name": "Left Forearm",
+                "type": "group",
+                "visible": true,
+                "pivot": {
+                  "x": 196,
+                  "y": 300
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 1
+                },
+                "children": [
+                  {
+                    "id": "left_elbow_cap",
+                    "name": "Left Elbow Cap",
+                    "type": "shape",
+                    "visible": true,
+                    "pivot": {
+                      "x": 196,
+                      "y": 300
+                    },
+                    "transform": {
+                      "x": 0,
+                      "y": 0,
+                      "rotation": 0,
+                      "scaleX": 1,
+                      "scaleY": 1,
+                      "opacity": 1
+                    },
+                    "geometry": {
+                      "kind": "circle",
+                      "cx": 196,
+                      "cy": 300,
+                      "r": 12
+                    },
+                    "style": {
+                      "fill": "#6b3900",
+                      "stroke": "#000000",
+                      "strokeWidth": 3.2
+                    }
+                  },
+                  {
+                    "id": "left_forearm_limb",
+                    "name": "Left Forearm Limb",
+                    "type": "shape",
+                    "visible": true,
+                    "pivot": {
+                      "x": 196,
+                      "y": 323
+                    },
+                    "transform": {
+                      "x": 0,
+                      "y": 0,
+                      "rotation": 0,
+                      "scaleX": 1,
+                      "scaleY": 1,
+                      "opacity": 1
+                    },
+                    "geometry": {
+                      "kind": "rect",
+                      "x": 185,
+                      "y": 300,
+                      "width": 22,
+                      "height": 48,
+                      "rx": 11
+                    },
+                    "style": {
+                      "fill": "#8a4b00",
+                      "stroke": "#000000",
+                      "strokeWidth": 3.6
+                    }
+                  },
+                  {
+                    "id": "left_hand",
+                    "name": "Left Hand",
+                    "type": "group",
+                    "visible": true,
+                    "pivot": {
+                      "x": 196,
+                      "y": 344
+                    },
+                    "transform": {
+                      "x": 0,
+                      "y": 0,
+                      "rotation": 0,
+                      "scaleX": 1,
+                      "scaleY": 1,
+                      "opacity": 1
+                    },
+                    "children": [
+                      {
+                        "id": "left_wrist_cap",
+                        "name": "Left Wrist Cap",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": {
+                          "x": 196,
+                          "y": 344
+                        },
+                        "transform": {
+                          "x": 0,
+                          "y": 0,
+                          "rotation": 0,
+                          "scaleX": 1,
+                          "scaleY": 1,
+                          "opacity": 1
+                        },
+                        "geometry": {
+                          "kind": "circle",
+                          "cx": 196,
+                          "cy": 344,
+                          "r": 10
+                        },
+                        "style": {
+                          "fill": "#6b3900",
+                          "stroke": "#000000",
+                          "strokeWidth": 3
+                        }
+                      },
+                      {
+                        "id": "left_hand_palm",
+                        "name": "Left Hand Palm",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": {
+                          "x": 196,
+                          "y": 353
+                        },
+                        "transform": {
+                          "x": 0,
+                          "y": 0,
+                          "rotation": 0,
+                          "scaleX": 1,
+                          "scaleY": 1,
+                          "opacity": 1
+                        },
+                        "geometry": {
+                          "kind": "circle",
+                          "cx": 196,
+                          "cy": 353,
+                          "r": 14
+                        },
+                        "style": {
+                          "fill": "#d0ba76",
+                          "stroke": "#000000",
+                          "strokeWidth": 3.6
+                        }
+                      },
+                      {
+                        "id": "left_hand_thumb",
+                        "name": "Left Hand Thumb",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": {
+                          "x": 208,
+                          "y": 350
+                        },
+                        "transform": {
+                          "x": 0,
+                          "y": 0,
+                          "rotation": 0,
+                          "scaleX": 1,
+                          "scaleY": 1,
+                          "opacity": 1
+                        },
+                        "geometry": {
+                          "kind": "ellipse",
+                          "cx": 208,
+                          "cy": 350,
+                          "rx": 5.5,
+                          "ry": 4.2
+                        },
+                        "style": {
+                          "fill": "#d0ba76",
+                          "stroke": "#000000",
+                          "strokeWidth": 2.8
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "torso",
+            "name": "Torso",
+            "type": "group",
+            "visible": true,
+            "pivot": {
+              "x": 250,
+              "y": 336
+            },
+            "transform": {
+              "x": 0,
+              "y": 0,
+              "rotation": 0,
+              "scaleX": 1,
+              "scaleY": 1,
+              "opacity": 1
+            },
+            "children": [
+              {
+                "id": "torso_body",
+                "name": "Torso Body",
+                "type": "shape",
+                "visible": true,
+                "pivot": {
+                  "x": 250,
+                  "y": 290
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 1
+                },
+                "geometry": {
+                  "kind": "rect",
+                  "x": 198,
+                  "y": 230,
+                  "width": 104,
+                  "height": 120,
+                  "rx": 46
+                },
+                "style": {
+                  "fill": "#8a4b00",
+                  "stroke": "#000000",
+                  "strokeWidth": 3.6
+                }
+              },
+              {
+                "id": "torso_highlight",
+                "name": "Torso Fur Highlight",
+                "type": "shape",
+                "visible": true,
+                "pivot": {
+                  "x": 215,
+                  "y": 266
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 0.4
+                },
+                "geometry": {
+                  "kind": "ellipse",
+                  "cx": 215,
+                  "cy": 266,
+                  "rx": 9,
+                  "ry": 26
+                },
+                "style": {
+                  "fill": "#b66200",
+                  "stroke": "none",
+                  "strokeWidth": 0
+                }
+              },
+              {
+                "id": "torso_belly",
+                "name": "Belly Patch",
+                "type": "shape",
+                "visible": true,
+                "pivot": {
+                  "x": 250,
+                  "y": 296
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 1
+                },
+                "geometry": {
+                  "kind": "ellipse",
+                  "cx": 250,
+                  "cy": 296,
+                  "rx": 34,
+                  "ry": 42
+                },
+                "style": {
+                  "fill": "#d0ba76",
+                  "stroke": "#6b3900",
+                  "strokeWidth": 2.6
+                }
+              },
+              {
+                "id": "torso_belly_highlight",
+                "name": "Belly Highlight",
+                "type": "shape",
+                "visible": true,
+                "pivot": {
+                  "x": 241,
+                  "y": 282
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 0.45
+                },
+                "geometry": {
+                  "kind": "ellipse",
+                  "cx": 241,
+                  "cy": 282,
+                  "rx": 11,
+                  "ry": 18
+                },
+                "style": {
+                  "fill": "#e6d59c",
+                  "stroke": "none",
+                  "strokeWidth": 0
+                }
+              },
+              {
+                "id": "neck_bridge",
+                "name": "Neck",
+                "type": "shape",
+                "visible": true,
+                "pivot": {
+                  "x": 250,
+                  "y": 224
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 1
+                },
+                "geometry": {
+                  "kind": "rect",
+                  "x": 233,
+                  "y": 214,
+                  "width": 34,
+                  "height": 22,
+                  "rx": 10
+                },
+                "style": {
+                  "fill": "#8a4b00",
+                  "stroke": "#000000",
+                  "strokeWidth": 3.6
+                }
+              }
+            ]
+          },
+          {
+            "id": "head",
+            "name": "Head",
+            "type": "group",
+            "visible": true,
+            "pivot": {
+              "x": 250,
+              "y": 222
+            },
+            "transform": {
+              "x": 0,
+              "y": 0,
+              "rotation": 0,
+              "scaleX": 1,
+              "scaleY": 1,
+              "opacity": 1
+            },
+            "children": [
+              {
+                "id": "head_left_ear",
+                "name": "Left Ear",
+                "type": "shape",
+                "visible": true,
+                "pivot": {
+                  "x": 175.52,
+                  "y": 170.16
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 1
+                },
+                "geometry": {
+                  "kind": "path",
+                  "d": "M 195.59 167.25 C 197.86 180.33 191.18 193.25 180.41 194.30 C 173.39 194.98 160.73 186.61 156.99 173.96 C 153.17 161.05 159.63 148.75 172.17 146.91 C 182.87 145.35 193.31 154.16 195.59 167.25 Z"
+                },
+                "style": {
+                  "fill": "#d0ba76",
+                  "stroke": "#000000",
+                  "strokeWidth": 3.6,
+                  "strokeLinejoin": "round"
+                }
+              },
+              {
+                "id": "head_left_ear_crease",
+                "name": "Left Ear Crease",
+                "type": "shape",
+                "visible": true,
+                "pivot": {
+                  "x": 172.68,
+                  "y": 158.3
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 1
+                },
+                "geometry": {
+                  "kind": "path",
+                  "d": "M 180.82 158.58 C 174.94 154.20 169.59 156.34 164.54 162.40"
+                },
+                "style": {
+                  "fill": "none",
+                  "stroke": "#000000",
+                  "strokeWidth": 3.6,
+                  "strokeLinecap": "round"
+                }
+              },
+              {
+                "id": "head_right_ear",
+                "name": "Right Ear",
+                "type": "shape",
+                "visible": true,
+                "pivot": {
+                  "x": 326.5,
+                  "y": 164.18
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 1
+                },
+                "geometry": {
+                  "kind": "path",
+                  "d": "M 345.56 164.27 C 344.30 178.08 334.18 189.31 325.61 188.02 C 314.91 186.42 306.18 176.96 306.38 163.68 C 306.58 150.40 315.55 140.80 326.33 139.93 C 337.15 139.06 346.81 150.40 345.56 164.27 Z"
+                },
+                "style": {
+                  "fill": "#d0ba76",
+                  "stroke": "#000000",
+                  "strokeWidth": 3.6,
+                  "strokeLinejoin": "round"
+                }
+              },
+              {
+                "id": "head_right_ear_crease",
+                "name": "Right Ear Crease",
+                "type": "shape",
+                "visible": true,
+                "pivot": {
+                  "x": 325.91,
+                  "y": 149.77
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 1
+                },
+                "geometry": {
+                  "kind": "path",
+                  "d": "M 317.84 153.13 C 326.02 146.41 329.88 148.32 333.97 149.76"
+                },
+                "style": {
+                  "fill": "none",
+                  "stroke": "#000000",
+                  "strokeWidth": 3.6,
+                  "strokeLinecap": "round"
+                }
+              },
+              {
+                "id": "head_face",
+                "name": "Face",
+                "type": "shape",
+                "visible": true,
+                "pivot": {
+                  "x": 248.97,
+                  "y": 162.56
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 1
+                },
+                "geometry": {
+                  "kind": "path",
+                  "d": "M 323.33 164.40 C 320.92 215.70 286.96 222.49 250.43 221.72 C 212.71 220.93 183.67 201.17 178.08 164.40 C 173.05 131.28 210.05 102.63 251.54 102.63 C 293.03 102.63 324.90 130.94 323.33 164.40 Z"
+                },
+                "style": {
+                  "fill": "#d0ba76",
+                  "stroke": "#000000",
+                  "strokeWidth": 3.6,
+                  "strokeLinejoin": "round"
+                }
+              },
+              {
+                "id": "head_hair",
+                "name": "Fur Cap & Tuft",
+                "type": "shape",
+                "visible": true,
+                "pivot": {
+                  "x": 250.29,
+                  "y": 130.88
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 1
+                },
+                "geometry": {
+                  "kind": "path",
+                  "d": "M 179.39 174.29 C 179.39 174.29 187.40 158.82 193.31 152.59 C 197.24 148.44 201.97 144.83 207.22 142.57 C 211.73 140.62 216.79 140.10 221.69 139.79 C 227.62 139.41 234.61 140.17 240.05 142.57 C 247.13 145.69 256.19 157.04 256.19 157.04 C 256.19 157.04 264.84 146.12 270.66 142.57 C 275.31 139.73 280.81 138.08 286.24 137.56 C 292.38 136.97 299.03 137.15 304.60 139.79 C 309.94 142.31 314.18 147.08 317.40 152.03 C 320.96 157.48 324.08 170.39 324.08 170.39 C 324.08 170.39 323.84 152.99 321.30 144.79 C 318.86 136.95 314.94 129.34 309.61 123.09 C 304.46 117.05 297.84 112.07 290.69 108.62 C 281.73 104.31 261.75 101.39 261.75 101.39 C 262.41 96.36 267.39 94.58 271.21 91.93 C 262.68 90.71 254.15 94.50 245.62 99.16 C 245.48 94.76 248.77 91.04 252.85 87.48 C 243.97 90.73 235.29 95.02 227.25 102.50 C 224.60 99.64 231.60 92.38 231.60 92.38 C 234.33 89.19 219.53 97.43 207.77 111.41 C 203.46 116.53 197.32 119.86 192.75 124.76 C 188.60 129.21 184.41 133.82 181.62 139.23 C 179.30 143.71 177.65 148.68 177.17 153.70 C 176.51 160.57 179.39 174.29 179.39 174.29 Z"
+                },
+                "style": {
+                  "fill": "#8a4b00",
+                  "stroke": "#000000",
+                  "strokeWidth": 3.6,
+                  "strokeLinejoin": "round"
+                }
+              },
+              {
+                "id": "head_smile",
+                "name": "Smile",
+                "type": "shape",
+                "visible": true,
+                "pivot": {
+                  "x": 258.69,
+                  "y": 207.6
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 1
+                },
+                "geometry": {
+                  "kind": "path",
+                  "d": "M 235.04 207.12 C 251.87 211.80 268.43 214.75 282.34 200.44"
+                },
+                "style": {
+                  "fill": "none",
+                  "stroke": "#000000",
+                  "strokeWidth": 3.6,
+                  "strokeLinecap": "round"
+                }
+              },
+              {
+                "id": "head_nose_bridge",
+                "name": "Nose Bridge",
+                "type": "shape",
+                "visible": true,
+                "pivot": {
+                  "x": 259.25,
+                  "y": 188.24
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 1
+                },
+                "geometry": {
+                  "kind": "path",
+                  "d": "M 241.72 193.21 C 242.48 190.40 246.38 186.12 253.41 185.42 L 270.10 183.75 C 274.97 183.26 275.91 185.89 276.78 187.64"
+                },
+                "style": {
+                  "fill": "none",
+                  "stroke": "#000000",
+                  "strokeWidth": 3.6,
+                  "strokeLinecap": "round"
+                }
+              },
+              {
+                "id": "head_left_nostril",
+                "name": "Left Nostril",
+                "type": "shape",
+                "visible": true,
+                "pivot": {
+                  "x": 255.22,
+                  "y": 193.79
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 1
+                },
+                "geometry": {
+                  "kind": "ellipse",
+                  "cx": 255.22,
+                  "cy": 193.79,
+                  "rx": 1.41,
+                  "ry": 1.24
+                },
+                "style": {
+                  "fill": "#000000",
+                  "stroke": "none",
+                  "strokeWidth": 0
+                }
+              },
+              {
+                "id": "head_right_nostril",
+                "name": "Right Nostril",
+                "type": "shape",
+                "visible": true,
+                "pivot": {
+                  "x": 268.45,
+                  "y": 192.44
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 1
+                },
+                "geometry": {
+                  "kind": "ellipse",
+                  "cx": 268.45,
+                  "cy": 192.44,
+                  "rx": 1.41,
+                  "ry": 1.24
+                },
+                "style": {
+                  "fill": "#000000",
+                  "stroke": "none",
+                  "strokeWidth": 0
+                }
+              },
+              {
+                "id": "left_eye",
+                "name": "Left Eye",
+                "type": "group",
+                "visible": true,
+                "pivot": {
+                  "x": 225.03,
+                  "y": 169.0
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 1
+                },
+                "children": [
+                  {
+                    "id": "left_eye_sclera",
+                    "name": "Left Eye Sclera",
+                    "type": "shape",
+                    "visible": true,
+                    "pivot": {
+                      "x": 225.03,
+                      "y": 169.0
+                    },
+                    "transform": {
+                      "x": 0,
+                      "y": 0,
+                      "rotation": 0,
+                      "scaleX": 1,
+                      "scaleY": 1,
+                      "opacity": 1
+                    },
+                    "geometry": {
+                      "kind": "ellipse",
+                      "cx": 225.03,
+                      "cy": 169.0,
+                      "rx": 20.88,
+                      "ry": 18.9
+                    },
+                    "style": {
+                      "fill": "#ffffff",
+                      "stroke": "#000000",
+                      "strokeWidth": 3.1
+                    }
+                  },
+                  {
+                    "id": "left_eye_pupil",
+                    "name": "Left Eye Pupil",
+                    "type": "shape",
+                    "visible": true,
+                    "pivot": {
+                      "x": 225.93,
+                      "y": 168.32
+                    },
+                    "transform": {
+                      "x": 0,
+                      "y": 0,
+                      "rotation": 0,
+                      "scaleX": 1,
+                      "scaleY": 1,
+                      "opacity": 1
+                    },
+                    "geometry": {
+                      "kind": "ellipse",
+                      "cx": 225.93,
+                      "cy": 168.32,
+                      "rx": 11.88,
+                      "ry": 11.16
+                    },
+                    "style": {
+                      "fill": "#000000",
+                      "stroke": "none",
+                      "strokeWidth": 0
+                    }
+                  },
+                  {
+                    "id": "left_eye_highlight_lg",
+                    "name": "Left Eye Highlight Large",
+                    "type": "shape",
+                    "visible": true,
+                    "pivot": {
+                      "x": 221.97,
+                      "y": 164.0
+                    },
+                    "transform": {
+                      "x": 0,
+                      "y": 0,
+                      "rotation": 0,
+                      "scaleX": 1,
+                      "scaleY": 1,
+                      "opacity": 1
+                    },
+                    "geometry": {
+                      "kind": "ellipse",
+                      "cx": 221.97,
+                      "cy": 164.0,
+                      "rx": 3.89,
+                      "ry": 3.67
+                    },
+                    "style": {
+                      "fill": "#ffffff",
+                      "stroke": "none",
+                      "strokeWidth": 0
+                    }
+                  },
+                  {
+                    "id": "left_eye_highlight_sm",
+                    "name": "Left Eye Highlight Small",
+                    "type": "shape",
+                    "visible": true,
+                    "pivot": {
+                      "x": 227.91,
+                      "y": 161.66
+                    },
+                    "transform": {
+                      "x": 0,
+                      "y": 0,
+                      "rotation": 0,
+                      "scaleX": 1,
+                      "scaleY": 1,
+                      "opacity": 1
+                    },
+                    "geometry": {
+                      "kind": "ellipse",
+                      "cx": 227.91,
+                      "cy": 161.66,
+                      "rx": 1.55,
+                      "ry": 1.48
+                    },
+                    "style": {
+                      "fill": "#ffffff",
+                      "stroke": "none",
+                      "strokeWidth": 0
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "right_eye",
+                "name": "Right Eye",
+                "type": "group",
+                "visible": true,
+                "pivot": {
+                  "x": 292.93,
+                  "y": 166.48
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 1
+                },
+                "children": [
+                  {
+                    "id": "right_eye_sclera",
+                    "name": "Right Eye Sclera",
+                    "type": "shape",
+                    "visible": true,
+                    "pivot": {
+                      "x": 292.93,
+                      "y": 166.48
+                    },
+                    "transform": {
+                      "x": 0,
+                      "y": 0,
+                      "rotation": 0,
+                      "scaleX": 1,
+                      "scaleY": 1,
+                      "opacity": 1
+                    },
+                    "geometry": {
+                      "kind": "ellipse",
+                      "cx": 292.93,
+                      "cy": 166.48,
+                      "rx": 20.88,
+                      "ry": 18.9
+                    },
+                    "style": {
+                      "fill": "#ffffff",
+                      "stroke": "#000000",
+                      "strokeWidth": 3.1
+                    }
+                  },
+                  {
+                    "id": "right_eye_pupil",
+                    "name": "Right Eye Pupil",
+                    "type": "shape",
+                    "visible": true,
+                    "pivot": {
+                      "x": 291.99,
+                      "y": 165.8
+                    },
+                    "transform": {
+                      "x": 0,
+                      "y": 0,
+                      "rotation": 0,
+                      "scaleX": 1,
+                      "scaleY": 1,
+                      "opacity": 1
+                    },
+                    "geometry": {
+                      "kind": "ellipse",
+                      "cx": 291.99,
+                      "cy": 165.8,
+                      "rx": 11.88,
+                      "ry": 11.16
+                    },
+                    "style": {
+                      "fill": "#000000",
+                      "stroke": "none",
+                      "strokeWidth": 0
+                    }
+                  },
+                  {
+                    "id": "right_eye_highlight_lg",
+                    "name": "Right Eye Highlight Large",
+                    "type": "shape",
+                    "visible": true,
+                    "pivot": {
+                      "x": 288.03,
+                      "y": 161.48
+                    },
+                    "transform": {
+                      "x": 0,
+                      "y": 0,
+                      "rotation": 0,
+                      "scaleX": 1,
+                      "scaleY": 1,
+                      "opacity": 1
+                    },
+                    "geometry": {
+                      "kind": "ellipse",
+                      "cx": 288.03,
+                      "cy": 161.48,
+                      "rx": 3.89,
+                      "ry": 3.67
+                    },
+                    "style": {
+                      "fill": "#ffffff",
+                      "stroke": "none",
+                      "strokeWidth": 0
+                    }
+                  },
+                  {
+                    "id": "right_eye_highlight_sm",
+                    "name": "Right Eye Highlight Small",
+                    "type": "shape",
+                    "visible": true,
+                    "pivot": {
+                      "x": 293.97,
+                      "y": 159.14
+                    },
+                    "transform": {
+                      "x": 0,
+                      "y": 0,
+                      "rotation": 0,
+                      "scaleX": 1,
+                      "scaleY": 1,
+                      "opacity": 1
+                    },
+                    "geometry": {
+                      "kind": "ellipse",
+                      "cx": 293.97,
+                      "cy": 159.14,
+                      "rx": 1.55,
+                      "ry": 1.48
+                    },
+                    "style": {
+                      "fill": "#ffffff",
+                      "stroke": "none",
+                      "strokeWidth": 0
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "right_upper_arm",
+            "name": "Right Upper Arm",
+            "type": "group",
+            "visible": true,
+            "pivot": {
+              "x": 304,
+              "y": 250
+            },
+            "transform": {
+              "x": 0,
+              "y": 0,
+              "rotation": 0,
+              "scaleX": 1,
+              "scaleY": 1,
+              "opacity": 1
+            },
+            "children": [
+              {
+                "id": "right_shoulder_cap",
+                "name": "Right Shoulder Cap",
+                "type": "shape",
+                "visible": true,
+                "pivot": {
+                  "x": 304,
+                  "y": 250
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 1
+                },
+                "geometry": {
+                  "kind": "circle",
+                  "cx": 304,
+                  "cy": 250,
+                  "r": 15
+                },
+                "style": {
+                  "fill": "#6b3900",
+                  "stroke": "#000000",
+                  "strokeWidth": 3.6
+                }
+              },
+              {
+                "id": "right_upper_arm_limb",
+                "name": "Right Upper Arm Limb",
+                "type": "shape",
+                "visible": true,
+                "pivot": {
+                  "x": 304,
+                  "y": 276
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 1
+                },
+                "geometry": {
+                  "kind": "rect",
+                  "x": 292,
+                  "y": 250,
+                  "width": 24,
+                  "height": 54,
+                  "rx": 12
+                },
+                "style": {
+                  "fill": "#8a4b00",
+                  "stroke": "#000000",
+                  "strokeWidth": 3.6
+                }
+              },
+              {
+                "id": "right_forearm",
+                "name": "Right Forearm",
+                "type": "group",
+                "visible": true,
+                "pivot": {
+                  "x": 304,
+                  "y": 300
+                },
+                "transform": {
+                  "x": 0,
+                  "y": 0,
+                  "rotation": 0,
+                  "scaleX": 1,
+                  "scaleY": 1,
+                  "opacity": 1
+                },
+                "children": [
+                  {
+                    "id": "right_elbow_cap",
+                    "name": "Right Elbow Cap",
+                    "type": "shape",
+                    "visible": true,
+                    "pivot": {
+                      "x": 304,
+                      "y": 300
+                    },
+                    "transform": {
+                      "x": 0,
+                      "y": 0,
+                      "rotation": 0,
+                      "scaleX": 1,
+                      "scaleY": 1,
+                      "opacity": 1
+                    },
+                    "geometry": {
+                      "kind": "circle",
+                      "cx": 304,
+                      "cy": 300,
+                      "r": 12
+                    },
+                    "style": {
+                      "fill": "#6b3900",
+                      "stroke": "#000000",
+                      "strokeWidth": 3.2
+                    }
+                  },
+                  {
+                    "id": "right_forearm_limb",
+                    "name": "Right Forearm Limb",
+                    "type": "shape",
+                    "visible": true,
+                    "pivot": {
+                      "x": 304,
+                      "y": 323
+                    },
+                    "transform": {
+                      "x": 0,
+                      "y": 0,
+                      "rotation": 0,
+                      "scaleX": 1,
+                      "scaleY": 1,
+                      "opacity": 1
+                    },
+                    "geometry": {
+                      "kind": "rect",
+                      "x": 293,
+                      "y": 300,
+                      "width": 22,
+                      "height": 48,
+                      "rx": 11
+                    },
+                    "style": {
+                      "fill": "#8a4b00",
+                      "stroke": "#000000",
+                      "strokeWidth": 3.6
+                    }
+                  },
+                  {
+                    "id": "right_hand",
+                    "name": "Right Hand",
+                    "type": "group",
+                    "visible": true,
+                    "pivot": {
+                      "x": 304,
+                      "y": 344
+                    },
+                    "transform": {
+                      "x": 0,
+                      "y": 0,
+                      "rotation": 0,
+                      "scaleX": 1,
+                      "scaleY": 1,
+                      "opacity": 1
+                    },
+                    "children": [
+                      {
+                        "id": "right_wrist_cap",
+                        "name": "Right Wrist Cap",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": {
+                          "x": 304,
+                          "y": 344
+                        },
+                        "transform": {
+                          "x": 0,
+                          "y": 0,
+                          "rotation": 0,
+                          "scaleX": 1,
+                          "scaleY": 1,
+                          "opacity": 1
+                        },
+                        "geometry": {
+                          "kind": "circle",
+                          "cx": 304,
+                          "cy": 344,
+                          "r": 10
+                        },
+                        "style": {
+                          "fill": "#6b3900",
+                          "stroke": "#000000",
+                          "strokeWidth": 3
+                        }
+                      },
+                      {
+                        "id": "right_hand_palm",
+                        "name": "Right Hand Palm",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": {
+                          "x": 304,
+                          "y": 353
+                        },
+                        "transform": {
+                          "x": 0,
+                          "y": 0,
+                          "rotation": 0,
+                          "scaleX": 1,
+                          "scaleY": 1,
+                          "opacity": 1
+                        },
+                        "geometry": {
+                          "kind": "circle",
+                          "cx": 304,
+                          "cy": 353,
+                          "r": 14
+                        },
+                        "style": {
+                          "fill": "#d0ba76",
+                          "stroke": "#000000",
+                          "strokeWidth": 3.6
+                        }
+                      },
+                      {
+                        "id": "right_hand_thumb",
+                        "name": "Right Hand Thumb",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": {
+                          "x": 292,
+                          "y": 350
+                        },
+                        "transform": {
+                          "x": 0,
+                          "y": 0,
+                          "rotation": 0,
+                          "scaleX": 1,
+                          "scaleY": 1,
+                          "opacity": 1
+                        },
+                        "geometry": {
+                          "kind": "ellipse",
+                          "cx": 292,
+                          "cy": 350,
+                          "rx": 5.5,
+                          "ry": 4.2
+                        },
+                        "style": {
+                          "fill": "#d0ba76",
+                          "stroke": "#000000",
+                          "strokeWidth": 2.8
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

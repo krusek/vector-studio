@@ -1,0 +1,23 @@
+{
+  "schemaVersion": "1.0",
+  "type": "pose",
+  "name": "Cheer",
+  "rig": "../rig.vstudio.json",
+  "nodes": {
+    "body_root": { "y": -6 },
+    "head": { "y": -2, "rotation": -7 },
+    "left_upper_arm": { "rotation": 134 },
+    "left_forearm": { "rotation": 20 },
+    "left_hand": { "rotation": 10 },
+    "right_upper_arm": { "rotation": -134 },
+    "right_forearm": { "rotation": -20 },
+    "right_hand": { "rotation": -10 },
+    "left_leg": { "rotation": 8 },
+    "left_foot": { "rotation": -6 },
+    "right_leg": { "rotation": -8 },
+    "right_foot": { "rotation": 6 },
+    "tail_base": { "rotation": -16 },
+    "tail_mid": { "rotation": -18 },
+    "tail_tip": { "rotation": -14 }
+  }
+}

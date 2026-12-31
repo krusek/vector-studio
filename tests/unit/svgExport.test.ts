@@ -244,3 +244,86 @@ describe("bundled starter-mascot (Pip the Bot)", () => {
     expect(midWaveSvg).not.toBe(restSvg);
   });
 });
+
+describe("bundled monkeysee character", () => {
+  const monkeyDir = path.resolve(process.cwd(), "characters/monkeysee");
+
+  it("validates rig, cheer pose, idle and jump-cheer animations with zero orphaned-node warnings and exports valid SVG", () => {
+    const rigRaw = fs.readFileSync(path.join(monkeyDir, "rig.vstudio.json"), "utf8");
+    const poseRaw = fs.readFileSync(
+      path.join(monkeyDir, "poses/cheer.pose.json"),
+      "utf8",
+    );
+    const idleRaw = fs.readFileSync(
+      path.join(monkeyDir, "animations/idle.anim.json"),
+      "utf8",
+    );
+    const jumpCheerRaw = fs.readFileSync(
+      path.join(monkeyDir, "animations/jump-cheer.anim.json"),
+      "utf8",
+    );
+
+    const rigResult = parseRigJson(rigRaw);
+    expect(rigResult.ok).toBe(true);
+    if (!rigResult.ok) return;
+
+    const poseResult = parsePoseJson(poseRaw);
+    expect(poseResult.ok).toBe(true);
+    if (!poseResult.ok) return;
+
+    const idleResult = parseAnimationJson(idleRaw);
+    expect(idleResult.ok).toBe(true);
+    if (!idleResult.ok) return;
+
+    const jumpCheerResult = parseAnimationJson(jumpCheerRaw);
+    expect(jumpCheerResult.ok).toBe(true);
+    if (!jumpCheerResult.ok) return;
+
+    expect(rigResult.data.name).toBe("MonkeySee");
+    expect(rigResult.data.canvas).toEqual({
+      width: 500,
+      height: 500,
+      background: "#0f172a",
+    });
+
+    // Zero orphaned-node warnings across pose, idle, and jump-cheer
+    expect(evaluateScene(rigResult.data, { pose: poseResult.data }).warnings).toEqual([]);
+    expect(
+      evaluateScene(rigResult.data, { animation: idleResult.data, time: 1.2 }).warnings,
+    ).toEqual([]);
+    expect(
+      evaluateScene(rigResult.data, { animation: jumpCheerResult.data, time: 0.7 }).warnings,
+    ).toEqual([]);
+
+    // Valid standalone SVG exports for rest, pose, idle, and mid-jump frames
+    const restSvg = exportFrameToSvg(rigResult.data);
+    const poseSvg = exportFrameToSvg(rigResult.data, { pose: poseResult.data });
+    const idleSvg = exportFrameToSvg(rigResult.data, {
+      animation: idleResult.data,
+      time: 1.2,
+    });
+    const midJumpSvg = exportFrameToSvg(rigResult.data, {
+      animation: jumpCheerResult.data,
+      time: 0.7,
+    });
+
+    for (const svg of [restSvg, poseSvg, idleSvg, midJumpSvg]) {
+      expect(svg).toContain('xmlns="http://www.w3.org/2000/svg"');
+      expect(svg).toContain('viewBox="0 0 500 500"');
+      expect(svg).toContain('id="head"');
+      expect(svg).toContain('id="head_face"');
+      expect(svg).toContain('id="head_hair"');
+      expect(svg).toContain('id="tail_base"');
+      expect(svg).toContain('id="tail_mid"');
+      expect(svg).toContain('id="tail_tip"');
+      expect(svg).toContain('id="left_upper_arm"');
+      expect(svg).toContain('id="right_upper_arm"');
+      expect(svg.trim().endsWith("</svg>")).toBe(true);
+    }
+
+    expect(poseSvg).not.toBe(restSvg);
+    expect(idleSvg).not.toBe(restSvg);
+    expect(midJumpSvg).not.toBe(restSvg);
+  });
+});
+

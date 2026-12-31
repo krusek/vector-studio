@@ -1,0 +1,224 @@
+{
+  "schemaVersion": "1.0",
+  "type": "animation",
+  "name": "Jump Cheer",
+  "rig": "../rig.vstudio.json",
+  "duration": 1.6,
+  "fps": 24,
+  "loop": true,
+  "tracks": [
+    {
+      "nodeId": "body_root",
+      "property": "y",
+      "keyframes": [
+        { "time": 0, "value": 0, "easing": "easeInOut" },
+        { "time": 0.25, "value": 16, "easing": "easeInOut" },
+        { "time": 0.7, "value": -60, "easing": "easeOut" },
+        { "time": 1.15, "value": 12, "easing": "easeIn" },
+        { "time": 1.6, "value": 0, "easing": "easeInOut" }
+      ]
+    },
+    {
+      "nodeId": "body_root",
+      "property": "scaleX",
+      "keyframes": [
+        { "time": 0, "value": 1, "easing": "easeInOut" },
+        { "time": 0.25, "value": 1.08, "easing": "easeInOut" },
+        { "time": 0.5, "value": 0.94, "easing": "easeOut" },
+        { "time": 0.7, "value": 0.97, "easing": "easeInOut" },
+        { "time": 1.15, "value": 1.09, "easing": "easeOut" },
+        { "time": 1.6, "value": 1, "easing": "easeInOut" }
+      ]
+    },
+    {
+      "nodeId": "body_root",
+      "property": "scaleY",
+      "keyframes": [
+        { "time": 0, "value": 1, "easing": "easeInOut" },
+        { "time": 0.25, "value": 0.91, "easing": "easeInOut" },
+        { "time": 0.5, "value": 1.06, "easing": "easeOut" },
+        { "time": 0.7, "value": 1.03, "easing": "easeInOut" },
+        { "time": 1.15, "value": 0.91, "easing": "easeOut" },
+        { "time": 1.6, "value": 1, "easing": "easeInOut" }
+      ]
+    },
+    {
+      "nodeId": "ground_shadow",
+      "property": "scaleX",
+      "keyframes": [
+        { "time": 0, "value": 1, "easing": "easeInOut" },
+        { "time": 0.25, "value": 1.12, "easing": "easeInOut" },
+        { "time": 0.7, "value": 0.58, "easing": "easeOut" },
+        { "time": 1.15, "value": 1.14, "easing": "easeIn" },
+        { "time": 1.6, "value": 1, "easing": "easeInOut" }
+      ]
+    },
+    {
+      "nodeId": "ground_shadow",
+      "property": "scaleY",
+      "keyframes": [
+        { "time": 0, "value": 1, "easing": "easeInOut" },
+        { "time": 0.25, "value": 1.08, "easing": "easeInOut" },
+        { "time": 0.7, "value": 0.65, "easing": "easeOut" },
+        { "time": 1.15, "value": 1.1, "easing": "easeIn" },
+        { "time": 1.6, "value": 1, "easing": "easeInOut" }
+      ]
+    },
+    {
+      "nodeId": "ground_shadow",
+      "property": "opacity",
+      "keyframes": [
+        { "time": 0, "value": 0.45, "easing": "easeInOut" },
+        { "time": 0.25, "value": 0.52, "easing": "easeInOut" },
+        { "time": 0.7, "value": 0.2, "easing": "easeOut" },
+        { "time": 1.15, "value": 0.52, "easing": "easeIn" },
+        { "time": 1.6, "value": 0.45, "easing": "easeInOut" }
+      ]
+    },
+    {
+      "nodeId": "head",
+      "property": "y",
+      "keyframes": [
+        { "time": 0, "value": 0, "easing": "easeInOut" },
+        { "time": 0.25, "value": 3, "easing": "easeInOut" },
+        { "time": 0.7, "value": -5, "easing": "easeOut" },
+        { "time": 1.15, "value": 4, "easing": "easeIn" },
+        { "time": 1.6, "value": 0, "easing": "easeInOut" }
+      ]
+    },
+    {
+      "nodeId": "head",
+      "property": "rotation",
+      "keyframes": [
+        { "time": 0, "value": 0, "easing": "easeInOut" },
+        { "time": 0.25, "value": 5, "easing": "easeInOut" },
+        { "time": 0.7, "value": -8, "easing": "easeOut" },
+        { "time": 1.15, "value": 4, "easing": "easeInOut" },
+        { "time": 1.6, "value": 0, "easing": "easeInOut" }
+      ]
+    },
+    {
+      "nodeId": "left_upper_arm",
+      "property": "rotation",
+      "keyframes": [
+        { "time": 0, "value": 4, "easing": "easeInOut" },
+        { "time": 0.25, "value": -18, "easing": "easeInOut" },
+        { "time": 0.65, "value": 144, "easing": "easeOut" },
+        { "time": 0.85, "value": 134, "easing": "easeInOut" },
+        { "time": 1.18, "value": 16, "easing": "easeInOut" },
+        { "time": 1.6, "value": 4, "easing": "easeInOut" }
+      ]
+    },
+    {
+      "nodeId": "left_forearm",
+      "property": "rotation",
+      "keyframes": [
+        { "time": 0, "value": -6, "easing": "easeInOut" },
+        { "time": 0.25, "value": -22, "easing": "easeInOut" },
+        { "time": 0.7, "value": 22, "easing": "easeOut" },
+        { "time": 1.18, "value": -10, "easing": "easeInOut" },
+        { "time": 1.6, "value": -6, "easing": "easeInOut" }
+      ]
+    },
+    {
+      "nodeId": "right_upper_arm",
+      "property": "rotation",
+      "keyframes": [
+        { "time": 0, "value": -4, "easing": "easeInOut" },
+        { "time": 0.25, "value": 18, "easing": "easeInOut" },
+        { "time": 0.65, "value": -144, "easing": "easeOut" },
+        { "time": 0.85, "value": -134, "easing": "easeInOut" },
+        { "time": 1.18, "value": -16, "easing": "easeInOut" },
+        { "time": 1.6, "value": -4, "easing": "easeInOut" }
+      ]
+    },
+    {
+      "nodeId": "right_forearm",
+      "property": "rotation",
+      "keyframes": [
+        { "time": 0, "value": 6, "easing": "easeInOut" },
+        { "time": 0.25, "value": 22, "easing": "easeInOut" },
+        { "time": 0.7, "value": -22, "easing": "easeOut" },
+        { "time": 1.18, "value": 10, "easing": "easeInOut" },
+        { "time": 1.6, "value": 6, "easing": "easeInOut" }
+      ]
+    },
+    {
+      "nodeId": "left_leg",
+      "property": "rotation",
+      "keyframes": [
+        { "time": 0, "value": 0, "easing": "easeInOut" },
+        { "time": 0.25, "value": 10, "easing": "easeInOut" },
+        { "time": 0.7, "value": 20, "easing": "easeOut" },
+        { "time": 1.15, "value": 8, "easing": "easeInOut" },
+        { "time": 1.6, "value": 0, "easing": "easeInOut" }
+      ]
+    },
+    {
+      "nodeId": "left_foot",
+      "property": "rotation",
+      "keyframes": [
+        { "time": 0, "value": 0, "easing": "easeInOut" },
+        { "time": 0.25, "value": -10, "easing": "easeInOut" },
+        { "time": 0.7, "value": 14, "easing": "easeOut" },
+        { "time": 1.15, "value": -8, "easing": "easeInOut" },
+        { "time": 1.6, "value": 0, "easing": "easeInOut" }
+      ]
+    },
+    {
+      "nodeId": "right_leg",
+      "property": "rotation",
+      "keyframes": [
+        { "time": 0, "value": 0, "easing": "easeInOut" },
+        { "time": 0.25, "value": -10, "easing": "easeInOut" },
+        { "time": 0.7, "value": -20, "easing": "easeOut" },
+        { "time": 1.15, "value": -8, "easing": "easeInOut" },
+        { "time": 1.6, "value": 0, "easing": "easeInOut" }
+      ]
+    },
+    {
+      "nodeId": "right_foot",
+      "property": "rotation",
+      "keyframes": [
+        { "time": 0, "value": 0, "easing": "easeInOut" },
+        { "time": 0.25, "value": 10, "easing": "easeInOut" },
+        { "time": 0.7, "value": -14, "easing": "easeOut" },
+        { "time": 1.15, "value": 8, "easing": "easeInOut" },
+        { "time": 1.6, "value": 0, "easing": "easeInOut" }
+      ]
+    },
+    {
+      "nodeId": "tail_base",
+      "property": "rotation",
+      "keyframes": [
+        { "time": 0, "value": 0, "easing": "easeInOut" },
+        { "time": 0.25, "value": 12, "easing": "easeInOut" },
+        { "time": 0.7, "value": -22, "easing": "easeOut" },
+        { "time": 1.15, "value": 14, "easing": "easeInOut" },
+        { "time": 1.6, "value": 0, "easing": "easeInOut" }
+      ]
+    },
+    {
+      "nodeId": "tail_mid",
+      "property": "rotation",
+      "keyframes": [
+        { "time": 0, "value": 0, "easing": "easeInOut" },
+        { "time": 0.3, "value": 16, "easing": "easeInOut" },
+        { "time": 0.75, "value": -20, "easing": "easeOut" },
+        { "time": 1.2, "value": 18, "easing": "easeInOut" },
+        { "time": 1.6, "value": 0, "easing": "easeInOut" }
+      ]
+    },
+    {
+      "nodeId": "tail_tip",
+      "property": "rotation",
+      "keyframes": [
+        { "time": 0, "value": 0, "easing": "easeInOut" },
+        { "time": 0.35, "value": 18, "easing": "easeInOut" },
+        { "time": 0.8, "value": -22, "easing": "easeOut" },
+        { "time": 1.25, "value": 16, "easing": "easeInOut" },
+        { "time": 1.6, "value": 0, "easing": "easeInOut" }
+      ]
+    }
+  ]
+}
