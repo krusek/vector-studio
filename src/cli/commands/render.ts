@@ -6,6 +6,10 @@ import {
 } from "../../core/contactSheet";
 import { evaluateScene } from "../../core/evaluate";
 import {
+  resolveOnionSkinConfig,
+  type OnionSkinConfig,
+} from "../../core/onionSkin";
+import {
   parseAnimationJson,
   parsePoseJson,
   parseRigJson,
@@ -184,6 +188,7 @@ export async function runRenderCommand(
     if (args.times !== undefined) invalidFlags.push("--times");
     if (args.frames !== undefined) invalidFlags.push("--frames");
     if (args.contactSheet) invalidFlags.push("--contact-sheet");
+    if (args.onionSkin) invalidFlags.push("--onion-skin");
     if (invalidFlags.length > 0) {
       throw new CliError(
         EXIT_USAGE_ERROR,
@@ -340,6 +345,16 @@ export async function runRenderCommand(
     }
   }
 
+  const onionSkinConfig: OnionSkinConfig | undefined =
+    args.onionSkin && kind === "animation"
+      ? resolveOnionSkinConfig({
+          beforeCount: args.onionBefore,
+          afterCount: args.onionAfter,
+          mode: args.onionMode,
+          opacity: args.onionOpacity,
+        })
+      : undefined;
+
   const outputs: RenderedOutputFile[] = [];
   let contactSheetMeta: RenderJsonOutput["contactSheet"];
 
@@ -359,6 +374,7 @@ export async function runRenderCommand(
       background: effectiveBackground,
       showPivots: args.showPivots,
       pivotLabels: args.pivotLabels ?? false,
+      onionSkin: onionSkinConfig,
     });
 
     const { png, width, height } = rasterizeSvgToPng(sheet.svg);
@@ -396,6 +412,7 @@ export async function runRenderCommand(
         background: effectiveBackground,
         showPivots: args.showPivots,
         pivotLabels: args.pivotLabels ?? true,
+        onionSkin: onionSkinConfig,
       });
 
       if (format === "svg") {
@@ -437,6 +454,7 @@ export async function runRenderCommand(
       background: effectiveBackground,
       showPivots: args.showPivots,
       pivotLabels: args.pivotLabels ?? true,
+      onionSkin: onionSkinConfig,
     });
 
     if (format === "svg") {
@@ -479,6 +497,7 @@ export async function runRenderCommand(
     background: effectiveBackground,
     timestamps,
     ...(contactSheetMeta ? { contactSheet: contactSheetMeta } : {}),
+    ...(onionSkinConfig ? { onionSkin: onionSkinConfig } : {}),
     outputs,
     warnings,
   };

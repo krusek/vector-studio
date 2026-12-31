@@ -26,12 +26,20 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import { evaluateScene } from "../../core/evaluate";
 import {
   IDENTITY_MATRIX,
   applyMatrixToPoint,
   invertMatrix,
   matrixToSvg,
 } from "../../core/math";
+import {
+  DEFAULT_ONION_SKIN_CONFIG,
+  buildOnionSkinTintFilterMatrix,
+  computeOnionSkinGhosts,
+  type OnionSkinConfig,
+  type OnionSkinGhost,
+} from "../../core/onionSkin";
 import {
   findClosestPointOnPath,
   formatPathNumber,
@@ -47,6 +55,7 @@ import {
 import { buildClipPathId } from "../../core/svgExport";
 import { findNodeById, findParentOf, type ShapeKind } from "../../core/tree";
 import type {
+  AnimationDocument,
   EvaluatedNode,
   EvaluationResult,
   Matrix2D,
@@ -106,6 +115,10 @@ export function resolveCanvasTargetNodeId(
 export interface CanvasViewportProps {
   rig: RigDocument | null;
   evaluation: EvaluationResult | null;
+  activeAnimation?: AnimationDocument | null;
+  currentTime?: number;
+  onionSkinEnabled?: boolean;
+  onionSkinOptions?: OnionSkinConfig;
   mode: EditorMode;
   tool: CanvasTool;
   showAllPivots: boolean;
@@ -315,9 +328,53 @@ function renderClipGeometryPrimitive(node: ShapeNode, matrix: Matrix2D) {
   }
 }
 
+function renderGhostShapePrimitive(node: ShapeNode) {
+  const g = node.geometry;
+  const commonProps = {
+    fill: node.style.fill,
+    stroke: node.style.stroke,
+    strokeWidth: node.style.strokeWidth,
+    strokeLinecap: node.style.strokeLinecap,
+    strokeLinejoin: node.style.strokeLinejoin,
+  };
+
+  switch (g.kind) {
+    case "path":
+      return <path d={g.d} {...commonProps} />;
+    case "rect":
+      return (
+        <rect
+          x={g.x}
+          y={g.y}
+          width={g.width}
+          height={g.height}
+          rx={g.rx}
+          ry={g.ry}
+          {...commonProps}
+        />
+      );
+    case "circle":
+      return <circle cx={g.cx} cy={g.cy} r={g.r} {...commonProps} />;
+    case "ellipse":
+      return (
+        <ellipse cx={g.cx} cy={g.cy} rx={g.rx} ry={g.ry} {...commonProps} />
+      );
+    case "polygon":
+      return <polygon points={g.points} {...commonProps} />;
+    case "line":
+      return (
+        <line x1={g.x1} y1={g.y1} x2={g.x2} y2={g.y2} {...commonProps} />
+      );
+  }
+}
+
 export function CanvasViewport({
   rig,
   evaluation,
+  activeAnimation = null,
+  currentTime = 0,
+  onionSkinEnabled = false,
+  onionSkinOptions = DEFAULT_ONION_SKIN_CONFIG,
   mode,
   tool,
   showAllPivots,
@@ -1284,6 +1341,125 @@ export function CanvasViewport({
     return defs;
   }, [evaluation]);
 
+  const onionSkinLayers = useMemo(() => {
+    if (
+      mode !== "animation" ||
+      !onionSkinEnabled ||
+      !rig ||
+      !activeAnimation
+    ) {
+      return [];
+    }
+    const ghosts: OnionSkinGhost[] = computeOnionSkinGhosts(
+      activeAnimation,
+      currentTime,
+      onionSkinOptions,
+    );
+    return ghosts.map((ghost) => {
+      const ghostEval = evaluateScene(rig, {
+        animation: activeAnimation,
+        time: ghost.time,
+      });
+      const prefix = `canvas-${ghost.idPrefix}`;
+      const ghostClips: Array<{
+        id: string;
+        clipShapeNode: ShapeNode;
+        matrix: Matrix2D;
+      }> = [];
+      const seen = new Set<string>();
+      for (const ev of ghostEval.nodes.values()) {
+        if (!ev.effectiveVisible || !ev.resolvedClip) continue;
+        const clipId = buildClipPathId(
+          ev.id,
+          ev.resolvedClip.clipShapeId,
+          prefix,
+        );
+        if (seen.has(clipId)) continue;
+        seen.add(clipId);
+        ghostClips.push({
+          id: clipId,
+          clipShapeNode: ev.resolvedClip.clipShapeNode,
+          matrix: ev.resolvedClip.matrix,
+        });
+      }
+      return {
+        ghost,
+        prefix,
+        evaluation: ghostEval,
+        clipDefs: ghostClips,
+      };
+    });
+  }, [mode, onionSkinEnabled, rig, activeAnimation, currentTime, onionSkinOptions]);
+
+  const onionSkinFilterMatrices = useMemo(() => {
+    if (onionSkinLayers.length === 0) return null;
+    return {
+      before: buildOnionSkinTintFilterMatrix(onionSkinOptions.beforeTint),
+      after: buildOnionSkinTintFilterMatrix(onionSkinOptions.afterTint),
+    };
+  }, [onionSkinLayers.length, onionSkinOptions.beforeTint, onionSkinOptions.afterTint]);
+
+  const renderGhostNode = (
+    node: RigNode,
+    ghostEval: EvaluationResult,
+    clipPrefix: string,
+  ): ReactNode => {
+    const ev = ghostEval.nodes.get(node.id);
+    if (!ev || !ev.effectiveVisible) return null;
+
+    const transformAttr = matrixToSvg(ev.localMatrix);
+    const opacityAttr =
+      ev.localTransform.opacity < 1 ? ev.localTransform.opacity : undefined;
+    const clipId = ev.resolvedClip
+      ? buildClipPathId(node.id, ev.resolvedClip.clipShapeId, clipPrefix)
+      : undefined;
+
+    if (node.type === "shape") {
+      const shapeGroup = (
+        <g
+          key={clipId ? undefined : node.id}
+          transform={transformAttr}
+          opacity={opacityAttr}
+        >
+          {renderGhostShapePrimitive(node)}
+        </g>
+      );
+      return clipId ? (
+        <g key={node.id} clipPath={`url(#${clipId})`}>
+          {shapeGroup}
+        </g>
+      ) : (
+        shapeGroup
+      );
+    }
+
+    const childById = new Map(node.children.map((c) => [c.id, c]));
+    const orderedChildren = ev.sortedChildIds
+      ? ev.sortedChildIds
+          .map((id) => childById.get(id))
+          .filter((c): c is RigNode => c !== undefined)
+      : node.children;
+
+    const groupEl = (
+      <g
+        key={clipId ? undefined : node.id}
+        transform={transformAttr}
+        opacity={opacityAttr}
+      >
+        {orderedChildren.map((child) =>
+          renderGhostNode(child, ghostEval, clipPrefix),
+        )}
+      </g>
+    );
+    return clipId ? (
+      <g key={node.id} clipPath={`url(#${clipId})`}>
+        {groupEl}
+      </g>
+    ) : (
+      groupEl
+    );
+  };
+
   const renderRigNode = (node: RigNode): ReactNode => {
     if (!evaluation) return null;
     const ev = evaluation.nodes.get(node.id);
@@ -1658,6 +1834,39 @@ export function CanvasViewport({
               {renderClipGeometryPrimitive(def.clipShapeNode, def.matrix)}
             </clipPath>
           ))}
+          {onionSkinFilterMatrices && (
+            <>
+              <filter
+                id="canvas-onion-filter-before"
+                colorInterpolationFilters="sRGB"
+              >
+                <feColorMatrix
+                  type="matrix"
+                  values={onionSkinFilterMatrices.before}
+                />
+              </filter>
+              <filter
+                id="canvas-onion-filter-after"
+                colorInterpolationFilters="sRGB"
+              >
+                <feColorMatrix
+                  type="matrix"
+                  values={onionSkinFilterMatrices.after}
+                />
+              </filter>
+            </>
+          )}
+          {onionSkinLayers.map((layer) =>
+            layer.clipDefs.map((def) => (
+              <clipPath
+                key={def.id}
+                id={def.id}
+                clipPathUnits="userSpaceOnUse"
+              >
+                {renderClipGeometryPrimitive(def.clipShapeNode, def.matrix)}
+              </clipPath>
+            )),
+          )}
         </defs>
 
         {/* Subtle infinite workspace grid */}
@@ -1692,6 +1901,21 @@ export function CanvasViewport({
                 }
               }}
             />
+
+            {/* Onion-Skin Ghost Layers (rendered behind active character, non-interactive) */}
+            {onionSkinLayers.map((layer) => (
+              <g
+                key={layer.ghost.idPrefix}
+                className="onion-skin-ghost"
+                data-onion-skin={layer.ghost.direction}
+                data-onion-step={layer.ghost.step}
+                pointerEvents="none"
+                filter={`url(#canvas-onion-filter-${layer.ghost.direction})`}
+                opacity={layer.ghost.opacity}
+              >
+                {renderGhostNode(rig.root, layer.evaluation, layer.prefix)}
+              </g>
+            ))}
 
             {/* Evaluated Rig Scene */}
             {renderRigNode(rig.root)}

@@ -1,3 +1,5 @@
+import type { OnionSkinConfig } from "../core/onionSkin";
+
 export const EXIT_OK = 0 as const;
 export const EXIT_DOMAIN_ERROR = 1 as const;
 export const EXIT_USAGE_ERROR = 2 as const;
@@ -106,6 +108,7 @@ export interface RenderJsonOutput {
     tileHeight: number;
     frameCount: number;
   };
+  onionSkin?: OnionSkinConfig;
   outputs: RenderedOutputFile[];
   warnings: Array<{
     code: string;

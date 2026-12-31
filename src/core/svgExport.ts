@@ -1,5 +1,10 @@
 import { evaluateScene, type EvaluateSceneOptions } from "./evaluate";
 import { applyMatrixToPoint, formatSvgNumber, matrixToSvg } from "./math";
+import {
+  buildOnionSkinTintFilterMatrix,
+  computeOnionSkinGhosts,
+  type OnionSkinOptions,
+} from "./onionSkin";
 import type {
   EvaluatedNode,
   EvaluationResult,
@@ -14,6 +19,8 @@ export interface SvgExportOptions extends EvaluateSceneOptions {
   showPivots?: boolean;
   pivotLabels?: boolean;
   idPrefix?: string;
+  /** Optional onion-skin configuration (applied when `animation` is provided). */
+  onionSkin?: OnionSkinOptions;
 }
 
 export type ExportFrameOptions = SvgExportOptions;
@@ -110,11 +117,13 @@ function renderShapeElement(
   node: ShapeNode,
   evaluated: EvaluatedNode,
   indent: string,
+  omitNodeIds = false,
 ): string {
-  const commonAttrs: string[] = [
-    `id="${escapeXmlAttr(node.id)}"`,
-    `transform="${matrixToSvg(evaluated.localMatrix)}"`,
-  ];
+  const commonAttrs: string[] = [];
+  if (!omitNodeIds) {
+    commonAttrs.push(`id="${escapeXmlAttr(node.id)}"`);
+  }
+  commonAttrs.push(`transform="${matrixToSvg(evaluated.localMatrix)}"`);
   if (evaluated.localTransform.opacity < 1) {
     commonAttrs.push(
       `opacity="${formatSvgNumber(evaluated.localTransform.opacity)}"`,
@@ -159,6 +168,7 @@ function renderNode(
   idPrefix: string,
   clipDefs: string[],
   emittedClipIds: Set<string>,
+  omitNodeIds = false,
 ): string | null {
   const evaluated = evaluatedMap.get(node.id);
   if (!evaluated || !evaluated.effectiveVisible) {
@@ -193,12 +203,13 @@ function renderNode(
   let innerMarkup: string;
 
   if (node.type === "shape") {
-    innerMarkup = renderShapeElement(node, evaluated, innerIndent);
+    innerMarkup = renderShapeElement(node, evaluated, innerIndent, omitNodeIds);
   } else {
-    const groupAttrs: string[] = [
-      `id="${escapeXmlAttr(node.id)}"`,
-      `transform="${matrixToSvg(evaluated.localMatrix)}"`,
-    ];
+    const groupAttrs: string[] = [];
+    if (!omitNodeIds) {
+      groupAttrs.push(`id="${escapeXmlAttr(node.id)}"`);
+    }
+    groupAttrs.push(`transform="${matrixToSvg(evaluated.localMatrix)}"`);
     if (evaluated.localTransform.opacity < 1) {
       groupAttrs.push(
         `opacity="${formatSvgNumber(evaluated.localTransform.opacity)}"`,
@@ -224,6 +235,7 @@ function renderNode(
           idPrefix,
           clipDefs,
           emittedClipIds,
+          omitNodeIds,
         ),
       )
       .filter((line): line is string => line !== null);
@@ -352,23 +364,69 @@ export function renderFrameInnerSvg(
       ? options.background
       : rig.canvas.background;
   const idPrefix = options?.idPrefix ?? "";
-  const clipDefs: string[] = [];
+  const sanitizedOuterPrefix = sanitizeSvgId(idPrefix);
+  const defs: string[] = [];
   const emittedClipIds = new Set<string>();
+
+  const ghostBlocks: string[] = [];
+  if (options?.onionSkin && options.animation) {
+    const currentTime = options.time ?? 0;
+    const ghosts = computeOnionSkinGhosts(
+      options.animation,
+      currentTime,
+      options.onionSkin,
+    );
+    for (const ghost of ghosts) {
+      const ghostEval = evaluateScene(rig, {
+        animation: options.animation,
+        time: ghost.time,
+      });
+      const ghostPrefix = `${idPrefix}${ghost.idPrefix}`;
+      const filterId = `${sanitizedOuterPrefix}${ghost.idPrefix}vstudio-onion-tint`;
+      const matrixValues = buildOnionSkinTintFilterMatrix(ghost.tint);
+      defs.push(
+        [
+          `    <filter id="${escapeXmlAttr(filterId)}" color-interpolation-filters="sRGB">`,
+          `      <feColorMatrix type="matrix" values="${matrixValues}" />`,
+          "    </filter>",
+        ].join("\n"),
+      );
+
+      const ghostRootSvg = renderNode(
+        rig.root,
+        ghostEval.nodes,
+        2,
+        ghostPrefix,
+        defs,
+        emittedClipIds,
+        true,
+      );
+      if (ghostRootSvg) {
+        ghostBlocks.push(
+          [
+            `  <g data-onion-skin="${ghost.direction}" data-onion-step="${ghost.step}" opacity="${formatSvgNumber(ghost.opacity)}" filter="url(#${escapeXmlAttr(filterId)})">`,
+            ghostRootSvg,
+            "  </g>",
+          ].join("\n"),
+        );
+      }
+    }
+  }
 
   const rootSvg = renderNode(
     rig.root,
     evaluated.nodes,
     1,
     idPrefix,
-    clipDefs,
+    defs,
     emittedClipIds,
   );
 
   const lines: string[] = [];
 
-  if (clipDefs.length > 0) {
+  if (defs.length > 0) {
     lines.push("  <defs>");
-    lines.push(...clipDefs);
+    lines.push(...defs);
     lines.push("  </defs>");
   }
 
@@ -380,6 +438,10 @@ export function renderFrameInnerSvg(
     lines.push(
       `  <rect width="${formatSvgNumber(width)}" height="${formatSvgNumber(height)}" fill="${escapeXmlAttr(effectiveBackground)}" />`,
     );
+  }
+
+  for (const ghostBlock of ghostBlocks) {
+    lines.push(ghostBlock);
   }
 
   if (rootSvg) {

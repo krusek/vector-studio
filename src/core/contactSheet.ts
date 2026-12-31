@@ -1,4 +1,5 @@
 import { formatSvgNumber } from "./math";
+import type { OnionSkinOptions } from "./onionSkin";
 import { renderFrameInnerSvg } from "./svgExport";
 import type { AnimationDocument, PoseDocument, RigDocument } from "./types";
 
@@ -32,6 +33,8 @@ export interface ContactSheetOptions {
   background?: string;
   showPivots?: boolean;
   pivotLabels?: boolean;
+  /** Optional onion-skin configuration applied to each animation tile. */
+  onionSkin?: OnionSkinOptions;
 }
 
 export interface ContactSheetResult {
@@ -157,6 +160,7 @@ export function composeContactSheetSvg(
       showPivots: options?.showPivots,
       pivotLabels,
       idPrefix: `tile-${tile.index}-`,
+      onionSkin: options?.onionSkin,
     });
 
     const labelText =

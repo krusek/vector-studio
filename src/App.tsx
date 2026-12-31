@@ -231,6 +231,12 @@ export function App() {
             store.setTool("pen");
           }
           break;
+        case "o":
+          if (store.mode === "animation") {
+            e.preventDefault();
+            store.toggleOnionSkin();
+          }
+          break;
         default:
           break;
       }
@@ -269,6 +275,10 @@ export function App() {
     <CanvasViewport
       rig={store.rig}
       evaluation={store.evaluation}
+      activeAnimation={store.activeAnimation}
+      currentTime={store.currentTime}
+      onionSkinEnabled={store.onionSkinEnabled}
+      onionSkinOptions={store.onionSkinOptions}
       mode={store.mode}
       tool={store.tool}
       showAllPivots={store.showAllPivots}
@@ -335,6 +345,10 @@ export function App() {
       isPlaying={store.isPlaying}
       selectedNodeId={store.selectedNodeId}
       selectedKeyframe={store.selectedKeyframe}
+      onionSkinEnabled={store.onionSkinEnabled}
+      onionSkinOptions={store.onionSkinOptions}
+      onToggleOnionSkin={store.toggleOnionSkin}
+      onUpdateOnionSkinOptions={store.updateOnionSkinOptions}
       onSetCurrentTime={store.setCurrentTime}
       onSetIsPlaying={store.setIsPlaying}
       onTogglePlay={store.togglePlay}
@@ -360,9 +374,14 @@ export function App() {
         characters={store.characters}
         activeCharacterId={store.activeCharacterId}
         activeCharacter={store.activeCharacter}
+        rig={store.rig}
         mode={store.mode}
+        currentTime={store.currentTime}
         activePosePath={store.activePosePath}
         activeAnimPath={store.activeAnimPath}
+        hasActivePose={Boolean(store.activePose)}
+        hasActiveAnimation={Boolean(store.activeAnimation)}
+        poseLibrary={store.poseLibrary}
         isDirty={store.isDirty}
         dirtyFiles={store.dirtyFiles}
         canUndo={store.canUndo}
@@ -373,6 +392,9 @@ export function App() {
         onSelectAnimation={(path) => void store.selectAnimation(path)}
         onCreatePose={store.createPose}
         onCreateAnimation={store.createAnimation}
+        onApplyPoseAtPlayhead={store.applyPoseAtPlayhead}
+        onSaveCurrentFrameAsPose={store.saveCurrentFrameAsPose}
+        onMirrorActivePoseOrFrame={store.mirrorActivePoseOrFrame}
         onUndo={store.undo}
         onRedo={store.redo}
         onSave={() => void store.saveActive()}
@@ -428,6 +450,16 @@ export function App() {
                   title="Stop and rewind"
                 >
                   <Square size={13} />
+                </button>
+                <button
+                  type="button"
+                  className={`icon-btn icon-btn--sm ${store.onionSkinEnabled ? "is-active-onion" : ""}`}
+                  onClick={store.toggleOnionSkin}
+                  aria-pressed={store.onionSkinEnabled}
+                  aria-label="Toggle Onion Skinning"
+                  title="Toggle Onion Skinning (O)"
+                >
+                  <Layers size={13} />
                 </button>
                 <input
                   type="range"

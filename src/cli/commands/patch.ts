@@ -572,7 +572,42 @@ function toRigOps(ops: RawPatchOp[]): {
   return { rigOps, domainErrors };
 }
 
-function toPoseOps(ops: RawPatchOp[]): PosePatchOp[] {
+function validatePoseOpsCompatibility(ops: RawPatchOp[]): void {
+  for (const op of ops) {
+    switch (op.kind) {
+      case "set-transform":
+        parseTransformPairs(op.pairs);
+        break;
+      case "set-variant":
+      case "remove-node":
+        break;
+      case "mirror":
+        if (op.time !== undefined) {
+          throw new CliError(
+            EXIT_USAGE_ERROR,
+            "--time cannot be used with --mirror on pose files.",
+          );
+        }
+        if (op.easing !== undefined) {
+          throw new CliError(
+            EXIT_USAGE_ERROR,
+            "--easing cannot be used with --mirror on pose files.",
+          );
+        }
+        break;
+      default:
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          `Flag --${op.kind} is not supported on pose files.`,
+        );
+    }
+  }
+}
+
+function toPoseOps(
+  ops: RawPatchOp[],
+  referencedRig: import("../../core/types").RigDocument | null,
+): PosePatchOp[] {
   return ops.map((op): PosePatchOp => {
     switch (op.kind) {
       case "set-transform":
@@ -592,6 +627,14 @@ function toPoseOps(ops: RawPatchOp[]): PosePatchOp[] {
           kind: "remove-node",
           nodeId: op.nodeId,
         };
+      case "mirror":
+        if (!referencedRig) {
+          throw new Error("Referenced rig required for --mirror on pose.");
+        }
+        return {
+          kind: "mirror",
+          rig: referencedRig,
+        };
       default:
         throw new CliError(
           EXIT_USAGE_ERROR,
@@ -601,7 +644,36 @@ function toPoseOps(ops: RawPatchOp[]): PosePatchOp[] {
   });
 }
 
-function toAnimationOps(ops: RawPatchOp[]): AnimationPatchOp[] {
+function validateAnimationOpsCompatibility(ops: RawPatchOp[]): void {
+  for (const op of ops) {
+    switch (op.kind) {
+      case "set-keyframe":
+      case "delete-keyframe":
+      case "set-meta":
+      case "apply-pose":
+        break;
+      case "mirror":
+        if (op.time === undefined) {
+          throw new CliError(
+            EXIT_USAGE_ERROR,
+            "--mirror on animation files requires --time <seconds>.",
+          );
+        }
+        break;
+      default:
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          `Flag --${op.kind} is not supported on animation files.`,
+        );
+    }
+  }
+}
+
+function toAnimationOps(
+  ops: RawPatchOp[],
+  loadedPoses: Map<string, import("../../core/types").PoseDocument>,
+  referencedRig: import("../../core/types").RigDocument | null,
+): AnimationPatchOp[] {
   return ops.map((op): AnimationPatchOp => {
     switch (op.kind) {
       case "set-keyframe": {
@@ -714,6 +786,37 @@ function toAnimationOps(ops: RawPatchOp[]): AnimationPatchOp[] {
         }
         return out;
       }
+      case "apply-pose": {
+        const pose = loadedPoses.get(op.posePath);
+        if (!pose) {
+          throw new Error(`Pose "${op.posePath}" was not loaded.`);
+        }
+        return {
+          kind: "apply-pose",
+          pose,
+          poseLabel: op.posePath,
+          time: op.time,
+          easing: op.easing,
+          rig: referencedRig ?? undefined,
+        };
+      }
+      case "mirror": {
+        if (op.time === undefined) {
+          throw new CliError(
+            EXIT_USAGE_ERROR,
+            "--mirror on animation files requires --time <seconds>.",
+          );
+        }
+        if (!referencedRig) {
+          throw new Error("Referenced rig required for --mirror on animation.");
+        }
+        return {
+          kind: "mirror",
+          rig: referencedRig,
+          time: op.time,
+          easing: op.easing,
+        };
+      }
       default:
         throw new CliError(
           EXIT_USAGE_ERROR,
@@ -737,19 +840,48 @@ function indexRigNodes(root: RigNode): Map<string, RigNode> {
   return map;
 }
 
+async function loadReferencedRigDocument(
+  clipAbsPath: string,
+  rigField: string,
+): Promise<
+  | { ok: true; rig: import("../../core/types").RigDocument }
+  | { ok: false; error: PatchError }
+> {
+  const resolved = resolveRigPath(clipAbsPath, rigField);
+  let raw: string;
+  try {
+    raw = await readFile(resolved, "utf8");
+  } catch {
+    return {
+      ok: false,
+      error: {
+        path: "rig",
+        message: `Referenced rig not found: ${rigField} (resolved: ${resolved})`,
+      },
+    };
+  }
+  const parsed = parseRigJson(raw);
+  if (!parsed.ok) {
+    const detail = parsed.errors
+      .map((i) => `${i.path}: ${i.message}`)
+      .join("; ");
+    return {
+      ok: false,
+      error: {
+        path: "rig",
+        message: `Referenced rig "${rigField}" is invalid: ${detail}`,
+      },
+    };
+  }
+  return { ok: true, rig: parsed.data };
+}
+
 async function collectRigNodeMapIfResolvable(
   clipAbsPath: string,
   rigField: string,
 ): Promise<Map<string, RigNode> | null> {
-  try {
-    const resolved = resolveRigPath(clipAbsPath, rigField);
-    const raw = await readFile(resolved, "utf8");
-    const parsed = parseRigJson(raw);
-    if (!parsed.ok) return null;
-    return indexRigNodes(parsed.data.root);
-  } catch {
-    return null;
-  }
+  const loaded = await loadReferencedRigDocument(clipAbsPath, rigField);
+  return loaded.ok ? indexRigNodes(loaded.rig.root) : null;
 }
 
 function formatHumanPatch(out: PatchJsonOutput): string {
@@ -831,8 +963,12 @@ export async function runPatchCommand(
   const rigConversion = kind === "rig" ? toRigOps(args.ops) : null;
   const rigOps = rigConversion?.rigOps ?? [];
   const rigDomainErrors = rigConversion?.domainErrors ?? [];
-  const poseOps = kind === "pose" ? toPoseOps(args.ops) : [];
-  const animOps = kind === "animation" ? toAnimationOps(args.ops) : [];
+  if (kind === "pose") {
+    validatePoseOpsCompatibility(args.ops);
+  }
+  if (kind === "animation") {
+    validateAnimationOpsCompatibility(args.ops);
+  }
 
   const raw = await readFile(absPath, "utf8");
   const warnings: Array<{ code: string; message: string }> = [];
@@ -938,6 +1074,34 @@ export async function runPatchCommand(
       );
     }
 
+    const needsRig = args.ops.some((op) => op.kind === "mirror");
+    let referencedRig: import("../../core/types").RigDocument | null = null;
+    if (needsRig) {
+      const loadedRig = await loadReferencedRigDocument(
+        absPath,
+        parsed.data.rig,
+      );
+      if (!loadedRig.ok) {
+        return emitPatchOutput(
+          {
+            command: "patch",
+            ok: false,
+            file: displayFile,
+            kind,
+            dryRun: args.dryRun,
+            written: false,
+            changes: [],
+            warnings,
+            errors: [loadedRig.error],
+          },
+          args.json,
+          io,
+        );
+      }
+      referencedRig = loadedRig.rig;
+    }
+
+    const poseOps = toPoseOps(args.ops, referencedRig);
     const res = applyPosePatches(parsed.data, poseOps);
     if (!res.ok) {
       return emitPatchOutput(
@@ -957,10 +1121,9 @@ export async function runPatchCommand(
       );
     }
 
-    const rigNodeMap = await collectRigNodeMapIfResolvable(
-      absPath,
-      res.document.rig,
-    );
+    const rigNodeMap = referencedRig
+      ? indexRigNodes(referencedRig.root)
+      : await collectRigNodeMapIfResolvable(absPath, res.document.rig);
     if (rigNodeMap) {
       for (const [nodeId, override] of Object.entries(res.document.nodes)) {
         const target = rigNodeMap.get(nodeId);
@@ -1049,6 +1212,85 @@ export async function runPatchCommand(
     );
   }
 
+  const needsRig = args.ops.some(
+    (op) => op.kind === "apply-pose" || op.kind === "mirror",
+  );
+  let referencedRig: import("../../core/types").RigDocument | null = null;
+  if (needsRig) {
+    const loadedRig = await loadReferencedRigDocument(absPath, parsed.data.rig);
+    if (!loadedRig.ok) {
+      return emitPatchOutput(
+        {
+          command: "patch",
+          ok: false,
+          file: displayFile,
+          kind,
+          dryRun: args.dryRun,
+          written: false,
+          changes: [],
+          warnings,
+          errors: [loadedRig.error],
+        },
+        args.json,
+        io,
+      );
+    }
+    referencedRig = loadedRig.rig;
+  }
+
+  const loadedPoses = new Map<
+    string,
+    import("../../core/types").PoseDocument
+  >();
+  const poseLoadErrors: PatchError[] = [];
+  for (const op of args.ops) {
+    if (op.kind !== "apply-pose" || loadedPoses.has(op.posePath)) {
+      continue;
+    }
+    const poseAbsPath = path.resolve(cwd, op.posePath);
+    let poseRaw: string;
+    try {
+      poseRaw = await readFile(poseAbsPath, "utf8");
+    } catch {
+      poseLoadErrors.push({
+        path: op.posePath,
+        message: `Pose file not found or unreadable: ${op.posePath}`,
+      });
+      continue;
+    }
+    const parsedPose = parsePoseJson(poseRaw);
+    if (!parsedPose.ok) {
+      const detail = parsedPose.errors
+        .map((i) => `${i.path}: ${i.message}`)
+        .join("; ");
+      poseLoadErrors.push({
+        path: op.posePath,
+        message: `Invalid pose file "${op.posePath}": ${detail}`,
+      });
+      continue;
+    }
+    loadedPoses.set(op.posePath, parsedPose.data);
+  }
+
+  if (poseLoadErrors.length > 0) {
+    return emitPatchOutput(
+      {
+        command: "patch",
+        ok: false,
+        file: displayFile,
+        kind,
+        dryRun: args.dryRun,
+        written: false,
+        changes: [],
+        warnings,
+        errors: poseLoadErrors,
+      },
+      args.json,
+      io,
+    );
+  }
+
+  const animOps = toAnimationOps(args.ops, loadedPoses, referencedRig);
   const res = applyAnimationPatches(parsed.data, animOps);
   if (!res.ok) {
     return emitPatchOutput(
@@ -1068,10 +1310,15 @@ export async function runPatchCommand(
     );
   }
 
-  const rigNodeMap = await collectRigNodeMapIfResolvable(
-    absPath,
-    res.document.rig,
-  );
+  if (res.warnings) {
+    for (const w of res.warnings) {
+      warnings.push({ code: w.code, message: w.message });
+    }
+  }
+
+  const rigNodeMap = referencedRig
+    ? indexRigNodes(referencedRig.root)
+    : await collectRigNodeMapIfResolvable(absPath, res.document.rig);
   if (rigNodeMap) {
     const seenOrphans = new Set<string>();
     const seenInvalidSlot = new Set<string>();

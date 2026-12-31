@@ -620,5 +620,56 @@ describe("bundled monkeysee character", () => {
     });
     expect(singularSvg).not.toContain("NaN");
   });
+
+  it("renders onion-skin ghost layers behind the active frame with sRGB feColorMatrix filters and zero clipPath/filter ID collisions on monkeysee", () => {
+    const rigRaw = fs.readFileSync(path.join(monkeyDir, "rig.vstudio.json"), "utf8");
+    const idleRaw = fs.readFileSync(
+      path.join(monkeyDir, "animations/idle.anim.json"),
+      "utf8",
+    );
+    const rigRes = parseRigJson(rigRaw);
+    const idleRes = parseAnimationJson(idleRaw);
+    expect(rigRes.ok && idleRes.ok).toBe(true);
+    if (!rigRes.ok || !idleRes.ok) return;
+
+    const svg = exportFrameToSvg(rigRes.data, {
+      animation: idleRes.data,
+      time: 0.6,
+      onionSkin: { beforeCount: 2, afterCount: 1, mode: "keyframes", opacity: 0.35 },
+    });
+
+    // sRGB feColorMatrix filters emitted
+    expect(svg).toContain(
+      '<filter id="onion-b2-vstudio-onion-tint" color-interpolation-filters="sRGB">',
+    );
+    expect(svg).toContain(
+      '<filter id="onion-b1-vstudio-onion-tint" color-interpolation-filters="sRGB">',
+    );
+    expect(svg).toContain(
+      '<filter id="onion-a1-vstudio-onion-tint" color-interpolation-filters="sRGB">',
+    );
+    expect(svg).toContain('<feColorMatrix type="matrix" values="');
+
+    // Ghost groups appear BEFORE the active frame <g id="root">
+    const ghostIdx = svg.indexOf('data-onion-skin="before"');
+    const activeRootIdx = svg.indexOf('<g id="root"');
+    expect(ghostIdx).toBeGreaterThan(-1);
+    expect(activeRootIdx).toBeGreaterThan(-1);
+    expect(ghostIdx).toBeLessThan(activeRootIdx);
+
+    // Scoped clipPaths for ghosts AND active frame
+    expect(svg).toContain(
+      'id="onion-b1-vstudio-clip-left_eye_pupil-left_eye_sclera"',
+    );
+    expect(svg).toContain(
+      'id="vstudio-clip-left_eye_pupil-left_eye_sclera"',
+    );
+
+    // Zero duplicate id="..." attributes across the entire exported SVG
+    const allIds = Array.from(svg.matchAll(/\bid="([^"]+)"/g), (m) => m[1]);
+    expect(allIds.length).toBeGreaterThan(10);
+    expect(new Set(allIds).size).toBe(allIds.length);
+  });
 });
+
 

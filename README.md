@@ -56,10 +56,12 @@ node ./bin/vstudio.mjs validate characters/ --strict --json
 node ./bin/vstudio.mjs inspect characters/monkeysee
 node ./bin/vstudio.mjs inspect characters/monkeysee --node right_upper_arm --json
 
-# 3. Headless PNG/SVG frame & labeled contact-sheet rendering (with world-space pivots)
+# 3. Headless PNG/SVG frame & labeled contact-sheet rendering (with world-space pivots & onion skinning)
 node ./bin/vstudio.mjs render characters/starter-mascot/rig.vstudio.json --out tmp/pip.png
 node ./bin/vstudio.mjs render characters/starter-mascot/animations/wave.anim.json \
   --frames 6 --contact-sheet --cols 3 --show-pivots --out tmp/wave-sheet.png
+node ./bin/vstudio.mjs render characters/starter-mascot/animations/wave.anim.json \
+  --time 0.75 --onion-skin --onion-before 2 --onion-after 1 --onion-mode keyframes --out tmp/wave-onion.png
 
 # 4. Atomic, schema-validated semantic patches (--dry-run supported)
 node ./bin/vstudio.mjs patch characters/starter-mascot/rig.vstudio.json \
@@ -75,13 +77,21 @@ node ./bin/vstudio.mjs patch characters/starter-mascot/poses/wave-high.pose.json
   --set-variant eyes=eyes_happy --set-variant mouth=mouth_open --dry-run --json
 node ./bin/vstudio.mjs patch characters/monkeysee/animations/jump-cheer.anim.json \
   --set-keyframe node=tail_base,prop=zIndex,time=0.45,value=1,easing=step --dry-run --json
+node ./bin/vstudio.mjs patch characters/starter-mascot/animations/wave.anim.json \
+  --apply-pose characters/starter-mascot/poses/wave-high.pose.json@0.5 --easing easeInOut --dry-run --json
+node ./bin/vstudio.mjs patch characters/starter-mascot/poses/wave-high.pose.json \
+  --mirror --dry-run --json
+node ./bin/vstudio.mjs patch characters/starter-mascot/animations/wave.anim.json \
+  --mirror --time 0.75 --dry-run --json
 ```
 
 All subcommands support `--json` (strictly one valid JSON object on `stdout`) and deterministic exit codes (`0` = valid/ok, `1` = domain/schema error, `2` = usage/I/O error).
 
-## Rig-Mode Authoring & Keyboard Shortcuts
+## Rig-Mode Authoring, Animation Helpers & Keyboard Shortcuts
 
 In **Rig** mode, you can author and reshape vector artwork directly on the canvas using **Edit Path (`A`)** (drag anchors/handles with `Alt` break-smooth and `Shift` angle snap, click curve segments to subdivide, double-click anchors to toggle smooth/corner), **Pen (`N`)** (click for corners, drag for smooth cubic curves, close on the start anchor or press `Enter`), **+ Shape** (`Rect`, `Ellipse`, `Circle`, `Polygon`, `Line`, `Path` in the canvas toolbar or Rig Tree), and **Convert to Path** in the Inspector.
+
+In **Animation** and **Pose** modes, you can inspect motion arcs with **Onion Skinning (`O`)** (configurable `Before`/`After` ghost count, `Keyframes | Frames` sampling mode, and opacity in the timeline popover), browse live SVG thumbnails in the **Pose Library** (**Apply at Playhead**, **Open Pose**, and **Save Frame as Pose**), and flip symmetric limbs/center transforms in one click with **Mirror L↔R** (disabled in Rig mode so `rig.vstudio.json` is never mutated).
 
 | Shortcut | Action |
 | --- | --- |
@@ -91,6 +101,7 @@ In **Rig** mode, you can author and reshape vector artwork directly on the canva
 | `P` | Pivot edit mode (Rig mode) |
 | `A` | Edit Path tool — Bezier anchors & handles (Rig mode) |
 | `N` | Pen tool — draw new Bezier paths (Rig mode) |
+| `O` | Toggle Onion Skinning (Animation mode) |
 | `Enter` / `Esc` | Commit open Pen path / Cancel Pen draft or exit Edit Path |
 | `Delete` / `Backspace` | Delete selected Bezier anchor (Edit Path mode) |
 | `Space` | Play / Pause timeline |
@@ -102,10 +113,11 @@ In **Rig** mode, you can author and reshape vector artwork directly on the canva
 This repository uses [GitHub Spec Kit](https://github.com/github/spec-kit) with the Antigravity (`agy`) integration:
 
 - **Constitution**: [`.specify/memory/constitution.md`](.specify/memory/constitution.md) — core architectural principles.
-- **Feature Backlog**: [`specs/BACKLOG.md`](specs/BACKLOG.md) — completed and queued specs (onion skinning, IK, exports, Antigravity plugin/skill).
+- **Feature Backlog**: [`specs/BACKLOG.md`](specs/BACKLOG.md) — completed and queued specs (IK, exports, Antigravity plugin/skill).
 - **Completed Specs**:
   - [`specs/001-core-rig-editor/spec.md`](specs/001-core-rig-editor/spec.md) — Lean v1 Core Rig & Keyframe Editor.
   - [`specs/002-agent-cli-render/spec.md`](specs/002-agent-cli-render/spec.md) — Agent CLI & Visual Feedback Loop (`vstudio`).
   - [`specs/003-character-swap-slots/spec.md`](specs/003-character-swap-slots/spec.md) — Character Swap Slots (Drawing Substitutions).
   - [`specs/004-z-nudging-and-clipping/spec.md`](specs/004-z-nudging-and-clipping/spec.md) — Dynamic Draw Order (Z-Nudging) & Clipping/Masking.
   - [`specs/005-bezier-path-authoring/spec.md`](specs/005-bezier-path-authoring/spec.md) — Bezier Path & Shape Authoring Tools.
+  - [`specs/006-onion-skin-and-poses/spec.md`](specs/006-onion-skin-and-poses/spec.md) — Onion Skinning & Pose Helpers.

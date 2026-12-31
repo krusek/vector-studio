@@ -14,14 +14,12 @@ Queued feature specs for future iterations. Pull any item into `/speckit-specify
   Dynamic sibling-scoped draw order (`zIndex` across rigs, poses, and animations with stable sorting), vector shape clipping/cutters (`clipBy` via SVG `<defs><clipPath>` with per-tile contact-sheet ID scoping), full `vstudio` CLI support (`--set-clip`, `zIndex`, `INVALID_CLIP_TARGET`/`CLIP_CYCLE`/`DEGENERATE_CLIP_SHAPE`/`INACTIVE_CLIP_TARGET`), mode-aware web editor UI, and upgraded MonkeySee demos (sclera-clipped glancing pupils and dynamic tail Z-nudging).
 - **`005-bezier-path-authoring`** *(Completed — see [spec.md](./005-bezier-path-authoring/spec.md))*
   Pure SVG 1.1 path parser/cubic bezier engine (`src/core/path.ts`) with W3C Appendix F.6 arc conversion, de Casteljau subdivision, primitive-to-path conversion, and deterministic 2-decimal serialization; Rig-mode **Edit Path (`A`)**, **Pen (`N`)**, **+ Shape**, and **Convert to Path** tools in the web editor; and full `vstudio patch` CLI parity (`--set-path`, `--convert-to-path`, `--add-shape`, `--delete-node`).
+- **`006-onion-skin-and-poses`** *(Completed — see [spec.md](./006-onion-skin-and-poses/spec.md))*
+  Pure onion-skin ghost-frame engine (`src/core/onionSkin.ts`) and pose/symmetry mirroring helpers (`src/core/pose.ts`); Animation-mode canvas onion skinning (`O` shortcut, settings popover, sRGB `<feColorMatrix>` tint filters, per-ghost `<clipPath>` scoping); **Pose Library** browser with live isolated-prefix SVG thumbnails, **Apply at Playhead**, **Open Pose**, **Save Frame as Pose**, and **Mirror L↔R**; and full CLI parity (`vstudio render --onion-skin`, `vstudio patch --apply-pose` / `--mirror`).
 
 ---
 
 ## Queued Specs (Prioritized)
-
-### 006 — Onion Skinning & Pose Helpers
-- Configurable onion skinning (previous/next keyframes tinted on canvas) for smoother manual pose tweaking.
-- Pose library browser (preview/apply `.pose.json` files directly into animation keyframes) and pose mirroring.
 
 ### 007 — Inverse Kinematics (IK), Constraints & Deformers
 - 2-bone IK chains for arms and legs (drag a hand or foot target and let upper/lower limb angles solve automatically, while storing clean keyframe data).

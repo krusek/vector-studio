@@ -1,4 +1,6 @@
 import { parseArgs as nodeParseArgs } from "node:util";
+import type { OnionSkinMode } from "../core/onionSkin";
+import { EASING_TYPES, type EasingType } from "../core/types";
 import { CliError, EXIT_USAGE_ERROR, type SubcommandName } from "./types";
 
 export interface ValidateArgs {
@@ -34,6 +36,11 @@ export interface RenderArgs {
   tileWidth?: number;
   showPivots: boolean;
   pivotLabels?: boolean;
+  onionSkin: boolean;
+  onionBefore?: number;
+  onionAfter?: number;
+  onionMode?: OnionSkinMode;
+  onionOpacity?: number;
   json: boolean;
   help: boolean;
 }
@@ -64,7 +71,18 @@ export type RawPatchOp =
       id: string;
       attrs: Record<string, string>;
     }
-  | { kind: "delete-node"; nodeId: string };
+  | { kind: "delete-node"; nodeId: string }
+  | {
+      kind: "apply-pose";
+      posePath: string;
+      time: number;
+      easing?: EasingType;
+    }
+  | {
+      kind: "mirror";
+      time?: number;
+      easing?: EasingType;
+    };
 
 export interface PatchArgs {
   command: "patch";
@@ -315,7 +333,7 @@ export function parseInspectArgs(argv: string[]): InspectArgs {
 
 export function parseRenderArgs(argv: string[]): RenderArgs {
   const usage =
-    "Usage: vstudio render <target> --out <path> [--format png|svg] [--scale <n> | --width <px>] [--background <color>] [--time <s...> | --times <s1,s2,...> | --frames <N>] [--contact-sheet] [--cols <N>] [--tile-width <px>] [--show-pivots] [--pivot-labels | --no-pivot-labels] [--json]";
+    "Usage: vstudio render <target> --out <path> [--format png|svg] [--scale <n> | --width <px>] [--background <color>] [--time <s...> | --times <s1,s2,...> | --frames <N>] [--contact-sheet] [--cols <N>] [--tile-width <px>] [--show-pivots] [--pivot-labels | --no-pivot-labels] [--onion-skin] [--onion-before <0..5>] [--onion-after <0..5>] [--onion-mode keyframes|frames] [--onion-opacity <0..1>] [--json]";
   const { values, positionals } = wrapParseArgs(
     {
       args: argv,
@@ -336,6 +354,11 @@ export function parseRenderArgs(argv: string[]): RenderArgs {
         "show-pivots": { type: "boolean", default: false },
         "pivot-labels": { type: "boolean", default: false },
         "no-pivot-labels": { type: "boolean", default: false },
+        "onion-skin": { type: "boolean", default: false },
+        "onion-before": { type: "string" },
+        "onion-after": { type: "string" },
+        "onion-mode": { type: "string" },
+        "onion-opacity": { type: "string" },
         json: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
       },
@@ -350,6 +373,7 @@ export function parseRenderArgs(argv: string[]): RenderArgs {
       out: "",
       contactSheet: false,
       showPivots: false,
+      onionSkin: false,
       json: Boolean(values.json),
       help: true,
     };
@@ -500,6 +524,65 @@ export function parseRenderArgs(argv: string[]): RenderArgs {
     );
   }
 
+  let onionBefore: number | undefined;
+  if (typeof values["onion-before"] === "string") {
+    const n = parseFiniteNumber(values["onion-before"], "--onion-before");
+    if (!Number.isInteger(n) || n < 0 || n > 5) {
+      throw new CliError(
+        EXIT_USAGE_ERROR,
+        `--onion-before must be an integer between 0 and 5 (got ${values["onion-before"]}).`,
+        usage,
+      );
+    }
+    onionBefore = n;
+  }
+
+  let onionAfter: number | undefined;
+  if (typeof values["onion-after"] === "string") {
+    const n = parseFiniteNumber(values["onion-after"], "--onion-after");
+    if (!Number.isInteger(n) || n < 0 || n > 5) {
+      throw new CliError(
+        EXIT_USAGE_ERROR,
+        `--onion-after must be an integer between 0 and 5 (got ${values["onion-after"]}).`,
+        usage,
+      );
+    }
+    onionAfter = n;
+  }
+
+  let onionMode: OnionSkinMode | undefined;
+  if (typeof values["onion-mode"] === "string") {
+    const rawMode = values["onion-mode"].trim();
+    if (rawMode !== "keyframes" && rawMode !== "frames") {
+      throw new CliError(
+        EXIT_USAGE_ERROR,
+        `Invalid --onion-mode "${values["onion-mode"]}". Expected "keyframes" or "frames".`,
+        usage,
+      );
+    }
+    onionMode = rawMode;
+  }
+
+  let onionOpacity: number | undefined;
+  if (typeof values["onion-opacity"] === "string") {
+    const n = parseFiniteNumber(values["onion-opacity"], "--onion-opacity");
+    if (n <= 0 || n > 1) {
+      throw new CliError(
+        EXIT_USAGE_ERROR,
+        `--onion-opacity must be a number in (0, 1] (got ${values["onion-opacity"]}).`,
+        usage,
+      );
+    }
+    onionOpacity = n;
+  }
+
+  const onionSkin =
+    Boolean(values["onion-skin"]) ||
+    onionBefore !== undefined ||
+    onionAfter !== undefined ||
+    onionMode !== undefined ||
+    onionOpacity !== undefined;
+
   return {
     command: "render",
     target: positionals[0],
@@ -517,6 +600,11 @@ export function parseRenderArgs(argv: string[]): RenderArgs {
     tileWidth,
     showPivots: Boolean(values["show-pivots"]),
     pivotLabels: pivotLabelsTrue ? true : pivotLabelsFalse ? false : undefined,
+    onionSkin,
+    onionBefore,
+    onionAfter,
+    onionMode,
+    onionOpacity,
     json: Boolean(values.json),
     help: false,
   };
@@ -534,6 +622,11 @@ export function parsePatchArgs(argv: string[]): PatchArgs {
   const ops: RawPatchOp[] = [];
   let globalCompensate = false;
   let lastPivotOpIndex = -1;
+  let lastMirrorOpIndex = -1;
+  let lastPoseOrMirrorOpIndex = -1;
+  let pendingMirrorTime: number | undefined;
+  let pendingEasing: EasingType | undefined;
+  const easingSet = new Set<string>(EASING_TYPES);
 
   const requireArg = (flag: string, idx: number, argLabel: string): string => {
     if (idx >= argv.length) {
@@ -573,6 +666,95 @@ export function parsePatchArgs(argv: string[]): PatchArgs {
         }
       } else {
         globalCompensate = true;
+      }
+      continue;
+    }
+    if (token === "--apply-pose") {
+      const rawSpec = requireArg(token, ++i, "<posePath>@<time>");
+      const atIdx = rawSpec.lastIndexOf("@");
+      if (atIdx <= 0 || atIdx === rawSpec.length - 1) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          `Invalid --apply-pose argument "${rawSpec}". Expected <posePath>@<time>.`,
+          usage,
+        );
+      }
+      const posePath = rawSpec.slice(0, atIdx).trim();
+      const rawTime = rawSpec.slice(atIdx + 1).trim();
+      if (!posePath) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          `Invalid --apply-pose argument "${rawSpec}". Expected non-empty <posePath>@<time>.`,
+          usage,
+        );
+      }
+      const time = parseNonNegativeNumber(rawTime, "--apply-pose time");
+      lastPoseOrMirrorOpIndex = ops.length;
+      ops.push({
+        kind: "apply-pose",
+        posePath,
+        time,
+        ...(pendingEasing !== undefined ? { easing: pendingEasing } : {}),
+      });
+      pendingEasing = undefined;
+      continue;
+    }
+    if (token === "--mirror") {
+      lastMirrorOpIndex = ops.length;
+      lastPoseOrMirrorOpIndex = ops.length;
+      ops.push({
+        kind: "mirror",
+        ...(pendingMirrorTime !== undefined ? { time: pendingMirrorTime } : {}),
+        ...(pendingEasing !== undefined ? { easing: pendingEasing } : {}),
+      });
+      pendingMirrorTime = undefined;
+      pendingEasing = undefined;
+      continue;
+    }
+    if (token === "--time") {
+      const rawTime = requireArg(token, ++i, "<seconds>");
+      const time = parseNonNegativeNumber(rawTime, "--time");
+      const lastOp = lastMirrorOpIndex >= 0 ? ops[lastMirrorOpIndex] : undefined;
+      if (lastOp && lastOp.kind === "mirror" && lastOp.time === undefined) {
+        lastOp.time = time;
+      } else if (pendingMirrorTime === undefined) {
+        pendingMirrorTime = time;
+      } else {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          "Duplicate --time option without a corresponding --mirror operation.",
+          usage,
+        );
+      }
+      continue;
+    }
+    if (token === "--easing") {
+      const rawEasing = requireArg(
+        token,
+        ++i,
+        `<${EASING_TYPES.join("|")}>`,
+      ).trim();
+      if (!easingSet.has(rawEasing)) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          `Invalid --easing "${rawEasing}". Expected: ${EASING_TYPES.join(", ")}.`,
+          usage,
+        );
+      }
+      const easing = rawEasing as EasingType;
+      if (lastPoseOrMirrorOpIndex >= 0) {
+        const op = ops[lastPoseOrMirrorOpIndex];
+        if (op.kind === "apply-pose" || op.kind === "mirror") {
+          op.easing = easing;
+        }
+      } else if (pendingEasing === undefined) {
+        pendingEasing = easing;
+      } else {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          "Duplicate --easing option without a corresponding --apply-pose or --mirror operation.",
+          usage,
+        );
       }
       continue;
     }
@@ -828,6 +1010,22 @@ export function parsePatchArgs(argv: string[]): PatchArgs {
     throw new CliError(
       EXIT_USAGE_ERROR,
       "--compensate requires at least one --set-pivot operation.",
+      usage,
+    );
+  }
+
+  if (pendingMirrorTime !== undefined) {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      "--time requires a --mirror operation.",
+      usage,
+    );
+  }
+
+  if (pendingEasing !== undefined) {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      "--easing requires a --apply-pose or --mirror operation.",
       usage,
     );
   }

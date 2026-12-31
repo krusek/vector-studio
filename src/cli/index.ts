@@ -59,7 +59,8 @@ Options:
   render: `Usage: vstudio render <target> --out <path> [options]
 
 Render a rig, pose, or animation headlessly to PNG or SVG frames, or a
-labeled multi-frame contact sheet with optional world-space pivot overlays.
+labeled multi-frame contact sheet with optional world-space pivot overlays
+and onion-skin ghost frames.
 
 Options:
   -o, --out <path>         Output file path, directory, or printf template (%d) (required)
@@ -76,6 +77,11 @@ Options:
   --show-pivots            Overlay evaluated world-space group pivots above artwork
   --pivot-labels           Show node ID labels next to pivot crosshairs
   --no-pivot-labels        Hide node ID labels next to pivot crosshairs
+  --onion-skin             Render tinted before/after ghost frames behind active animation frame
+  --onion-before <0..5>    Previous ghost frame count (default: 2; implies --onion-skin)
+  --onion-after <0..5>     Next ghost frame count (default: 1; implies --onion-skin)
+  --onion-mode <mode>      Ghost sampling mode: keyframes | frames (default: keyframes; implies --onion-skin)
+  --onion-opacity <0..1>   Base opacity for closest ghost in (0, 1] (default: 0.35; implies --onion-skin)
   --json                   Emit RenderJsonOutput on stdout
   -h, --help               Show this help message
 `,
@@ -102,12 +108,16 @@ Pose operations:
   --set-transform <nodeId> <k=v,...>   Upsert sparse transform override (including zIndex)
   --set-variant <nodeId>=<variantId>   Upsert swap-slot variant override
   --remove-node <nodeId>               Remove node override entry
+  --mirror                             Mirror pose left↔right using referenced rig
 
 Animation operations:
   --set-keyframe node=<id>,prop=<p>,time=<t>,value=<v>[,easing=<e>]
                                        prop: x, y, rotation, scaleX, scaleY, opacity, zIndex, or variant (step/hold)
   --delete-keyframe node=<id>,prop=<p>,time=<t>
   --set-meta <k=v,...>                 Update duration, fps, loop
+  --apply-pose <posePath>@<time>       Stamp a saved .pose.json into animation at <time> (repeatable)
+  --mirror --time <seconds>            Mirror evaluated animation frame left↔right at <seconds>
+  --easing <e>                         Override numeric easing for preceding --apply-pose or --mirror
 
 Options:
   --dry-run            Validate and report changes without writing to disk

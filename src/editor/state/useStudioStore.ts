@@ -13,6 +13,17 @@ import {
   type BezierSubpath,
 } from "../../core/path";
 import {
+  DEFAULT_ONION_SKIN_CONFIG,
+  resolveOnionSkinConfig,
+  type OnionSkinConfig,
+} from "../../core/onionSkin";
+import {
+  applyPoseToAnimation,
+  capturePoseFromFrame,
+  mirrorAnimationFrame,
+  mirrorPoseDocument,
+} from "../../core/pose";
+import {
   parseAnimationJson,
   parsePoseJson,
   parseRigJson,
@@ -121,6 +132,17 @@ export interface SelectedKeyframe {
   nodeId: string;
   property: AnimationProperty;
   time: number;
+}
+
+export interface PoseLibraryItem {
+  /** Workspace-relative path, e.g. "monkeysee/poses/wave.pose.json". */
+  path: string;
+  /** Display name from `pose.name` (falls back to filename stem if invalid). */
+  name: string;
+  /** Parsed PoseDocument when valid, or null if file failed validation. */
+  pose: PoseDocument | null;
+  /** Validation or read error message if `pose === null`. */
+  error?: string;
 }
 
 export function getWarningKey(w: EvaluationWarning): string {
@@ -349,6 +371,16 @@ export function useStudioStore() {
 
   const [currentTime, setCurrentTimeState] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
+
+  // Transient viewport-only onion-skin settings (never persisted to project JSON)
+  const [onionSkinEnabled, setOnionSkinEnabled] = useState<boolean>(false);
+  const [onionSkinOptions, setOnionSkinOptions] = useState<OnionSkinConfig>(
+    () => ({ ...DEFAULT_ONION_SKIN_CONFIG }),
+  );
+
+  // Preloaded/cached Pose Library entries for the active character
+  const [poseLibrary, setPoseLibrary] = useState<PoseLibraryItem[]>([]);
+  const poseLibraryReqIdRef = useRef<number>(0);
 
   const [viewport, setViewport] = useState<ViewportState>({
     panX: 0,
@@ -615,6 +647,47 @@ export function useStudioStore() {
     [validateRigReference],
   );
 
+  const refreshPoseLibrary = useCallback(async (posePaths: string[]) => {
+    const reqId = (poseLibraryReqIdRef.current += 1);
+    if (posePaths.length === 0) {
+      setPoseLibrary([]);
+      return;
+    }
+    const items = await Promise.all(
+      posePaths.map(async (path): Promise<PoseLibraryItem> => {
+        const fileName = path.split("/").pop() ?? path;
+        const fallbackName = fileName.replace(/\.pose\.json$/i, "");
+        try {
+          const res = await readFile(path);
+          const parsed = parsePoseJson(res.content);
+          if (!parsed.ok) {
+            return {
+              path,
+              name: fallbackName,
+              pose: null,
+              error: parsed.errors[0]?.message ?? "Invalid pose JSON",
+            };
+          }
+          return {
+            path,
+            name: parsed.data.name || fallbackName,
+            pose: parsed.data,
+          };
+        } catch (err) {
+          return {
+            path,
+            name: fallbackName,
+            pose: null,
+            error: err instanceof Error ? err.message : String(err),
+          };
+        }
+      }),
+    );
+    if (poseLibraryReqIdRef.current === reqId) {
+      setPoseLibrary(items);
+    }
+  }, []);
+
   const openCharacter = useCallback(
     async (charSummary: CharacterSummary) => {
       setActiveCharacterId(charSummary.id);
@@ -634,6 +707,7 @@ export function useStudioStore() {
       setActiveAnimation(null);
       setActiveAnimPath(null);
       setAnimDirty(false);
+      setPoseLibrary([]);
 
       const loadedRig = await loadRigFile(charSummary.rigPath);
       if (loadedRig) {
@@ -642,6 +716,9 @@ export function useStudioStore() {
       } else {
         setSelectedNodeId(null);
       }
+
+      // Preload character pose library in background
+      void refreshPoseLibrary(charSummary.poses);
 
       // Default to animation mode with wave.anim.json if available
       const preferredAnim =
@@ -670,7 +747,7 @@ export function useStudioStore() {
         setToolState("move");
       }
     },
-    [loadAnimationFile, loadPoseFile, loadRigFile],
+    [loadAnimationFile, loadPoseFile, loadRigFile, refreshPoseLibrary],
   );
 
   // Initial character discovery & auto-load starter-mascot
@@ -726,7 +803,16 @@ export function useStudioStore() {
         ev.path.endsWith("rig.vstudio.json")
       ) {
         void listCharacters()
-          .then((list) => setCharacters(list))
+          .then((list) => {
+            setCharacters(list);
+            if (ev.path.endsWith(".pose.json")) {
+              const charId = stateRef.current.activeCharacterId;
+              const activeChar = list.find((c) => c.id === charId);
+              if (activeChar) {
+                void refreshPoseLibrary(activeChar.poses);
+              }
+            }
+          })
           .catch(() => {
             // ignore transient listing errors
           });
@@ -766,7 +852,7 @@ export function useStudioStore() {
     });
 
     return unsubscribe;
-  }, [loadAnimationFile, loadPoseFile, loadRigFile, showToast]);
+  }, [loadAnimationFile, loadPoseFile, loadRigFile, refreshPoseLibrary, showToast]);
 
   const activeCharacter = useMemo(
     () => characters.find((c) => c.id === activeCharacterId) ?? null,
@@ -836,6 +922,19 @@ export function useStudioStore() {
     setShowAllPivots((v) => !v);
   }, []);
 
+  const toggleOnionSkin = useCallback(() => {
+    setOnionSkinEnabled((v) => !v);
+  }, []);
+
+  const updateOnionSkinOptions = useCallback(
+    (patch: Partial<OnionSkinConfig>) => {
+      setOnionSkinOptions((prev) =>
+        resolveOnionSkinConfig({ ...prev, ...patch }),
+      );
+    },
+    [],
+  );
+
   const selectPose = useCallback(
     async (posePath: string) => {
       const prevMode = stateRef.current.mode;
@@ -893,6 +992,12 @@ export function useStudioStore() {
         lastSavedHashesRef.current.set(relPath, res.hash);
         const updatedChars = await listCharacters();
         setCharacters(updatedChars);
+        const updatedActive = updatedChars.find(
+          (c) => c.id === s.activeCharacterId,
+        );
+        if (updatedActive) {
+          void refreshPoseLibrary(updatedActive.poses);
+        }
         setActivePosePath(relPath);
         setActivePose(doc);
         setPoseDirty(false);
@@ -910,7 +1015,7 @@ export function useStudioStore() {
         return false;
       }
     },
-    [showToast],
+    [refreshPoseLibrary, showToast],
   );
 
   const createAnimation = useCallback(
@@ -2019,6 +2124,123 @@ export function useStudioStore() {
     showToast(`Keyframed ${s.selectedNodeId} at ${t.toFixed(2)}s`);
   }, [evaluation, pushUndoSnapshot, showToast]);
 
+  // Pose Library & Symmetry Mirroring (Feature 006)
+  const applyPoseAtPlayhead = useCallback(
+    (pose: PoseDocument): boolean => {
+      const s = stateRef.current;
+      if (s.mode !== "animation" || !s.activeAnimation || !s.rig) {
+        return false;
+      }
+      const t = roundTime(s.currentTime);
+      const res = applyPoseToAnimation(s.activeAnimation, pose, t, {
+        rig: s.rig,
+      });
+      pushUndoSnapshot();
+      setActiveAnimation(res.animation);
+      setAnimDirty(true);
+      const skipNote =
+        res.skippedNodes.length > 0
+          ? ` (${res.skippedNodes.length} skipped)`
+          : "";
+      showToast(
+        `Applied pose "${pose.name}" @ ${t.toFixed(2)}s (${res.keyframesStamped} keyframes)${skipNote}`,
+      );
+      return true;
+    },
+    [pushUndoSnapshot, showToast],
+  );
+
+  const saveCurrentFrameAsPose = useCallback(
+    async (rawName: string): Promise<boolean> => {
+      const s = stateRef.current;
+      if (
+        s.mode !== "animation" ||
+        !s.activeAnimation ||
+        !s.rig ||
+        !s.activeCharacterId
+      ) {
+        return false;
+      }
+      const name = rawName.trim() || "Captured Pose";
+      const baseSlug = slugifyFileName(name, "captured-pose");
+      const existingPoses = new Set(
+        s.characters.find((c) => c.id === s.activeCharacterId)?.poses ?? [],
+      );
+      let relPath = `${s.activeCharacterId}/poses/${baseSlug}.pose.json`;
+      let suffix = 2;
+      while (existingPoses.has(relPath)) {
+        relPath = `${s.activeCharacterId}/poses/${baseSlug}-${suffix}.pose.json`;
+        suffix += 1;
+      }
+
+      const t = roundTime(s.currentTime);
+      const captured = capturePoseFromFrame(s.rig, s.activeAnimation, t, {
+        name,
+        rigRef: s.activeAnimation.rig || "../rig.vstudio.json",
+      });
+
+      try {
+        const content = serializeDocument(captured);
+        const res = await createFile(relPath, content);
+        lastSavedHashesRef.current.set(relPath, res.hash);
+        const updatedChars = await listCharacters();
+        setCharacters(updatedChars);
+        const updatedActive = updatedChars.find(
+          (c) => c.id === s.activeCharacterId,
+        );
+        if (updatedActive) {
+          await refreshPoseLibrary(updatedActive.poses);
+        }
+        const fileName = relPath.split("/").pop() ?? relPath;
+        showToast(`Saved pose "${name}" (${fileName})`);
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        showToast(`Could not save pose: ${msg}`);
+        return false;
+      }
+    },
+    [refreshPoseLibrary, showToast],
+  );
+
+  const mirrorActivePoseOrFrame = useCallback((): boolean => {
+    const s = stateRef.current;
+    // Strict mode isolation: never mutate rig.vstudio.json
+    if (!s.rig || s.mode === "rig") {
+      return false;
+    }
+
+    if (s.mode === "pose") {
+      if (!s.activePose) return false;
+      const { pose: mirroredPose, result } = mirrorPoseDocument(
+        s.rig,
+        s.activePose,
+      );
+      pushUndoSnapshot();
+      setActivePose(mirroredPose);
+      setPoseDirty(true);
+      showToast(
+        `Mirrored pose L↔R (${result.swappedPairs.length} pair${result.swappedPairs.length === 1 ? "" : "s"}, ${result.mirroredInPlace.length} center)`,
+      );
+      return true;
+    }
+
+    if (s.mode === "animation") {
+      if (!s.activeAnimation) return false;
+      const t = roundTime(s.currentTime);
+      const res = mirrorAnimationFrame(s.rig, s.activeAnimation, t);
+      pushUndoSnapshot();
+      setActiveAnimation(res.animation);
+      setAnimDirty(true);
+      showToast(
+        `Mirrored frame @ ${t.toFixed(2)}s L↔R (${res.swappedPairs.length} pair${res.swappedPairs.length === 1 ? "" : "s"}, ${res.keyframesStamped} keyframes)`,
+      );
+      return true;
+    }
+
+    return false;
+  }, [pushUndoSnapshot, showToast]);
+
   // Save only dirty file(s)
   const saveActive = useCallback(async () => {
     const s = stateRef.current;
@@ -2041,6 +2263,18 @@ export function useStudioStore() {
         setActivePose(pruned);
         setPoseDirty(false);
         savedPaths.push(s.activePosePath);
+        setPoseLibrary((prev) =>
+          prev.map((item) =>
+            item.path === s.activePosePath
+              ? {
+                  ...item,
+                  name: pruned.name || item.name,
+                  pose: pruned,
+                  error: undefined,
+                }
+              : item,
+          ),
+        );
       }
 
       if (s.animDirty && s.activeAnimation && s.activeAnimPath) {
@@ -2157,6 +2391,19 @@ export function useStudioStore() {
     setTool,
     showAllPivots,
     toggleShowAllPivots,
+
+    // Transient onion skinning (never persisted)
+    onionSkinEnabled,
+    onionSkinOptions,
+    toggleOnionSkin,
+    updateOnionSkinOptions,
+
+    // Pose Library & Symmetry Mirroring
+    poseLibrary,
+    applyPoseAtPlayhead,
+    saveCurrentFrameAsPose,
+    mirrorActivePoseOrFrame,
+    mirrorCurrentPoseOrFrame: mirrorActivePoseOrFrame,
 
     // Documents & dirty flags
     rigPath,

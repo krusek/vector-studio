@@ -1,5 +1,10 @@
 import { compensatePivotMove } from "./math";
 import { parseSvgPath, primitiveToPathGeometry } from "./path";
+import {
+  applyPoseToAnimation,
+  mirrorAnimationFrame,
+  mirrorPoseDocument,
+} from "./pose";
 import { validateAnimation, validatePose, validateRig } from "./schema";
 import { pruneAnimationDocument, prunePoseDocument } from "./serialize";
 import {
@@ -14,6 +19,7 @@ import type {
   AnimationProperty,
   AnimationTrack,
   EasingType,
+  EvaluationWarning,
   NumericAnimationTrack,
   PartialTransform2D,
   Point2D,
@@ -40,7 +46,12 @@ export interface PatchError {
 }
 
 export type PatchResult<T> =
-  | { ok: true; document: T; changes: PatchChange[] }
+  | {
+      ok: true;
+      document: T;
+      changes: PatchChange[];
+      warnings?: EvaluationWarning[];
+    }
   | { ok: false; errors: PatchError[] };
 
 export type RigPatchOp =
@@ -64,7 +75,8 @@ export type RigPatchOp =
 export type PosePatchOp =
   | { kind: "set-transform"; nodeId: string; patch: PartialTransform2D }
   | { kind: "set-variant"; nodeId: string; variantId: string }
-  | { kind: "remove-node"; nodeId: string };
+  | { kind: "remove-node"; nodeId: string }
+  | { kind: "mirror"; rig: RigDocument };
 
 export type AnimationPatchOp =
   | {
@@ -94,6 +106,20 @@ export type AnimationPatchOp =
       duration?: number;
       fps?: number;
       loop?: boolean;
+    }
+  | {
+      kind: "apply-pose";
+      pose: PoseDocument;
+      poseLabel: string;
+      time: number;
+      easing?: EasingType;
+      rig?: RigDocument;
+    }
+  | {
+      kind: "mirror";
+      rig: RigDocument;
+      time: number;
+      easing?: EasingType;
     };
 
 function formatKV(obj: Record<string, unknown>): string {
@@ -540,6 +566,25 @@ export function applyPosePatches(
         });
         break;
       }
+
+      case "mirror": {
+        const { pose: mirroredPose, result } = mirrorPoseDocument(op.rig, {
+          ...pose,
+          nodes: nextNodes,
+        });
+        for (const k of Object.keys(nextNodes)) {
+          delete nextNodes[k];
+        }
+        for (const [k, v] of Object.entries(mirroredPose.nodes)) {
+          nextNodes[k] = { ...v };
+        }
+        changes.push({
+          op: "mirror",
+          target: "pose",
+          summary: `Mirrored pose L↔R (${result.swappedPairs.length} swapped pair${result.swappedPairs.length === 1 ? "" : "s"}, ${result.mirroredInPlace.length} in-place node${result.mirroredInPlace.length === 1 ? "" : "s"})`,
+        });
+        break;
+      }
     }
   }
 
@@ -570,11 +615,12 @@ export function applyAnimationPatches(
 ): PatchResult<AnimationDocument> {
   const errors: PatchError[] = [];
   const changes: PatchChange[] = [];
+  const warnings: EvaluationWarning[] = [];
 
   let duration = anim.duration;
   let fps = anim.fps;
   let loop = anim.loop;
-  const tracks: AnimationTrack[] = anim.tracks.map((t): AnimationTrack =>
+  let tracks: AnimationTrack[] = anim.tracks.map((t): AnimationTrack =>
     t.property === "variant"
       ? {
           ...t,
@@ -765,6 +811,55 @@ export function applyAnimationPatches(
         });
         break;
       }
+
+      case "apply-pose": {
+        if (!Number.isFinite(op.time) || op.time < 0) {
+          errors.push({
+            path: `${op.poseLabel}@${op.time}`,
+            message: `Pose timestamp must be >= 0 (got ${op.time})`,
+          });
+          continue;
+        }
+        const applied = applyPoseToAnimation(
+          { ...anim, duration, fps, loop, tracks },
+          op.pose,
+          op.time,
+          { easing: op.easing, rig: op.rig },
+        );
+        tracks = applied.animation.tracks;
+        for (const w of applied.warnings) {
+          warnings.push(w);
+        }
+        changes.push({
+          op: "apply-pose",
+          target: `${op.poseLabel}@${op.time}`,
+          summary: `Applied pose "${op.poseLabel}" at t=${op.time}s (${applied.appliedNodes.length} node${applied.appliedNodes.length === 1 ? "" : "s"}, ${applied.keyframesStamped} keyframe${applied.keyframesStamped === 1 ? "" : "s"}${applied.skippedNodes.length > 0 ? `, ${applied.skippedNodes.length} skipped` : ""})`,
+        });
+        break;
+      }
+
+      case "mirror": {
+        if (!Number.isFinite(op.time) || op.time < 0) {
+          errors.push({
+            path: `mirror@${op.time}`,
+            message: `Mirror timestamp must be >= 0 (got ${op.time})`,
+          });
+          continue;
+        }
+        const mirrored = mirrorAnimationFrame(
+          op.rig,
+          { ...anim, duration, fps, loop, tracks },
+          op.time,
+          { easing: op.easing },
+        );
+        tracks = mirrored.animation.tracks;
+        changes.push({
+          op: "mirror",
+          target: `frame@${op.time}`,
+          summary: `Mirrored animation frame at t=${op.time}s (${mirrored.swappedPairs.length} swapped pair${mirrored.swappedPairs.length === 1 ? "" : "s"}, ${mirrored.mirroredInPlace.length} in-place, ${mirrored.resetNodes.length} reset, ${mirrored.keyframesStamped} keyframe${mirrored.keyframesStamped === 1 ? "" : "s"})`,
+        });
+        break;
+      }
     }
   }
 
@@ -789,5 +884,6 @@ export function applyAnimationPatches(
     ok: true,
     document: validated.data,
     changes,
+    ...(warnings.length > 0 ? { warnings } : {}),
   };
 }

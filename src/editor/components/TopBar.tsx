@@ -1,7 +1,9 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
+  BookOpen,
   Clapperboard,
   Download,
+  FlipHorizontal2,
   Layers,
   Plus,
   Redo2,
@@ -10,16 +12,23 @@ import {
   Undo2,
   User,
 } from "lucide-react";
+import type { PoseDocument, RigDocument } from "../../core/types";
 import { IS_STANDALONE, type CharacterSummary } from "../api";
-import type { EditorMode } from "../state/useStudioStore";
+import type { EditorMode, PoseLibraryItem } from "../state/useStudioStore";
+import { PoseLibraryPopover } from "./PoseLibraryPopover";
 
 export interface TopBarProps {
   characters: CharacterSummary[];
   activeCharacterId: string | null;
   activeCharacter: CharacterSummary | null;
+  rig: RigDocument | null;
   mode: EditorMode;
+  currentTime: number;
   activePosePath: string | null;
   activeAnimPath: string | null;
+  hasActivePose: boolean;
+  hasActiveAnimation: boolean;
+  poseLibrary: PoseLibraryItem[];
   isDirty: boolean;
   dirtyFiles: string[];
   canUndo: boolean;
@@ -30,6 +39,9 @@ export interface TopBarProps {
   onSelectAnimation: (path: string) => void;
   onCreatePose: (name: string) => Promise<boolean>;
   onCreateAnimation: (name: string) => Promise<boolean>;
+  onApplyPoseAtPlayhead: (pose: PoseDocument) => boolean;
+  onSaveCurrentFrameAsPose: (name: string) => Promise<boolean>;
+  onMirrorActivePoseOrFrame: () => boolean;
   onUndo: () => void;
   onRedo: () => void;
   onSave: () => void;
@@ -46,9 +58,14 @@ export function TopBar({
   characters,
   activeCharacterId,
   activeCharacter,
+  rig,
   mode,
+  currentTime,
   activePosePath,
   activeAnimPath,
+  hasActivePose,
+  hasActiveAnimation,
+  poseLibrary,
   isDirty,
   dirtyFiles,
   canUndo,
@@ -59,6 +76,9 @@ export function TopBar({
   onSelectAnimation,
   onCreatePose,
   onCreateAnimation,
+  onApplyPoseAtPlayhead,
+  onSaveCurrentFrameAsPose,
+  onMirrorActivePoseOrFrame,
   onUndo,
   onRedo,
   onSave,
@@ -70,6 +90,43 @@ export function TopBar({
   );
   const [newFileName, setNewFileName] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [poseLibOpen, setPoseLibOpen] = useState(false);
+  const poseLibWrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!poseLibOpen) return;
+    const onDocPointerDown = (ev: PointerEvent) => {
+      if (
+        poseLibWrapRef.current &&
+        ev.target instanceof Node &&
+        !poseLibWrapRef.current.contains(ev.target)
+      ) {
+        setPoseLibOpen(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        setPoseLibOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onDocPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onDocPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [poseLibOpen]);
+
+  const canMirror =
+    (mode === "pose" && hasActivePose) ||
+    (mode === "animation" && hasActiveAnimation);
+
+  const mirrorTitle =
+    mode === "rig"
+      ? "Mirror L↔R is disabled in Rig mode (never modifies base rig)"
+      : mode === "pose"
+        ? "Mirror active pose left↔right"
+        : `Mirror frame @ ${currentTime.toFixed(2)}s left↔right`;
 
   const handleOpenCreate = (kind: "pose" | "animation") => {
     setCreatingKind(kind);
@@ -93,6 +150,24 @@ export function TopBar({
 
   const dirtySummary =
     dirtyFiles.length > 0 ? dirtyFiles.map(fileBasename).join(", ") : "";
+
+  const poseLibraryPopoverEl = poseLibOpen ? (
+    <PoseLibraryPopover
+      rig={rig}
+      mode={mode}
+      currentTime={currentTime}
+      hasActiveAnimation={hasActiveAnimation}
+      hasActivePose={hasActivePose}
+      activePosePath={activePosePath}
+      poseLibrary={poseLibrary}
+      onApplyPoseAtPlayhead={onApplyPoseAtPlayhead}
+      onOpenPose={onSelectPose}
+      onSaveCurrentFrameAsPose={onSaveCurrentFrameAsPose}
+      onMirrorActivePoseOrFrame={onMirrorActivePoseOrFrame}
+      onClose={() => setPoseLibOpen(false)}
+      placement="topbar"
+    />
+  ) : null;
 
   if (isMobile) {
     return (
@@ -227,6 +302,31 @@ export function TopBar({
           </div>
 
           <div className="topbar-mobile-actions">
+            <div className="pose-lib-wrap" ref={poseLibWrapRef}>
+              <button
+                type="button"
+                className={`icon-btn icon-btn--sm ${poseLibOpen ? "is-active-violet" : ""}`}
+                onClick={() => setPoseLibOpen((v) => !v)}
+                aria-expanded={poseLibOpen}
+                aria-label="Pose Library"
+                title={`Pose Library (${poseLibrary.length})`}
+              >
+                <BookOpen size={13} />
+              </button>
+              {poseLibraryPopoverEl}
+            </div>
+
+            <button
+              type="button"
+              className="icon-btn icon-btn--sm"
+              onClick={() => onMirrorActivePoseOrFrame()}
+              disabled={!canMirror}
+              title={mirrorTitle}
+              aria-label="Mirror L↔R"
+            >
+              <FlipHorizontal2 size={13} />
+            </button>
+
             <div className="topbar-btn-group">
               <button
                 type="button"
@@ -453,6 +553,36 @@ export function TopBar({
             </button>
           </div>
         )}
+
+        <div className="topbar-pose-tools">
+          <div className="pose-lib-wrap" ref={poseLibWrapRef}>
+            <button
+              type="button"
+              className={`btn btn--sm ${poseLibOpen ? "btn--violet" : "btn--subtle"}`}
+              onClick={() => setPoseLibOpen((v) => !v)}
+              aria-expanded={poseLibOpen}
+              title={`Open Pose Library (${poseLibrary.length})`}
+            >
+              <BookOpen size={13} />
+              <span>Poses</span>
+              {poseLibrary.length > 0 && (
+                <span className="topbar-pill-count">{poseLibrary.length}</span>
+              )}
+            </button>
+            {poseLibraryPopoverEl}
+          </div>
+
+          <button
+            type="button"
+            className="btn btn--sm btn--subtle pose-mirror-btn"
+            onClick={() => onMirrorActivePoseOrFrame()}
+            disabled={!canMirror}
+            title={mirrorTitle}
+          >
+            <FlipHorizontal2 size={13} />
+            <span>Mirror L↔R</span>
+          </button>
+        </div>
 
         {creatingKind && (
           <form className="topbar-create-popover" onSubmit={handleCreateSubmit}>

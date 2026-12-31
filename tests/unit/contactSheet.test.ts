@@ -204,4 +204,72 @@ describe("composeContactSheetSvg", () => {
     expect(clipIds).toHaveLength(3);
     expect(new Set(clipIds).size).toBe(3);
   });
+
+  it("scopes all ghost <clipPath> and <filter> IDs with tile-<idx>-onion-... and produces zero duplicate filter/clipPath IDs", () => {
+    const rig = makeTestRig(300, 300);
+    rig.root.children.push({
+      id: "mask_circle",
+      name: "Mask",
+      type: "shape",
+      visible: false,
+      pivot: { x: 0, y: 0 },
+      transform: { ...DEFAULT_TRANSFORM },
+      geometry: { kind: "circle", cx: 100, cy: 100, r: 30 },
+      style: { fill: "#fff", stroke: "none", strokeWidth: 0 },
+    });
+    rig.root.children[0].clipBy = "mask_circle";
+
+    const anim: AnimationDocument = {
+      ...makeTestAnim(2),
+      tracks: [
+        {
+          nodeId: "arm",
+          property: "rotation",
+          keyframes: [
+            { time: 0, value: 0 },
+            { time: 0.5, value: 30 },
+            { time: 1.0, value: 60 },
+            { time: 1.5, value: 90 },
+            { time: 2.0, value: 0 },
+          ],
+        },
+      ],
+    };
+
+    const tiles = [
+      { index: 0, time: 0.5, animation: anim },
+      { index: 1, time: 1.0, animation: anim },
+      { index: 2, time: 1.5, animation: anim },
+    ];
+    const sheet = composeContactSheetSvg(rig, tiles, {
+      cols: 3,
+      tileWidth: 200,
+      onionSkin: { beforeCount: 2, afterCount: 1, mode: "keyframes", opacity: 0.35 },
+    });
+
+    expect(sheet.svg).toContain('id="tile-0-onion-b1-vstudio-onion-tint"');
+    expect(sheet.svg).toContain('id="tile-1-onion-b2-vstudio-onion-tint"');
+    expect(sheet.svg).toContain('id="tile-2-onion-a1-vstudio-onion-tint"');
+    expect(sheet.svg).toContain(
+      'id="tile-0-onion-b1-vstudio-clip-arm-mask_circle"',
+    );
+    expect(sheet.svg).toContain(
+      'id="tile-1-onion-a1-vstudio-clip-arm-mask_circle"',
+    );
+
+    const filterIds = Array.from(
+      sheet.svg.matchAll(/<filter id="([^"]+)"/g),
+      (m) => m[1],
+    );
+    expect(filterIds).toHaveLength(9); // 3 tiles * 3 ghosts
+    expect(new Set(filterIds).size).toBe(9);
+
+    const clipIds = Array.from(
+      sheet.svg.matchAll(/<clipPath id="([^"]+)"/g),
+      (m) => m[1],
+    );
+    expect(clipIds).toHaveLength(12); // 3 tiles * (3 ghosts + 1 active)
+    expect(new Set(clipIds).size).toBe(12);
+  });
 });
+

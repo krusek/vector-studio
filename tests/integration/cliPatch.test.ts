@@ -575,5 +575,156 @@ describe("vstudio patch (integration)", () => {
       ).toBe(2);
     }
   });
+
+  it("supports --apply-pose and --mirror on pose & animation with --dry-run, --strict, validate --strict, and exit 1/2 guards", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "vstudio-patch-ms-"));
+    tempDirs.push(dir);
+    await cp(path.join(REPO_ROOT, "characters/monkeysee"), dir, {
+      recursive: true,
+    });
+
+    const rigPath = path.join(dir, "rig.vstudio.json");
+    const posePath = path.join(dir, "poses/cheer.pose.json");
+    const animPath = path.join(dir, "animations/idle.anim.json");
+    const rigBefore = await readFile(rigPath, "utf8");
+
+    // 1. --apply-pose --dry-run --json (cwd-relative pose path)
+    const dryApply = await runBin(
+      [
+        "patch",
+        "animations/idle.anim.json",
+        "--apply-pose",
+        "poses/cheer.pose.json@0.5",
+        "--easing",
+        "easeOut",
+        "--dry-run",
+        "--json",
+      ],
+      dir,
+    );
+    expect(dryApply.exitCode).toBe(0);
+    const dryOut = JSON.parse(dryApply.stdout) as PatchJsonOutput;
+    expect(dryOut.ok).toBe(true);
+    expect(dryOut.dryRun).toBe(true);
+    expect(dryOut.written).toBe(false);
+    expect(dryOut.changes[0].op).toBe("apply-pose");
+
+    // 2. Apply pose for real + validate --strict passes
+    const realApply = await runBin(
+      [
+        "patch",
+        "animations/idle.anim.json",
+        "--apply-pose",
+        "poses/cheer.pose.json@0.5",
+        "--easing",
+        "easeOut",
+        "--strict",
+        "--json",
+      ],
+      dir,
+    );
+    expect(realApply.exitCode).toBe(0);
+    expect((await runBin(["validate", dir, "--strict"])).exitCode).toBe(0);
+
+    // 3. --apply-pose with orphaned node fails under --strict (exit 1)
+    const orphanPosePath = path.join(dir, "poses/orphan.pose.json");
+    await writeFile(
+      orphanPosePath,
+      JSON.stringify({
+        schemaVersion: "1.0",
+        type: "pose",
+        name: "Orphan",
+        rig: "../rig.vstudio.json",
+        nodes: { ghost_limb: { rotation: 30 } },
+      }),
+    );
+    const strictOrphan = await runBin(
+      [
+        "patch",
+        "animations/idle.anim.json",
+        "--apply-pose",
+        "poses/orphan.pose.json@0.25",
+        "--strict",
+        "--json",
+      ],
+      dir,
+    );
+    expect(strictOrphan.exitCode).toBe(1);
+    const strictOrphanOut = JSON.parse(strictOrphan.stdout) as PatchJsonOutput;
+    expect(strictOrphanOut.warnings.some((w) => w.code === "ORPHANED_NODE")).toBe(
+      true,
+    );
+    await rm(orphanPosePath);
+
+    // 4. --mirror on pose (swaps left/right and keeps rig untouched)
+    const mirrorPose = await runBin([
+      "patch",
+      posePath,
+      "--mirror",
+      "--strict",
+      "--json",
+    ]);
+    expect(mirrorPose.exitCode).toBe(0);
+    const mirrorPoseOut = JSON.parse(mirrorPose.stdout) as PatchJsonOutput;
+    expect(mirrorPoseOut.ok).toBe(true);
+    expect(mirrorPoseOut.changes[0].op).toBe("mirror");
+
+    // 5. --mirror --time on animation + validate --strict passes
+    const mirrorAnim = await runBin([
+      "patch",
+      animPath,
+      "--mirror",
+      "--time",
+      "0.5",
+      "--strict",
+      "--json",
+    ]);
+    expect(mirrorAnim.exitCode).toBe(0);
+    expect((await runBin(["validate", dir, "--strict"])).exitCode).toBe(0);
+    expect(await readFile(rigPath, "utf8")).toBe(rigBefore);
+
+    // 6. Negative exit 1: missing pose / schema-invalid pose
+    const missingPose = await runBin(
+      [
+        "patch",
+        "animations/idle.anim.json",
+        "--apply-pose",
+        "poses/does-not-exist.pose.json@0.5",
+        "--json",
+      ],
+      dir,
+    );
+    expect(missingPose.exitCode).toBe(1);
+
+    const invalidPosePath = path.join(dir, "poses/broken.pose.json");
+    await writeFile(invalidPosePath, "{ not valid json");
+    const badPose = await runBin(
+      [
+        "patch",
+        "animations/idle.anim.json",
+        "--apply-pose",
+        "poses/broken.pose.json@0.5",
+        "--json",
+      ],
+      dir,
+    );
+    expect(badPose.exitCode).toBe(1);
+
+    // 7. Negative exit 2: wrong targets / missing or forbidden --time
+    expect(
+      (await runBin(["patch", rigPath, "--apply-pose", `${posePath}@0.5`]))
+        .exitCode,
+    ).toBe(2);
+    expect(
+      (await runBin(["patch", posePath, "--apply-pose", `${posePath}@0.5`]))
+        .exitCode,
+    ).toBe(2);
+    expect((await runBin(["patch", rigPath, "--mirror"])).exitCode).toBe(2);
+    expect((await runBin(["patch", animPath, "--mirror"])).exitCode).toBe(2);
+    expect(
+      (await runBin(["patch", posePath, "--mirror", "--time", "0.5"])).exitCode,
+    ).toBe(2);
+  });
 });
+
 

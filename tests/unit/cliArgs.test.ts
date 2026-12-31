@@ -394,5 +394,115 @@ describe("CLI argument parsing", () => {
     expectUsageError(() => parsePatchArgs(["rig.vstudio.json", "--delete-node"]));
     expectUsageError(() => parsePatchArgs(["rig.vstudio.json", "--delete-node", "  "]));
   });
+
+  it("parses render --onion-* flags with implicit enablement and rejects out-of-range values", () => {
+    const basic = parseRenderArgs([
+      "wave.anim.json",
+      "--out",
+      "out.png",
+      "--onion-skin",
+    ]);
+    expect(basic.onionSkin).toBe(true);
+    expect(basic.onionBefore).toBeUndefined();
+
+    const implicit = parseRenderArgs([
+      "wave.anim.json",
+      "--out",
+      "out.png",
+      "--onion-before",
+      "3",
+      "--onion-after",
+      "0",
+      "--onion-mode",
+      "frames",
+      "--onion-opacity",
+      "0.5",
+    ]);
+    expect(implicit.onionSkin).toBe(true);
+    expect(implicit.onionBefore).toBe(3);
+    expect(implicit.onionAfter).toBe(0);
+    expect(implicit.onionMode).toBe("frames");
+    expect(implicit.onionOpacity).toBe(0.5);
+
+    // Out-of-range / invalid values -> exit 2
+    expectUsageError(() =>
+      parseRenderArgs(["a.anim.json", "--out", "o.png", "--onion-before", "6"]),
+    );
+    expectUsageError(() =>
+      parseRenderArgs(["a.anim.json", "--out", "o.png", "--onion-before", "-1"]),
+    );
+    expectUsageError(() =>
+      parseRenderArgs(["a.anim.json", "--out", "o.png", "--onion-after", "1.5"]),
+    );
+    expectUsageError(() =>
+      parseRenderArgs(["a.anim.json", "--out", "o.png", "--onion-mode", "steps"]),
+    );
+    expectUsageError(() =>
+      parseRenderArgs(["a.anim.json", "--out", "o.png", "--onion-opacity", "0"]),
+    );
+    expectUsageError(() =>
+      parseRenderArgs(["a.anim.json", "--out", "o.png", "--onion-opacity", "1.2"]),
+    );
+  });
+
+  it("parses patch --apply-pose (including @ in path), --easing, --mirror, and --time", () => {
+    const parsed = parsePatchArgs([
+      "wave.anim.json",
+      "--apply-pose",
+      "dir/@team/cheer.pose.json@0.5",
+      "--easing",
+      "easeOut",
+      "--apply-pose",
+      "poses/rest.pose.json@1.0",
+      "--mirror",
+      "--time",
+      "1.5",
+      "--easing",
+      "easeInOut",
+    ]);
+
+    expect(parsed.ops).toEqual([
+      {
+        kind: "apply-pose",
+        posePath: "dir/@team/cheer.pose.json",
+        time: 0.5,
+        easing: "easeOut",
+      },
+      {
+        kind: "apply-pose",
+        posePath: "poses/rest.pose.json",
+        time: 1.0,
+      },
+      {
+        kind: "mirror",
+        time: 1.5,
+        easing: "easeInOut",
+      },
+    ]);
+
+    // Malformed --apply-pose / --easing / --time -> exit 2
+    expectUsageError(() =>
+      parsePatchArgs(["a.anim.json", "--apply-pose", "no-at-sign.pose.json"]),
+    );
+    expectUsageError(() =>
+      parsePatchArgs(["a.anim.json", "--apply-pose", "@0.5"]),
+    );
+    expectUsageError(() =>
+      parsePatchArgs(["a.anim.json", "--apply-pose", "p.pose.json@-1"]),
+    );
+    expectUsageError(() =>
+      parsePatchArgs(["a.anim.json", "--apply-pose", "p.pose.json@abc"]),
+    );
+    expectUsageError(() =>
+      parsePatchArgs(["a.anim.json", "--apply-pose", "p.pose.json@0.5", "--easing", "bounce"]),
+    );
+    expectUsageError(() =>
+      parsePatchArgs(["a.anim.json", "--time", "0.5", "--set-meta", "fps=30"]),
+    );
+    expectUsageError(() =>
+      parsePatchArgs(["a.anim.json", "--easing", "linear", "--set-meta", "fps=30"]),
+    );
+  });
 });
+
 

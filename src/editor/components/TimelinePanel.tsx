@@ -1,11 +1,15 @@
 import {
   useCallback,
+  useEffect,
   useMemo,
   useRef,
+  useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import {
+  ChevronDown,
   Diamond,
+  Layers,
   Pause,
   Play,
   Plus,
@@ -13,6 +17,7 @@ import {
   Square,
   Trash2,
 } from "lucide-react";
+import type { OnionSkinConfig, OnionSkinMode } from "../../core/onionSkin";
 import { findNodeById } from "../../core/tree";
 import {
   EASING_TYPES,
@@ -31,6 +36,10 @@ export interface TimelinePanelProps {
   isPlaying: boolean;
   selectedNodeId: string | null;
   selectedKeyframe: SelectedKeyframe | null;
+  onionSkinEnabled: boolean;
+  onionSkinOptions: OnionSkinConfig;
+  onToggleOnionSkin: () => void;
+  onUpdateOnionSkinOptions: (patch: Partial<OnionSkinConfig>) => void;
   onSetCurrentTime: (t: number) => void;
   onSetIsPlaying: (playing: boolean) => void;
   onTogglePlay: () => void;
@@ -82,6 +91,10 @@ export function TimelinePanel({
   isPlaying,
   selectedNodeId,
   selectedKeyframe,
+  onionSkinEnabled,
+  onionSkinOptions,
+  onToggleOnionSkin,
+  onUpdateOnionSkinOptions,
   onSetCurrentTime,
   onSetIsPlaying,
   onTogglePlay,
@@ -100,6 +113,23 @@ export function TimelinePanel({
   onDeleteKeyframe,
 }: TimelinePanelProps) {
   const lanesRef = useRef<HTMLDivElement | null>(null);
+  const onionPopoverRef = useRef<HTMLDivElement | null>(null);
+  const [onionMenuOpen, setOnionMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!onionMenuOpen) return;
+    const onDocPointerDown = (ev: PointerEvent) => {
+      if (
+        onionPopoverRef.current &&
+        ev.target instanceof Node &&
+        !onionPopoverRef.current.contains(ev.target)
+      ) {
+        setOnionMenuOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onDocPointerDown);
+    return () => window.removeEventListener("pointerdown", onDocPointerDown);
+  }, [onionMenuOpen]);
 
   const dragKfRef = useRef<{
     nodeId: string;
@@ -235,6 +265,141 @@ export function TimelinePanel({
         </div>
 
         <div className="timeline-transport__right">
+          {/* Onion Skin Toggle & Settings Popover */}
+          <div className="onion-control-wrap" ref={onionPopoverRef}>
+            <div className="onion-split-btn">
+              <button
+                type="button"
+                className={`btn btn--xs onion-toggle-btn ${onionSkinEnabled ? "is-active" : ""}`}
+                onClick={onToggleOnionSkin}
+                aria-pressed={onionSkinEnabled}
+                title="Toggle Onion Skinning (O)"
+              >
+                <Layers size={12} />
+                <span>Onion</span>
+                <kbd className="onion-kbd">O</kbd>
+              </button>
+              <button
+                type="button"
+                className={`btn btn--xs onion-caret-btn ${onionMenuOpen ? "is-open" : ""} ${onionSkinEnabled ? "is-active" : ""}`}
+                onClick={() => setOnionMenuOpen((open) => !open)}
+                aria-expanded={onionMenuOpen}
+                aria-label="Onion Skin settings"
+                title="Onion Skin settings"
+              >
+                <ChevronDown size={11} />
+              </button>
+            </div>
+
+            {onionMenuOpen && (
+              <div
+                className="onion-popover"
+                role="dialog"
+                aria-label="Onion Skin Settings"
+              >
+                <div className="onion-popover__header">
+                  <span>Onion Skin</span>
+                  <div className="onion-legend">
+                    <span className="onion-legend__item">
+                      <span
+                        className="onion-dot"
+                        style={{ background: onionSkinOptions.beforeTint }}
+                      />
+                      Before
+                    </span>
+                    <span className="onion-legend__item">
+                      <span
+                        className="onion-dot"
+                        style={{ background: onionSkinOptions.afterTint }}
+                      />
+                      After
+                    </span>
+                  </div>
+                </div>
+
+                <div className="onion-popover__row">
+                  <label className="onion-field">
+                    <span>Before</span>
+                    <input
+                      type="number"
+                      className="studio-input studio-input--xs"
+                      min={0}
+                      max={5}
+                      step={1}
+                      value={onionSkinOptions.beforeCount}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        if (Number.isFinite(v)) {
+                          onUpdateOnionSkinOptions({
+                            beforeCount: Math.max(0, Math.min(5, Math.round(v))),
+                          });
+                        }
+                      }}
+                    />
+                  </label>
+                  <label className="onion-field">
+                    <span>After</span>
+                    <input
+                      type="number"
+                      className="studio-input studio-input--xs"
+                      min={0}
+                      max={5}
+                      step={1}
+                      value={onionSkinOptions.afterCount}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        if (Number.isFinite(v)) {
+                          onUpdateOnionSkinOptions({
+                            afterCount: Math.max(0, Math.min(5, Math.round(v))),
+                          });
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+
+                <div className="onion-popover__section">
+                  <span className="onion-popover__label">Mode</span>
+                  <div className="onion-mode-toggle" role="group" aria-label="Onion Skin Mode">
+                    {(["keyframes", "frames"] as OnionSkinMode[]).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        className={`onion-mode-btn ${onionSkinOptions.mode === m ? "is-active" : ""}`}
+                        onClick={() => onUpdateOnionSkinOptions({ mode: m })}
+                      >
+                        {m === "keyframes" ? "Keyframes" : "Frames"}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <label className="onion-popover__section">
+                  <div className="onion-popover__label-row">
+                    <span className="onion-popover__label">Opacity</span>
+                    <span className="onion-popover__val">
+                      {Math.round(onionSkinOptions.opacity * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    className="onion-opacity-slider"
+                    min={0.1}
+                    max={0.6}
+                    step={0.05}
+                    value={Math.min(0.6, Math.max(0.1, onionSkinOptions.opacity))}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (Number.isFinite(v)) {
+                        onUpdateOnionSkinOptions({ opacity: v });
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+            )}
+          </div>
+
           <label className="timeline-compact-field">
             <span>Dur</span>
             <input

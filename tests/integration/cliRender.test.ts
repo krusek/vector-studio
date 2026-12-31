@@ -453,4 +453,116 @@ describe("vstudio render (integration)", () => {
       jumpMidSvg.indexOf('id="torso"'),
     );
   });
+
+  it("renders animation SVG, PNG, and contact sheet with --onion-skin and rejects --onion-* on rig/pose (exit 2)", async () => {
+    const dir = await makeTempDir();
+    const onionSvgPath = path.join(dir, "jump-onion.svg");
+    const plainPngPath = path.join(dir, "jump-plain.png");
+    const onionPngPath = path.join(dir, "jump-onion.png");
+    const sheetPngPath = path.join(dir, "jump-sheet-onion.png");
+
+    // 1. SVG with --onion-skin
+    const rSvg = await runBin([
+      "render",
+      "characters/monkeysee/animations/jump-cheer.anim.json",
+      "--time",
+      "0.5",
+      "--onion-skin",
+      "--onion-before",
+      "2",
+      "--onion-after",
+      "1",
+      "--out",
+      onionSvgPath,
+      "--json",
+    ]);
+    expect(rSvg.exitCode).toBe(0);
+    const svgJson = JSON.parse(rSvg.stdout) as RenderJsonOutput;
+    expect(svgJson.ok).toBe(true);
+    expect(svgJson.onionSkin).toEqual({
+      beforeCount: 2,
+      afterCount: 1,
+      mode: "keyframes",
+      opacity: 0.35,
+      beforeTint: "#3b82f6",
+      afterTint: "#22c55e",
+    });
+
+    const svgText = await readFile(onionSvgPath, "utf8");
+    expect(svgText).toContain('color-interpolation-filters="sRGB"');
+    expect(svgText).toContain('data-onion-skin="before"');
+    expect(svgText).toContain('data-onion-skin="after"');
+
+    // 2. PNG with --onion-skin rasterizes cleanly via @resvg/resvg-js and differs from plain PNG
+    const rPlainPng = await runBin([
+      "render",
+      "characters/monkeysee/animations/jump-cheer.anim.json",
+      "--time",
+      "0.5",
+      "--out",
+      plainPngPath,
+      "--json",
+    ]);
+    expect(rPlainPng.exitCode).toBe(0);
+
+    const rOnionPng = await runBin([
+      "render",
+      "characters/monkeysee/animations/jump-cheer.anim.json",
+      "--time",
+      "0.5",
+      "--onion-skin",
+      "--out",
+      onionPngPath,
+      "--json",
+    ]);
+    expect(rOnionPng.exitCode).toBe(0);
+    const plainBuf = await readFile(plainPngPath);
+    const onionBuf = await readFile(onionPngPath);
+    expect(readPngDimensions(onionBuf)).toEqual({ width: 500, height: 500 });
+    expect(onionBuf.equals(plainBuf)).toBe(false);
+
+    // 3. Contact sheet with --onion-skin
+    const rSheet = await runBin([
+      "render",
+      "characters/monkeysee/animations/jump-cheer.anim.json",
+      "--contact-sheet",
+      "--frames",
+      "4",
+      "--cols",
+      "2",
+      "--onion-before",
+      "1",
+      "--onion-after",
+      "1",
+      "--out",
+      sheetPngPath,
+      "--json",
+    ]);
+    expect(rSheet.exitCode).toBe(0);
+    const sheetJson = JSON.parse(rSheet.stdout) as RenderJsonOutput;
+    expect(sheetJson.onionSkin?.beforeCount).toBe(1);
+    expect(sheetJson.onionSkin?.afterCount).toBe(1);
+    expect(sheetJson.outputs[0].bytes).toBeGreaterThan(1000);
+
+    // 4. Reject --onion-* on rig and pose targets (exit 2)
+    const rRigErr = await runBin([
+      "render",
+      "characters/monkeysee/rig.vstudio.json",
+      "--onion-skin",
+      "--out",
+      path.join(dir, "bad-rig.png"),
+    ]);
+    expect(rRigErr.exitCode).toBe(2);
+
+    const rPoseErr = await runBin([
+      "render",
+      "characters/monkeysee/poses/cheer.pose.json",
+      "--onion-before",
+      "1",
+      "--out",
+      path.join(dir, "bad-pose.png"),
+    ]);
+    expect(rPoseErr.exitCode).toBe(2);
+  });
 });
+
