@@ -721,12 +721,12 @@ describe("vstudio validate (integration)", () => {
     const warnStrict = await runBin(["validate", warnRig, "--strict", "--json"]);
     expect(warnStrict.exitCode).toBe(1);
 
-    // 3. Bundled characters/ strict validation passes with 14/14 valid, 0 errors, 0 warnings
+    // 3. Bundled characters/ strict validation passes with 19/19 valid, 0 errors, 0 warnings
     const charsStrict = await runBin(["validate", "characters/", "--strict", "--json"]);
     expect(charsStrict.exitCode).toBe(0);
     const charsOut = JSON.parse(charsStrict.stdout) as ValidateJsonOutput;
     expect(charsOut.ok).toBe(true);
-    expect(charsOut.summary.filesChecked).toBe(14);
+    expect(charsOut.summary.filesChecked).toBe(19);
     expect(charsOut.summary.errors).toBe(0);
     expect(charsOut.summary.warnings).toBe(0);
   });

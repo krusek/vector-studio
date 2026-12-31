@@ -1,0 +1,58 @@
+{
+  "schemaVersion": "1.0",
+  "type": "pose",
+  "name": "Wave",
+  "rig": "../rig.vstudio.json",
+  "nodes": {
+    "body_root": {
+      "y": -4,
+      "rotation": -3
+    },
+    "torso": {
+      "rotation": -4
+    },
+    "head": {
+      "rotation": 8,
+      "y": -2
+    },
+    "eyes": {
+      "variant": "eyes_happy"
+    },
+    "mouth": {
+      "variant": "mouth_open"
+    },
+    "right_upper_arm": {
+      "rotation": -126
+    },
+    "right_forearm": {
+      "rotation": -36
+    },
+    "right_hand": {
+      "rotation": 14
+    },
+    "left_upper_arm": {
+      "rotation": 22
+    },
+    "left_forearm": {
+      "rotation": -26
+    },
+    "left_hand": {
+      "rotation": 8
+    },
+    "left_leg": {
+      "rotation": 5
+    },
+    "right_leg": {
+      "rotation": -6
+    },
+    "tail_base": {
+      "rotation": -18
+    },
+    "tail_mid": {
+      "rotation": -16
+    },
+    "tail_tip": {
+      "rotation": -20
+    }
+  }
+}
