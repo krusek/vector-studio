@@ -1,6 +1,5 @@
 import {
   useCallback,
-  useEffect,
   useMemo,
   useRef,
   type PointerEvent as ReactPointerEvent,
@@ -90,8 +89,6 @@ export function TimelinePanel({
   onDeleteKeyframe,
 }: TimelinePanelProps) {
   const lanesRef = useRef<HTMLDivElement | null>(null);
-  const currentTimeRef = useRef(currentTime);
-  currentTimeRef.current = currentTime;
 
   const dragKfRef = useRef<{
     nodeId: string;
@@ -100,34 +97,6 @@ export function TimelinePanel({
   } | null>(null);
 
   const scrubbingRef = useRef(false);
-
-  // Smooth requestAnimationFrame playback loop
-  useEffect(() => {
-    if (!isPlaying || !animation) return;
-    let rafId = 0;
-    let lastTs = performance.now();
-
-    const step = (now: number) => {
-      const dt = Math.min(0.1, (now - lastTs) / 1000);
-      lastTs = now;
-      const dur = animation.duration;
-      let next = currentTimeRef.current + dt;
-      if (next >= dur) {
-        if (animation.loop) {
-          next = dur > 0 ? next % dur : 0;
-        } else {
-          onSetCurrentTime(dur);
-          onSetIsPlaying(false);
-          return;
-        }
-      }
-      onSetCurrentTime(next);
-      rafId = requestAnimationFrame(step);
-    };
-
-    rafId = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(rafId);
-  }, [isPlaying, animation, onSetCurrentTime, onSetIsPlaying]);
 
   const duration = animation?.duration ?? 1;
   const fps = animation?.fps ?? 24;

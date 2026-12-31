@@ -1,4 +1,14 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
+import {
+  ChevronDown,
+  Clapperboard,
+  Layers,
+  Maximize2,
+  Pause,
+  Play,
+  SlidersHorizontal,
+  Square,
+} from "lucide-react";
 import { CanvasViewport } from "./editor/components/CanvasViewport";
 import { InspectorPanel } from "./editor/components/InspectorPanel";
 import { RigTreePanel } from "./editor/components/RigTreePanel";
@@ -6,6 +16,32 @@ import { StatusBanner } from "./editor/components/StatusBanner";
 import { TimelinePanel } from "./editor/components/TimelinePanel";
 import { TopBar } from "./editor/components/TopBar";
 import { useStudioStore } from "./editor/state/useStudioStore";
+
+type MobileDrawerTab = "none" | "timeline" | "rig" | "inspector";
+
+function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState<boolean>(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia(query).matches
+      : false,
+  );
+
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    ) {
+      return;
+    }
+    const mql = window.matchMedia(query);
+    const onChange = (event: MediaQueryListEvent) => setMatches(event.matches);
+    setMatches(mql.matches);
+    mql.addEventListener("change", onChange);
+    return () => mql.removeEventListener("change", onChange);
+  }, [query]);
+
+  return matches;
+}
 
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -20,6 +56,52 @@ function isTypingTarget(target: EventTarget | null): boolean {
 
 export function App() {
   const store = useStudioStore();
+  const isMobile = useMediaQuery("(max-width: 900px)");
+  const [mobileDrawer, setMobileDrawer] = useState<MobileDrawerTab>("none");
+
+  const currentTimeRef = useRef(store.currentTime);
+  currentTimeRef.current = store.currentTime;
+
+  // Close Timeline drawer if user switches out of Animation mode on mobile
+  useEffect(() => {
+    if (store.mode !== "animation" && mobileDrawer === "timeline") {
+      setMobileDrawer("none");
+    }
+  }, [store.mode, mobileDrawer]);
+
+  // Smooth requestAnimationFrame playback loop (active across desktop and mobile views)
+  useEffect(() => {
+    if (!store.isPlaying || !store.activeAnimation) return;
+    let rafId = 0;
+    let lastTs = performance.now();
+    const anim = store.activeAnimation;
+
+    const step = (now: number) => {
+      const dt = Math.min(0.1, (now - lastTs) / 1000);
+      lastTs = now;
+      const dur = anim.duration;
+      let next = currentTimeRef.current + dt;
+      if (next >= dur) {
+        if (anim.loop) {
+          next = dur > 0 ? next % dur : 0;
+        } else {
+          store.setCurrentTime(dur);
+          store.setIsPlaying(false);
+          return;
+        }
+      }
+      store.setCurrentTime(next);
+      rafId = requestAnimationFrame(step);
+    };
+
+    rafId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId);
+  }, [
+    store.isPlaying,
+    store.activeAnimation,
+    store.setCurrentTime,
+    store.setIsPlaying,
+  ]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -85,8 +167,97 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [store]);
 
+  const toggleMobileDrawer = (tab: Exclude<MobileDrawerTab, "none">) => {
+    setMobileDrawer((prev) => (prev === tab ? "none" : tab));
+  };
+
+  const rigTreeElement = (
+    <RigTreePanel
+      rig={store.rig}
+      mode={store.mode}
+      selectedNodeId={store.selectedNodeId}
+      onSelectNode={(id) => store.setSelectedNodeId(id)}
+      onToggleVisibility={store.toggleVisibility}
+      onGroupSelected={store.groupSelectedNode}
+      onUngroupSelected={store.ungroupSelectedNode}
+      onReorderSelected={store.reorderSelectedNode}
+      onReparentSelected={(parentId) => store.reparentSelectedNode(parentId)}
+      onReparentNodeById={(nodeId, parentId) =>
+        store.reparentNodeById(nodeId, parentId)
+      }
+    />
+  );
+
+  const canvasElement = (
+    <CanvasViewport
+      rig={store.rig}
+      evaluation={store.evaluation}
+      mode={store.mode}
+      tool={store.tool}
+      showAllPivots={store.showAllPivots}
+      selectedNodeId={store.selectedNodeId}
+      viewport={store.viewport}
+      onSetTool={store.setTool}
+      onToggleShowAllPivots={store.toggleShowAllPivots}
+      onSelectNode={store.setSelectedNodeId}
+      onSetViewport={store.setViewport}
+      onResetViewport={store.resetViewport}
+      onPushUndoSnapshot={store.pushUndoSnapshot}
+      onUpdateTransform={store.updateNodeTransform}
+      onMovePivot={store.movePivot}
+      isMobile={isMobile}
+      fitKey={store.activeCharacterId}
+    />
+  );
+
+  const inspectorElement = (
+    <InspectorPanel
+      rig={store.rig}
+      rigPath={store.rigPath}
+      mode={store.mode}
+      activePose={store.activePose}
+      activePosePath={store.activePosePath}
+      activeAnimation={store.activeAnimation}
+      activeAnimPath={store.activeAnimPath}
+      currentTime={store.currentTime}
+      selectedNodeId={store.selectedNodeId}
+      evaluation={store.evaluation}
+      onRenameNode={store.renameNode}
+      onToggleVisibility={store.toggleVisibility}
+      onUpdateTransform={store.updateNodeTransform}
+      onMovePivot={store.movePivot}
+      onUpdateStyle={store.updateStyle}
+      onUpsertKeyframe={store.upsertKeyframe}
+    />
+  );
+
+  const timelineElement = (
+    <TimelinePanel
+      animation={store.activeAnimation}
+      currentTime={store.currentTime}
+      isPlaying={store.isPlaying}
+      selectedNodeId={store.selectedNodeId}
+      selectedKeyframe={store.selectedKeyframe}
+      onSetCurrentTime={store.setCurrentTime}
+      onSetIsPlaying={store.setIsPlaying}
+      onTogglePlay={store.togglePlay}
+      onStop={store.stopPlayback}
+      onToggleLoop={store.toggleLoop}
+      onSetDuration={store.setAnimationDuration}
+      onSetFps={store.setAnimationFps}
+      onSelectNode={(id) => store.setSelectedNodeId(id)}
+      onSelectKeyframe={store.setSelectedKeyframe}
+      onAddKeyframeForSelected={store.addKeyframeForSelectedNode}
+      onPushUndoSnapshot={store.pushUndoSnapshot}
+      onMoveKeyframeTime={store.moveKeyframeTime}
+      onSetKeyframeEasing={store.setKeyframeEasing}
+      onSetKeyframeValue={store.setKeyframeValue}
+      onDeleteKeyframe={store.deleteKeyframe}
+    />
+  );
+
   return (
-    <div className="studio-shell">
+    <div className={`studio-shell ${isMobile ? "studio-shell--mobile" : ""}`}>
       <TopBar
         characters={store.characters}
         activeCharacterId={store.activeCharacterId}
@@ -108,6 +279,7 @@ export function App() {
         onRedo={store.redo}
         onSave={() => void store.saveActive()}
         onExportSvg={store.exportCurrentSvg}
+        isMobile={isMobile}
       />
 
       <StatusBanner
@@ -128,88 +300,137 @@ export function App() {
         <main className="studio-loading studio-loading--error">
           <span>{store.loadError}</span>
         </main>
+      ) : isMobile ? (
+        <div className="studio-main studio-main--mobile">
+          <div className="mobile-canvas-wrap">{canvasElement}</div>
+
+          {/* Compact playback & scrubber bar when full Timeline drawer is closed */}
+          {store.mode === "animation" &&
+            store.activeAnimation &&
+            mobileDrawer !== "timeline" && (
+              <div
+                className="mobile-mini-transport"
+                role="region"
+                aria-label="Playback Controls"
+              >
+                <button
+                  type="button"
+                  className={`icon-btn icon-btn--sm ${store.isPlaying ? "is-active-violet" : ""}`}
+                  onClick={store.togglePlay}
+                  aria-label={store.isPlaying ? "Pause" : "Play"}
+                  title={store.isPlaying ? "Pause" : "Play"}
+                >
+                  {store.isPlaying ? <Pause size={15} /> : <Play size={15} />}
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn icon-btn--sm"
+                  onClick={store.stopPlayback}
+                  aria-label="Stop"
+                  title="Stop and rewind"
+                >
+                  <Square size={13} />
+                </button>
+                <input
+                  type="range"
+                  className="mobile-scrubber"
+                  min={0}
+                  max={Math.max(0.01, store.activeAnimation.duration)}
+                  step={0.01}
+                  value={Math.min(
+                    store.activeAnimation.duration,
+                    store.currentTime,
+                  )}
+                  onChange={(e) => {
+                    store.setIsPlaying(false);
+                    store.setCurrentTime(Number(e.target.value));
+                  }}
+                  aria-label="Scrub animation timeline"
+                />
+                <span className="mobile-mini-timecode">
+                  {store.currentTime.toFixed(2)}s /{" "}
+                  {store.activeAnimation.duration.toFixed(2)}s
+                </span>
+              </div>
+            )}
+
+          {/* Collapsible Bottom Drawer */}
+          {mobileDrawer !== "none" && (
+            <div
+              className="mobile-drawer"
+              role="region"
+              aria-label={
+                mobileDrawer === "timeline"
+                  ? "Timeline Drawer"
+                  : mobileDrawer === "rig"
+                    ? "Rig Tree Drawer"
+                    : "Inspector Drawer"
+              }
+            >
+              {mobileDrawer === "timeline" && timelineElement}
+              {mobileDrawer === "rig" && rigTreeElement}
+              {mobileDrawer === "inspector" && inspectorElement}
+            </div>
+          )}
+
+          {/* Bottom Navigation Tab Bar */}
+          <nav className="mobile-tabbar" aria-label="Studio Panels">
+            <button
+              type="button"
+              className={`mobile-tab ${mobileDrawer === "none" ? "is-active" : ""}`}
+              onClick={() => setMobileDrawer("none")}
+              aria-pressed={mobileDrawer === "none"}
+            >
+              {mobileDrawer === "none" ? (
+                <Maximize2 size={15} />
+              ) : (
+                <ChevronDown size={15} />
+              )}
+              <span>{mobileDrawer === "none" ? "Canvas" : "Hide"}</span>
+            </button>
+
+            {store.mode === "animation" && (
+              <button
+                type="button"
+                className={`mobile-tab mobile-tab--anim ${mobileDrawer === "timeline" ? "is-active" : ""}`}
+                onClick={() => toggleMobileDrawer("timeline")}
+                aria-pressed={mobileDrawer === "timeline"}
+              >
+                <Clapperboard size={15} />
+                <span>Timeline</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              className={`mobile-tab ${mobileDrawer === "rig" ? "is-active" : ""}`}
+              onClick={() => toggleMobileDrawer("rig")}
+              aria-pressed={mobileDrawer === "rig"}
+            >
+              <Layers size={15} />
+              <span>Rig Tree</span>
+            </button>
+
+            <button
+              type="button"
+              className={`mobile-tab ${mobileDrawer === "inspector" ? "is-active" : ""}`}
+              onClick={() => toggleMobileDrawer("inspector")}
+              aria-pressed={mobileDrawer === "inspector"}
+            >
+              <SlidersHorizontal size={15} />
+              <span>Inspector</span>
+            </button>
+          </nav>
+        </div>
       ) : (
         <div className="studio-main">
           <div className="studio-columns">
-            <RigTreePanel
-              rig={store.rig}
-              mode={store.mode}
-              selectedNodeId={store.selectedNodeId}
-              onSelectNode={(id) => store.setSelectedNodeId(id)}
-              onToggleVisibility={store.toggleVisibility}
-              onGroupSelected={store.groupSelectedNode}
-              onUngroupSelected={store.ungroupSelectedNode}
-              onReorderSelected={store.reorderSelectedNode}
-              onReparentSelected={(parentId) =>
-                store.reparentSelectedNode(parentId)
-              }
-              onReparentNodeById={(nodeId, parentId) =>
-                store.reparentNodeById(nodeId, parentId)
-              }
-            />
-
-            <CanvasViewport
-              rig={store.rig}
-              evaluation={store.evaluation}
-              mode={store.mode}
-              tool={store.tool}
-              showAllPivots={store.showAllPivots}
-              selectedNodeId={store.selectedNodeId}
-              viewport={store.viewport}
-              onSetTool={store.setTool}
-              onToggleShowAllPivots={store.toggleShowAllPivots}
-              onSelectNode={store.setSelectedNodeId}
-              onSetViewport={store.setViewport}
-              onResetViewport={store.resetViewport}
-              onPushUndoSnapshot={store.pushUndoSnapshot}
-              onUpdateTransform={store.updateNodeTransform}
-              onMovePivot={store.movePivot}
-            />
-
-            <InspectorPanel
-              rig={store.rig}
-              rigPath={store.rigPath}
-              mode={store.mode}
-              activePose={store.activePose}
-              activePosePath={store.activePosePath}
-              activeAnimation={store.activeAnimation}
-              activeAnimPath={store.activeAnimPath}
-              currentTime={store.currentTime}
-              selectedNodeId={store.selectedNodeId}
-              evaluation={store.evaluation}
-              onRenameNode={store.renameNode}
-              onToggleVisibility={store.toggleVisibility}
-              onUpdateTransform={store.updateNodeTransform}
-              onMovePivot={store.movePivot}
-              onUpdateStyle={store.updateStyle}
-              onUpsertKeyframe={store.upsertKeyframe}
-            />
+            {rigTreeElement}
+            {canvasElement}
+            {inspectorElement}
           </div>
 
-          {store.mode === "animation" && (
-            <TimelinePanel
-              animation={store.activeAnimation}
-              currentTime={store.currentTime}
-              isPlaying={store.isPlaying}
-              selectedNodeId={store.selectedNodeId}
-              selectedKeyframe={store.selectedKeyframe}
-              onSetCurrentTime={store.setCurrentTime}
-              onSetIsPlaying={store.setIsPlaying}
-              onTogglePlay={store.togglePlay}
-              onStop={store.stopPlayback}
-              onToggleLoop={store.toggleLoop}
-              onSetDuration={store.setAnimationDuration}
-              onSetFps={store.setAnimationFps}
-              onSelectNode={(id) => store.setSelectedNodeId(id)}
-              onSelectKeyframe={store.setSelectedKeyframe}
-              onAddKeyframeForSelected={store.addKeyframeForSelectedNode}
-              onPushUndoSnapshot={store.pushUndoSnapshot}
-              onMoveKeyframeTime={store.moveKeyframeTime}
-              onSetKeyframeEasing={store.setKeyframeEasing}
-              onSetKeyframeValue={store.setKeyframeValue}
-              onDeleteKeyframe={store.deleteKeyframe}
-            />
-          )}
+          {store.mode === "animation" && timelineElement}
         </div>
       )}
 

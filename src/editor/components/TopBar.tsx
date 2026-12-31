@@ -34,6 +34,7 @@ export interface TopBarProps {
   onRedo: () => void;
   onSave: () => void;
   onExportSvg: () => void;
+  isMobile?: boolean;
 }
 
 function fileBasename(p: string): string {
@@ -62,6 +63,7 @@ export function TopBar({
   onRedo,
   onSave,
   onExportSvg,
+  isMobile = false,
 }: TopBarProps) {
   const [creatingKind, setCreatingKind] = useState<"pose" | "animation" | null>(
     null,
@@ -91,6 +93,225 @@ export function TopBar({
 
   const dirtySummary =
     dirtyFiles.length > 0 ? dirtyFiles.map(fileBasename).join(", ") : "";
+
+  if (isMobile) {
+    return (
+      <header className="studio-topbar studio-topbar--mobile">
+        {/* Row 1: Character selector + Mode tabs */}
+        <div className="topbar-mobile-row">
+          <div className="topbar-mobile-char">
+            <span
+              className="studio-brand__mark"
+              title="Vector Studio — Rig & Keyframe Editor"
+            >
+              <Sparkles size={13} />
+            </span>
+            <select
+              className="studio-select topbar-mobile-select"
+              value={activeCharacterId ?? ""}
+              onChange={(e) => onSelectCharacter(e.target.value)}
+              aria-label="Character"
+            >
+              {characters.map((ch) => (
+                <option key={ch.id} value={ch.id}>
+                  {ch.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="mode-tabs mode-tabs--mobile" role="tablist" aria-label="Editor Mode">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "rig"}
+              className={`mode-tab mode-tab--rig ${mode === "rig" ? "is-active" : ""}`}
+              onClick={() => onSetMode("rig")}
+            >
+              <Layers size={12} />
+              <span>Rig</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "pose"}
+              className={`mode-tab mode-tab--pose ${mode === "pose" ? "is-active" : ""}`}
+              onClick={() => onSetMode("pose")}
+            >
+              <User size={12} />
+              <span>Pose</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "animation"}
+              className={`mode-tab mode-tab--anim ${mode === "animation" ? "is-active" : ""}`}
+              onClick={() => onSetMode("animation")}
+            >
+              <Clapperboard size={12} />
+              <span>Anim</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Row 2: Active clip/pose selector + Undo/Redo + Save + Export */}
+        <div className="topbar-mobile-row">
+          <div className="topbar-mobile-doc">
+            {mode === "pose" && activeCharacter && (
+              <>
+                <select
+                  className="studio-select topbar-mobile-select"
+                  value={activePosePath ?? ""}
+                  onChange={(e) => {
+                    if (e.target.value) onSelectPose(e.target.value);
+                  }}
+                  aria-label="Active Pose"
+                >
+                  {activeCharacter.poses.length === 0 ? (
+                    <option value="">No poses yet</option>
+                  ) : (
+                    activeCharacter.poses.map((p) => (
+                      <option key={p} value={p}>
+                        {fileBasename(p)}
+                      </option>
+                    ))
+                  )}
+                </select>
+                <button
+                  type="button"
+                  className="icon-btn icon-btn--sm topbar-mobile-add"
+                  onClick={() => handleOpenCreate("pose")}
+                  title="Create new pose file"
+                  aria-label="New pose"
+                >
+                  <Plus size={14} />
+                </button>
+              </>
+            )}
+
+            {mode === "animation" && activeCharacter && (
+              <>
+                <select
+                  className="studio-select topbar-mobile-select"
+                  value={activeAnimPath ?? ""}
+                  onChange={(e) => {
+                    if (e.target.value) onSelectAnimation(e.target.value);
+                  }}
+                  aria-label="Active Animation"
+                >
+                  {activeCharacter.animations.length === 0 ? (
+                    <option value="">No animations yet</option>
+                  ) : (
+                    activeCharacter.animations.map((a) => (
+                      <option key={a} value={a}>
+                        {fileBasename(a)}
+                      </option>
+                    ))
+                  )}
+                </select>
+                <button
+                  type="button"
+                  className="icon-btn icon-btn--sm topbar-mobile-add"
+                  onClick={() => handleOpenCreate("animation")}
+                  title="Create new animation file"
+                  aria-label="New animation"
+                >
+                  <Plus size={14} />
+                </button>
+              </>
+            )}
+
+            {mode === "rig" && (
+              <span className="topbar-mobile-rig-pill">Base Rig</span>
+            )}
+          </div>
+
+          <div className="topbar-mobile-actions">
+            <div className="topbar-btn-group">
+              <button
+                type="button"
+                className="icon-btn icon-btn--sm"
+                onClick={onUndo}
+                disabled={!canUndo}
+                title="Undo"
+                aria-label="Undo"
+              >
+                <Undo2 size={14} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn icon-btn--sm"
+                onClick={onRedo}
+                disabled={!canRedo}
+                title="Redo"
+                aria-label="Redo"
+              >
+                <Redo2 size={14} />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              className={`btn btn--xs ${isDirty ? "btn--save-dirty" : "btn--subtle"}`}
+              onClick={onSave}
+              disabled={!isDirty}
+              title={
+                isDirty
+                  ? `Save unsaved changes: ${dirtySummary}`
+                  : "All changes saved"
+              }
+            >
+              <Save size={12} />
+              <span>{isDirty ? "Save" : "Saved"}</span>
+              {isDirty && <span className="dirty-dot" aria-hidden="true" />}
+            </button>
+
+            <button
+              type="button"
+              className="btn btn--xs btn--subtle"
+              onClick={onExportSvg}
+              title="Export current frame as standalone SVG"
+            >
+              <Download size={12} />
+              <span>SVG</span>
+            </button>
+          </div>
+        </div>
+
+        {creatingKind && (
+          <form
+            className="topbar-create-popover topbar-create-popover--mobile"
+            onSubmit={handleCreateSubmit}
+          >
+            <input
+              type="text"
+              className="studio-input studio-input--compact"
+              placeholder={
+                creatingKind === "pose" ? "Pose name..." : "Animation name..."
+              }
+              value={newFileName}
+              onChange={(e) => setNewFileName(e.target.value)}
+              autoFocus
+            />
+            <button
+              type="submit"
+              className="btn btn--sm btn--primary"
+              disabled={!newFileName.trim() || submitting}
+            >
+              Create
+            </button>
+            <button
+              type="button"
+              className="btn btn--sm btn--ghost"
+              onClick={() => setCreatingKind(null)}
+            >
+              Cancel
+            </button>
+          </form>
+        )}
+      </header>
+    );
+  }
 
   return (
     <header className="studio-topbar">

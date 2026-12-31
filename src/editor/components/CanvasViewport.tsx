@@ -64,6 +64,8 @@ export interface CanvasViewportProps {
     pivot: Point2D,
     options?: { recordUndo?: boolean },
   ) => void;
+  isMobile?: boolean;
+  fitKey?: string | null;
 }
 
 type DragSession =
@@ -165,13 +167,21 @@ export function CanvasViewport({
   onPushUndoSnapshot,
   onUpdateTransform,
   onMovePivot,
+  isMobile = false,
+  fitKey,
 }: CanvasViewportProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [stageSize, setStageSize] = useState({ width: 800, height: 600 });
+  const [stageMeasured, setStageMeasured] = useState(false);
   const [spacePressed, setSpacePressed] = useState(false);
   const [liveAngleReadout, setLiveAngleReadout] = useState<number | null>(null);
   const dragRef = useRef<DragSession | null>(null);
+  const userAdjustedViewportRef = useRef(false);
+
+  useEffect(() => {
+    userAdjustedViewportRef.current = false;
+  }, [fitKey, isMobile]);
 
   useEffect(() => {
     const el = stageRef.current;
@@ -180,6 +190,7 @@ export function CanvasViewport({
       const rect = el.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
         setStageSize({ width: rect.width, height: rect.height });
+        setStageMeasured(true);
       }
     };
     update();
@@ -225,27 +236,51 @@ export function CanvasViewport({
     [rig, viewport],
   );
 
+  const computeFitViewport = useCallback((): ViewportState | null => {
+    if (!rig || stageSize.width <= 0 || stageSize.height <= 0) return null;
+    const padX = isMobile ? 24 : 72;
+    const padY = isMobile ? 64 : 72;
+    const availW = Math.max(80, stageSize.width - padX);
+    const availH = Math.max(80, stageSize.height - padY);
+    const fitZoom = Math.max(
+      0.2,
+      Math.min(availW / rig.canvas.width, availH / rig.canvas.height, 2.5),
+    );
+    return { panX: 0, panY: 0, zoom: Number(fitZoom.toFixed(3)) };
+  }, [isMobile, rig, stageSize.height, stageSize.width]);
+
   const fitCanvas = useCallback(() => {
-    if (!rig) {
+    userAdjustedViewportRef.current = false;
+    const next = computeFitViewport();
+    if (!next) {
       onResetViewport();
       return;
     }
-    const pad = 72;
-    const fitZoom = Math.max(
-      0.2,
-      Math.min(
-        (stageSize.width - pad) / rig.canvas.width,
-        (stageSize.height - pad) / rig.canvas.height,
-        2.5,
-      ),
-    );
-    onSetViewport({ panX: 0, panY: 0, zoom: Number(fitZoom.toFixed(3)) });
-  }, [onResetViewport, onSetViewport, rig, stageSize]);
+    onSetViewport(next);
+  }, [computeFitViewport, onResetViewport, onSetViewport]);
+
+  // Auto-fit the entire artboard on mobile on first load and when stage resizes
+  // (e.g. opening/closing bottom drawer) unless the user manually zoomed/panned.
+  useEffect(() => {
+    if (!isMobile || !stageMeasured || !rig || userAdjustedViewportRef.current) {
+      return;
+    }
+    const next = computeFitViewport();
+    if (!next) return;
+    if (
+      Math.abs(viewport.zoom - next.zoom) > 0.005 ||
+      Math.abs(viewport.panX - next.panX) > 0.5 ||
+      Math.abs(viewport.panY - next.panY) > 0.5
+    ) {
+      onSetViewport(next);
+    }
+  }, [isMobile, stageMeasured, rig, computeFitViewport, viewport, onSetViewport]);
 
   const handleWheel = (e: ReactWheelEvent<SVGSVGElement>) => {
     e.preventDefault();
     const svg = svgRef.current;
     if (!svg || !rig) return;
+    userAdjustedViewportRef.current = true;
     const rect = svg.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
@@ -279,6 +314,7 @@ export function CanvasViewport({
 
   const startPan = (e: ReactPointerEvent<SVGElement>) => {
     e.stopPropagation();
+    userAdjustedViewportRef.current = true;
     svgRef.current?.setPointerCapture(e.pointerId);
     dragRef.current = {
       kind: "pan",
@@ -612,12 +648,13 @@ export function CanvasViewport({
         <button
           type="button"
           className="icon-btn icon-btn--xs"
-          onClick={() =>
+          onClick={() => {
+            userAdjustedViewportRef.current = true;
             onSetViewport({
               ...viewport,
               zoom: Math.max(0.15, viewport.zoom / 1.2),
-            })
-          }
+            });
+          }}
           title="Zoom out"
           aria-label="Zoom out"
         >
@@ -627,12 +664,13 @@ export function CanvasViewport({
         <button
           type="button"
           className="icon-btn icon-btn--xs"
-          onClick={() =>
+          onClick={() => {
+            userAdjustedViewportRef.current = true;
             onSetViewport({
               ...viewport,
               zoom: Math.min(8, viewport.zoom * 1.2),
-            })
-          }
+            });
+          }}
           title="Zoom in"
           aria-label="Zoom in"
         >
@@ -650,7 +688,10 @@ export function CanvasViewport({
         <button
           type="button"
           className="btn btn--xs btn--ghost"
-          onClick={onResetViewport}
+          onClick={() => {
+            userAdjustedViewportRef.current = true;
+            onResetViewport();
+          }}
           title="Reset to 100%"
         >
           1:1
