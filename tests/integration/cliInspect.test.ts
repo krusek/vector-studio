@@ -248,17 +248,25 @@ describe("vstudio inspect (integration)", () => {
   });
 
   it("displays rot=[min,max], IK Chains summary, and deformer annotations in human and JSON inspect output", async () => {
-    // 1. Bundled Pip the Bot exposes elbow rot limits and left_arm_ik / right_arm_ik
+    // 1. Bundled Pip the Bot exposes elbow/knee rot limits and arm + leg IK chains
     const pipHuman = await runBin(["inspect", "characters/starter-mascot"]);
     expect(pipHuman.exitCode).toBe(0);
     expect(pipHuman.stdout).toContain("rot=[-45,145]");
     expect(pipHuman.stdout).toContain("rot=[-145,45]");
-    expect(pipHuman.stdout).toContain("IK Chains (2):");
+    expect(pipHuman.stdout).toContain("rot=[-120,45]");
+    expect(pipHuman.stdout).toContain("rot=[-45,120]");
+    expect(pipHuman.stdout).toContain("IK Chains (4):");
     expect(pipHuman.stdout).toContain(
       'left_arm_ik "Left Arm IK": left_upper_arm -> left_forearm -> left_hand (bend=1, enabled=true)',
     );
     expect(pipHuman.stdout).toContain(
       'right_arm_ik "Right Arm IK": right_upper_arm -> right_forearm -> right_hand (bend=-1, enabled=true)',
+    );
+    expect(pipHuman.stdout).toContain(
+      'left_leg_ik "Left Leg IK": left_leg -> left_shin -> left_foot (bend=-1, enabled=true)',
+    );
+    expect(pipHuman.stdout).toContain(
+      'right_leg_ik "Right Leg IK": right_leg -> right_shin -> right_foot (bend=1, enabled=true)',
     );
 
     const pipJson = await runBin([
@@ -273,6 +281,8 @@ describe("vstudio inspect (integration)", () => {
     expect(parsedPip.rig.ikChains?.map((c) => c.id)).toEqual([
       "left_arm_ik",
       "right_arm_ik",
+      "left_leg_ik",
+      "right_leg_ik",
     ]);
 
     // 2. --node on constrained forearm

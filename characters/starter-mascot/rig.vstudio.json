@@ -52,52 +52,83 @@
                 "style": { "fill": "#0ea5e9", "stroke": "#082f49", "strokeWidth": 4 }
               },
               {
-                "id": "left_leg_shaft",
-                "name": "Left Leg Shaft",
+                "id": "left_thigh",
+                "name": "Left Thigh",
                 "type": "shape",
                 "visible": true,
-                "pivot": { "x": 222, "y": 370 },
+                "pivot": { "x": 222, "y": 356 },
                 "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
-                "geometry": { "kind": "rect", "x": 207, "y": 342, "width": 30, "height": 58, "rx": 14 },
+                "geometry": { "kind": "rect", "x": 207, "y": 342, "width": 30, "height": 34, "rx": 14 },
                 "style": { "fill": "#38bdf8", "stroke": "#082f49", "strokeWidth": 4 }
               },
               {
-                "id": "left_foot",
-                "name": "Left Foot",
+                "id": "left_shin",
+                "name": "Left Shin",
                 "type": "group",
                 "visible": true,
-                "pivot": { "x": 222, "y": 398 },
+                "pivot": { "x": 222, "y": 370 },
                 "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                "constraints": { "rotation": { "min": -120, "max": 45 } },
                 "children": [
                   {
-                    "id": "left_ankle_cap",
-                    "name": "Left Ankle Cap",
+                    "id": "left_knee_cap",
+                    "name": "Left Knee Cap",
                     "type": "shape",
                     "visible": true,
-                    "pivot": { "x": 222, "y": 398 },
+                    "pivot": { "x": 222, "y": 370 },
                     "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
-                    "geometry": { "kind": "circle", "cx": 222, "cy": 398, "r": 12 },
+                    "geometry": { "kind": "circle", "cx": 222, "cy": 370, "r": 14 },
                     "style": { "fill": "#0284c7", "stroke": "#082f49", "strokeWidth": 3.5 }
                   },
                   {
-                    "id": "left_foot_shoe",
-                    "name": "Left Foot Shoe",
+                    "id": "left_shin_limb",
+                    "name": "Left Shin Limb",
                     "type": "shape",
                     "visible": true,
-                    "pivot": { "x": 217, "y": 405 },
+                    "pivot": { "x": 222, "y": 385 },
                     "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
-                    "geometry": { "kind": "rect", "x": 194, "y": 392, "width": 46, "height": 26, "rx": 13 },
-                    "style": { "fill": "#1e293b", "stroke": "#082f49", "strokeWidth": 4 }
+                    "geometry": { "kind": "rect", "x": 207, "y": 370, "width": 30, "height": 30, "rx": 14 },
+                    "style": { "fill": "#38bdf8", "stroke": "#082f49", "strokeWidth": 4 }
                   },
                   {
-                    "id": "left_foot_sole",
-                    "name": "Left Foot Sole",
-                    "type": "shape",
+                    "id": "left_foot",
+                    "name": "Left Foot",
+                    "type": "group",
                     "visible": true,
-                    "pivot": { "x": 217, "y": 413 },
+                    "pivot": { "x": 222, "y": 398 },
                     "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
-                    "geometry": { "kind": "rect", "x": 198, "y": 410, "width": 38, "height": 6, "rx": 3 },
-                    "style": { "fill": "#38bdf8", "stroke": "none", "strokeWidth": 0 }
+                    "children": [
+                      {
+                        "id": "left_ankle_cap",
+                        "name": "Left Ankle Cap",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": { "x": 222, "y": 398 },
+                        "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                        "geometry": { "kind": "circle", "cx": 222, "cy": 398, "r": 12 },
+                        "style": { "fill": "#0284c7", "stroke": "#082f49", "strokeWidth": 3.5 }
+                      },
+                      {
+                        "id": "left_foot_shoe",
+                        "name": "Left Foot Shoe",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": { "x": 217, "y": 405 },
+                        "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                        "geometry": { "kind": "rect", "x": 194, "y": 392, "width": 46, "height": 26, "rx": 13 },
+                        "style": { "fill": "#1e293b", "stroke": "#082f49", "strokeWidth": 4 }
+                      },
+                      {
+                        "id": "left_foot_sole",
+                        "name": "Left Foot Sole",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": { "x": 217, "y": 413 },
+                        "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                        "geometry": { "kind": "rect", "x": 198, "y": 410, "width": 38, "height": 6, "rx": 3 },
+                        "style": { "fill": "#38bdf8", "stroke": "none", "strokeWidth": 0 }
+                      }
+                    ]
                   }
                 ]
               }
@@ -122,52 +153,83 @@
                 "style": { "fill": "#0ea5e9", "stroke": "#082f49", "strokeWidth": 4 }
               },
               {
-                "id": "right_leg_shaft",
-                "name": "Right Leg Shaft",
+                "id": "right_thigh",
+                "name": "Right Thigh",
                 "type": "shape",
                 "visible": true,
-                "pivot": { "x": 278, "y": 370 },
+                "pivot": { "x": 278, "y": 356 },
                 "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
-                "geometry": { "kind": "rect", "x": 263, "y": 342, "width": 30, "height": 58, "rx": 14 },
+                "geometry": { "kind": "rect", "x": 263, "y": 342, "width": 30, "height": 34, "rx": 14 },
                 "style": { "fill": "#38bdf8", "stroke": "#082f49", "strokeWidth": 4 }
               },
               {
-                "id": "right_foot",
-                "name": "Right Foot",
+                "id": "right_shin",
+                "name": "Right Shin",
                 "type": "group",
                 "visible": true,
-                "pivot": { "x": 278, "y": 398 },
+                "pivot": { "x": 278, "y": 370 },
                 "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                "constraints": { "rotation": { "min": -45, "max": 120 } },
                 "children": [
                   {
-                    "id": "right_ankle_cap",
-                    "name": "Right Ankle Cap",
+                    "id": "right_knee_cap",
+                    "name": "Right Knee Cap",
                     "type": "shape",
                     "visible": true,
-                    "pivot": { "x": 278, "y": 398 },
+                    "pivot": { "x": 278, "y": 370 },
                     "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
-                    "geometry": { "kind": "circle", "cx": 278, "cy": 398, "r": 12 },
+                    "geometry": { "kind": "circle", "cx": 278, "cy": 370, "r": 14 },
                     "style": { "fill": "#0284c7", "stroke": "#082f49", "strokeWidth": 3.5 }
                   },
                   {
-                    "id": "right_foot_shoe",
-                    "name": "Right Foot Shoe",
+                    "id": "right_shin_limb",
+                    "name": "Right Shin Limb",
                     "type": "shape",
                     "visible": true,
-                    "pivot": { "x": 283, "y": 405 },
+                    "pivot": { "x": 278, "y": 385 },
                     "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
-                    "geometry": { "kind": "rect", "x": 260, "y": 392, "width": 46, "height": 26, "rx": 13 },
-                    "style": { "fill": "#1e293b", "stroke": "#082f49", "strokeWidth": 4 }
+                    "geometry": { "kind": "rect", "x": 263, "y": 370, "width": 30, "height": 30, "rx": 14 },
+                    "style": { "fill": "#38bdf8", "stroke": "#082f49", "strokeWidth": 4 }
                   },
                   {
-                    "id": "right_foot_sole",
-                    "name": "Right Foot Sole",
-                    "type": "shape",
+                    "id": "right_foot",
+                    "name": "Right Foot",
+                    "type": "group",
                     "visible": true,
-                    "pivot": { "x": 283, "y": 413 },
+                    "pivot": { "x": 278, "y": 398 },
                     "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
-                    "geometry": { "kind": "rect", "x": 264, "y": 410, "width": 38, "height": 6, "rx": 3 },
-                    "style": { "fill": "#38bdf8", "stroke": "none", "strokeWidth": 0 }
+                    "children": [
+                      {
+                        "id": "right_ankle_cap",
+                        "name": "Right Ankle Cap",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": { "x": 278, "y": 398 },
+                        "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                        "geometry": { "kind": "circle", "cx": 278, "cy": 398, "r": 12 },
+                        "style": { "fill": "#0284c7", "stroke": "#082f49", "strokeWidth": 3.5 }
+                      },
+                      {
+                        "id": "right_foot_shoe",
+                        "name": "Right Foot Shoe",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": { "x": 283, "y": 405 },
+                        "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                        "geometry": { "kind": "rect", "x": 260, "y": 392, "width": 46, "height": 26, "rx": 13 },
+                        "style": { "fill": "#1e293b", "stroke": "#082f49", "strokeWidth": 4 }
+                      },
+                      {
+                        "id": "right_foot_sole",
+                        "name": "Right Foot Sole",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": { "x": 283, "y": 413 },
+                        "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                        "geometry": { "kind": "rect", "x": 264, "y": 410, "width": 38, "height": 6, "rx": 3 },
+                        "style": { "fill": "#38bdf8", "stroke": "none", "strokeWidth": 0 }
+                      }
+                    ]
                   }
                 ]
               }
@@ -881,6 +943,24 @@
       "lowerId": "right_forearm",
       "effectorId": "right_hand",
       "bendDirection": -1,
+      "enabled": true
+    },
+    {
+      "id": "left_leg_ik",
+      "name": "Left Leg IK",
+      "upperId": "left_leg",
+      "lowerId": "left_shin",
+      "effectorId": "left_foot",
+      "bendDirection": -1,
+      "enabled": true
+    },
+    {
+      "id": "right_leg_ik",
+      "name": "Right Leg IK",
+      "upperId": "right_leg",
+      "lowerId": "right_shin",
+      "effectorId": "right_foot",
+      "bendDirection": 1,
       "enabled": true
     }
   ]

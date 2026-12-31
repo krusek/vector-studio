@@ -256,13 +256,13 @@
                 }
               },
               {
-                "id": "left_leg_shaft",
-                "name": "Left Leg Shaft",
+                "id": "left_thigh",
+                "name": "Left Thigh",
                 "type": "shape",
                 "visible": true,
                 "pivot": {
                   "x": 224,
-                  "y": 370
+                  "y": 356
                 },
                 "transform": {
                   "x": 0,
@@ -277,7 +277,7 @@
                   "x": 210,
                   "y": 342,
                   "width": 28,
-                  "height": 56,
+                  "height": 34,
                   "rx": 14,
                   "ry": 14
                 },
@@ -288,13 +288,13 @@
                 }
               },
               {
-                "id": "left_foot",
-                "name": "Left Foot",
+                "id": "left_shin",
+                "name": "Left Shin",
                 "type": "group",
                 "visible": true,
                 "pivot": {
                   "x": 224,
-                  "y": 398
+                  "y": 370
                 },
                 "transform": {
                   "x": 0,
@@ -304,11 +304,78 @@
                   "scaleY": 1,
                   "opacity": 1
                 },
+                "constraints": {
+                  "rotation": {
+                    "min": -120,
+                    "max": 45
+                  }
+                },
                 "children": [
                   {
-                    "id": "left_ankle_cap",
-                    "name": "Left Ankle Cap",
+                    "id": "left_knee_cap",
+                    "name": "Left Knee Cap",
                     "type": "shape",
+                    "visible": true,
+                    "pivot": {
+                      "x": 224,
+                      "y": 370
+                    },
+                    "transform": {
+                      "x": 0,
+                      "y": 0,
+                      "rotation": 0,
+                      "scaleX": 1,
+                      "scaleY": 1,
+                      "opacity": 1
+                    },
+                    "geometry": {
+                      "kind": "circle",
+                      "cx": 224,
+                      "cy": 370,
+                      "r": 13
+                    },
+                    "style": {
+                      "fill": "#7a3d0a",
+                      "stroke": "#2c1708",
+                      "strokeWidth": 3.4
+                    }
+                  },
+                  {
+                    "id": "left_shin_limb",
+                    "name": "Left Shin Limb",
+                    "type": "shape",
+                    "visible": true,
+                    "pivot": {
+                      "x": 224,
+                      "y": 383
+                    },
+                    "transform": {
+                      "x": 0,
+                      "y": 0,
+                      "rotation": 0,
+                      "scaleX": 1,
+                      "scaleY": 1,
+                      "opacity": 1
+                    },
+                    "geometry": {
+                      "kind": "rect",
+                      "x": 210,
+                      "y": 368,
+                      "width": 28,
+                      "height": 30,
+                      "rx": 14,
+                      "ry": 14
+                    },
+                    "style": {
+                      "fill": "#a4560f",
+                      "stroke": "#2c1708",
+                      "strokeWidth": 3.6
+                    }
+                  },
+                  {
+                    "id": "left_foot",
+                    "name": "Left Foot",
+                    "type": "group",
                     "visible": true,
                     "pivot": {
                       "x": 224,
@@ -322,111 +389,131 @@
                       "scaleY": 1,
                       "opacity": 1
                     },
-                    "geometry": {
-                      "kind": "circle",
-                      "cx": 224,
-                      "cy": 398,
-                      "r": 12
-                    },
-                    "style": {
-                      "fill": "#7a3d0a",
-                      "stroke": "#2c1708",
-                      "strokeWidth": 3.4
-                    }
-                  },
-                  {
-                    "id": "left_foot_paw",
-                    "name": "Left Foot Paw",
-                    "type": "shape",
-                    "visible": true,
-                    "pivot": {
-                      "x": 216,
-                      "y": 407
-                    },
-                    "transform": {
-                      "x": 0,
-                      "y": 0,
-                      "rotation": 0,
-                      "scaleX": 1,
-                      "scaleY": 1,
-                      "opacity": 1
-                    },
-                    "geometry": {
-                      "kind": "rect",
-                      "x": 194,
-                      "y": 396,
-                      "width": 44,
-                      "height": 22,
-                      "rx": 11,
-                      "ry": 11
-                    },
-                    "style": {
-                      "fill": "#e4c886",
-                      "stroke": "#2c1708",
-                      "strokeWidth": 3.6
-                    }
-                  },
-                  {
-                    "id": "left_foot_toe_1",
-                    "name": "Left Foot Toe 1",
-                    "type": "shape",
-                    "visible": true,
-                    "pivot": {
-                      "x": 205,
-                      "y": 408
-                    },
-                    "transform": {
-                      "x": 0,
-                      "y": 0,
-                      "rotation": 0,
-                      "scaleX": 1,
-                      "scaleY": 1,
-                      "opacity": 1
-                    },
-                    "geometry": {
-                      "kind": "line",
-                      "x1": 205,
-                      "y1": 404,
-                      "x2": 205,
-                      "y2": 414
-                    },
-                    "style": {
-                      "fill": "none",
-                      "stroke": "#2c1708",
-                      "strokeWidth": 2.8,
-                      "strokeLinecap": "round"
-                    }
-                  },
-                  {
-                    "id": "left_foot_toe_2",
-                    "name": "Left Foot Toe 2",
-                    "type": "shape",
-                    "visible": true,
-                    "pivot": {
-                      "x": 214,
-                      "y": 408
-                    },
-                    "transform": {
-                      "x": 0,
-                      "y": 0,
-                      "rotation": 0,
-                      "scaleX": 1,
-                      "scaleY": 1,
-                      "opacity": 1
-                    },
-                    "geometry": {
-                      "kind": "line",
-                      "x1": 214,
-                      "y1": 404,
-                      "x2": 214,
-                      "y2": 414
-                    },
-                    "style": {
-                      "fill": "none",
-                      "stroke": "#2c1708",
-                      "strokeWidth": 2.8,
-                      "strokeLinecap": "round"
-                    }
+                    "children": [
+                      {
+                        "id": "left_ankle_cap",
+                        "name": "Left Ankle Cap",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": {
+                          "x": 224,
+                          "y": 398
+                        },
+                        "transform": {
+                          "x": 0,
+                          "y": 0,
+                          "rotation": 0,
+                          "scaleX": 1,
+                          "scaleY": 1,
+                          "opacity": 1
+                        },
+                        "geometry": {
+                          "kind": "circle",
+                          "cx": 224,
+                          "cy": 398,
+                          "r": 12
+                        },
+                        "style": {
+                          "fill": "#7a3d0a",
+                          "stroke": "#2c1708",
+                          "strokeWidth": 3.4
+                        }
+                      },
+                      {
+                        "id": "left_foot_paw",
+                        "name": "Left Foot Paw",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": {
+                          "x": 216,
+                          "y": 407
+                        },
+                        "transform": {
+                          "x": 0,
+                          "y": 0,
+                          "rotation": 0,
+                          "scaleX": 1,
+                          "scaleY": 1,
+                          "opacity": 1
+                        },
+                        "geometry": {
+                          "kind": "rect",
+                          "x": 194,
+                          "y": 396,
+                          "width": 44,
+                          "height": 22,
+                          "rx": 11,
+                          "ry": 11
+                        },
+                        "style": {
+                          "fill": "#e4c886",
+                          "stroke": "#2c1708",
+                          "strokeWidth": 3.6
+                        }
+                      },
+                      {
+                        "id": "left_foot_toe_1",
+                        "name": "Left Foot Toe 1",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": {
+                          "x": 205,
+                          "y": 408
+                        },
+                        "transform": {
+                          "x": 0,
+                          "y": 0,
+                          "rotation": 0,
+                          "scaleX": 1,
+                          "scaleY": 1,
+                          "opacity": 1
+                        },
+                        "geometry": {
+                          "kind": "line",
+                          "x1": 205,
+                          "y1": 404,
+                          "x2": 205,
+                          "y2": 414
+                        },
+                        "style": {
+                          "fill": "none",
+                          "stroke": "#2c1708",
+                          "strokeWidth": 2.8,
+                          "strokeLinecap": "round"
+                        }
+                      },
+                      {
+                        "id": "left_foot_toe_2",
+                        "name": "Left Foot Toe 2",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": {
+                          "x": 214,
+                          "y": 408
+                        },
+                        "transform": {
+                          "x": 0,
+                          "y": 0,
+                          "rotation": 0,
+                          "scaleX": 1,
+                          "scaleY": 1,
+                          "opacity": 1
+                        },
+                        "geometry": {
+                          "kind": "line",
+                          "x1": 214,
+                          "y1": 404,
+                          "x2": 214,
+                          "y2": 414
+                        },
+                        "style": {
+                          "fill": "none",
+                          "stroke": "#2c1708",
+                          "strokeWidth": 2.8,
+                          "strokeLinecap": "round"
+                        }
+                      }
+                    ]
                   }
                 ]
               }
@@ -480,13 +567,13 @@
                 }
               },
               {
-                "id": "right_leg_shaft",
-                "name": "Right Leg Shaft",
+                "id": "right_thigh",
+                "name": "Right Thigh",
                 "type": "shape",
                 "visible": true,
                 "pivot": {
                   "x": 276,
-                  "y": 370
+                  "y": 356
                 },
                 "transform": {
                   "x": 0,
@@ -501,7 +588,7 @@
                   "x": 262,
                   "y": 342,
                   "width": 28,
-                  "height": 56,
+                  "height": 34,
                   "rx": 14,
                   "ry": 14
                 },
@@ -512,13 +599,13 @@
                 }
               },
               {
-                "id": "right_foot",
-                "name": "Right Foot",
+                "id": "right_shin",
+                "name": "Right Shin",
                 "type": "group",
                 "visible": true,
                 "pivot": {
                   "x": 276,
-                  "y": 398
+                  "y": 370
                 },
                 "transform": {
                   "x": 0,
@@ -528,11 +615,78 @@
                   "scaleY": 1,
                   "opacity": 1
                 },
+                "constraints": {
+                  "rotation": {
+                    "min": -45,
+                    "max": 120
+                  }
+                },
                 "children": [
                   {
-                    "id": "right_ankle_cap",
-                    "name": "Right Ankle Cap",
+                    "id": "right_knee_cap",
+                    "name": "Right Knee Cap",
                     "type": "shape",
+                    "visible": true,
+                    "pivot": {
+                      "x": 276,
+                      "y": 370
+                    },
+                    "transform": {
+                      "x": 0,
+                      "y": 0,
+                      "rotation": 0,
+                      "scaleX": 1,
+                      "scaleY": 1,
+                      "opacity": 1
+                    },
+                    "geometry": {
+                      "kind": "circle",
+                      "cx": 276,
+                      "cy": 370,
+                      "r": 13
+                    },
+                    "style": {
+                      "fill": "#7a3d0a",
+                      "stroke": "#2c1708",
+                      "strokeWidth": 3.4
+                    }
+                  },
+                  {
+                    "id": "right_shin_limb",
+                    "name": "Right Shin Limb",
+                    "type": "shape",
+                    "visible": true,
+                    "pivot": {
+                      "x": 276,
+                      "y": 383
+                    },
+                    "transform": {
+                      "x": 0,
+                      "y": 0,
+                      "rotation": 0,
+                      "scaleX": 1,
+                      "scaleY": 1,
+                      "opacity": 1
+                    },
+                    "geometry": {
+                      "kind": "rect",
+                      "x": 262,
+                      "y": 368,
+                      "width": 28,
+                      "height": 30,
+                      "rx": 14,
+                      "ry": 14
+                    },
+                    "style": {
+                      "fill": "#a4560f",
+                      "stroke": "#2c1708",
+                      "strokeWidth": 3.6
+                    }
+                  },
+                  {
+                    "id": "right_foot",
+                    "name": "Right Foot",
+                    "type": "group",
                     "visible": true,
                     "pivot": {
                       "x": 276,
@@ -546,111 +700,131 @@
                       "scaleY": 1,
                       "opacity": 1
                     },
-                    "geometry": {
-                      "kind": "circle",
-                      "cx": 276,
-                      "cy": 398,
-                      "r": 12
-                    },
-                    "style": {
-                      "fill": "#7a3d0a",
-                      "stroke": "#2c1708",
-                      "strokeWidth": 3.4
-                    }
-                  },
-                  {
-                    "id": "right_foot_paw",
-                    "name": "Right Foot Paw",
-                    "type": "shape",
-                    "visible": true,
-                    "pivot": {
-                      "x": 284,
-                      "y": 407
-                    },
-                    "transform": {
-                      "x": 0,
-                      "y": 0,
-                      "rotation": 0,
-                      "scaleX": 1,
-                      "scaleY": 1,
-                      "opacity": 1
-                    },
-                    "geometry": {
-                      "kind": "rect",
-                      "x": 262,
-                      "y": 396,
-                      "width": 44,
-                      "height": 22,
-                      "rx": 11,
-                      "ry": 11
-                    },
-                    "style": {
-                      "fill": "#e4c886",
-                      "stroke": "#2c1708",
-                      "strokeWidth": 3.6
-                    }
-                  },
-                  {
-                    "id": "right_foot_toe_1",
-                    "name": "Right Foot Toe 1",
-                    "type": "shape",
-                    "visible": true,
-                    "pivot": {
-                      "x": 295,
-                      "y": 408
-                    },
-                    "transform": {
-                      "x": 0,
-                      "y": 0,
-                      "rotation": 0,
-                      "scaleX": 1,
-                      "scaleY": 1,
-                      "opacity": 1
-                    },
-                    "geometry": {
-                      "kind": "line",
-                      "x1": 295,
-                      "y1": 404,
-                      "x2": 295,
-                      "y2": 414
-                    },
-                    "style": {
-                      "fill": "none",
-                      "stroke": "#2c1708",
-                      "strokeWidth": 2.8,
-                      "strokeLinecap": "round"
-                    }
-                  },
-                  {
-                    "id": "right_foot_toe_2",
-                    "name": "Right Foot Toe 2",
-                    "type": "shape",
-                    "visible": true,
-                    "pivot": {
-                      "x": 286,
-                      "y": 408
-                    },
-                    "transform": {
-                      "x": 0,
-                      "y": 0,
-                      "rotation": 0,
-                      "scaleX": 1,
-                      "scaleY": 1,
-                      "opacity": 1
-                    },
-                    "geometry": {
-                      "kind": "line",
-                      "x1": 286,
-                      "y1": 404,
-                      "x2": 286,
-                      "y2": 414
-                    },
-                    "style": {
-                      "fill": "none",
-                      "stroke": "#2c1708",
-                      "strokeWidth": 2.8,
-                      "strokeLinecap": "round"
-                    }
+                    "children": [
+                      {
+                        "id": "right_ankle_cap",
+                        "name": "Right Ankle Cap",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": {
+                          "x": 276,
+                          "y": 398
+                        },
+                        "transform": {
+                          "x": 0,
+                          "y": 0,
+                          "rotation": 0,
+                          "scaleX": 1,
+                          "scaleY": 1,
+                          "opacity": 1
+                        },
+                        "geometry": {
+                          "kind": "circle",
+                          "cx": 276,
+                          "cy": 398,
+                          "r": 12
+                        },
+                        "style": {
+                          "fill": "#7a3d0a",
+                          "stroke": "#2c1708",
+                          "strokeWidth": 3.4
+                        }
+                      },
+                      {
+                        "id": "right_foot_paw",
+                        "name": "Right Foot Paw",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": {
+                          "x": 284,
+                          "y": 407
+                        },
+                        "transform": {
+                          "x": 0,
+                          "y": 0,
+                          "rotation": 0,
+                          "scaleX": 1,
+                          "scaleY": 1,
+                          "opacity": 1
+                        },
+                        "geometry": {
+                          "kind": "rect",
+                          "x": 262,
+                          "y": 396,
+                          "width": 44,
+                          "height": 22,
+                          "rx": 11,
+                          "ry": 11
+                        },
+                        "style": {
+                          "fill": "#e4c886",
+                          "stroke": "#2c1708",
+                          "strokeWidth": 3.6
+                        }
+                      },
+                      {
+                        "id": "right_foot_toe_1",
+                        "name": "Right Foot Toe 1",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": {
+                          "x": 295,
+                          "y": 408
+                        },
+                        "transform": {
+                          "x": 0,
+                          "y": 0,
+                          "rotation": 0,
+                          "scaleX": 1,
+                          "scaleY": 1,
+                          "opacity": 1
+                        },
+                        "geometry": {
+                          "kind": "line",
+                          "x1": 295,
+                          "y1": 404,
+                          "x2": 295,
+                          "y2": 414
+                        },
+                        "style": {
+                          "fill": "none",
+                          "stroke": "#2c1708",
+                          "strokeWidth": 2.8,
+                          "strokeLinecap": "round"
+                        }
+                      },
+                      {
+                        "id": "right_foot_toe_2",
+                        "name": "Right Foot Toe 2",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": {
+                          "x": 286,
+                          "y": 408
+                        },
+                        "transform": {
+                          "x": 0,
+                          "y": 0,
+                          "rotation": 0,
+                          "scaleX": 1,
+                          "scaleY": 1,
+                          "opacity": 1
+                        },
+                        "geometry": {
+                          "kind": "line",
+                          "x1": 286,
+                          "y1": 404,
+                          "x2": 286,
+                          "y2": 414
+                        },
+                        "style": {
+                          "fill": "none",
+                          "stroke": "#2c1708",
+                          "strokeWidth": 2.8,
+                          "strokeLinecap": "round"
+                        }
+                      }
+                    ]
                   }
                 ]
               }
@@ -2749,6 +2923,33 @@
       "upperId": "right_upper_arm",
       "lowerId": "right_forearm",
       "effectorId": "right_hand",
+      "bendDirection": -1,
+      "enabled": true
+    },
+    {
+      "id": "left_leg_ik",
+      "name": "Left Leg IK",
+      "upperId": "left_leg",
+      "lowerId": "left_shin",
+      "effectorId": "left_foot",
+      "bendDirection": -1,
+      "enabled": true
+    },
+    {
+      "id": "right_leg_ik",
+      "name": "Right Leg IK",
+      "upperId": "right_leg",
+      "lowerId": "right_shin",
+      "effectorId": "right_foot",
+      "bendDirection": 1,
+      "enabled": true
+    },
+    {
+      "id": "tail_ik",
+      "name": "Tail IK",
+      "upperId": "tail_base",
+      "lowerId": "tail_mid",
+      "effectorId": "tail_tip",
       "bendDirection": -1,
       "enabled": true
     }
