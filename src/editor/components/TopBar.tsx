@@ -10,7 +10,7 @@ import {
   Undo2,
   User,
 } from "lucide-react";
-import type { CharacterSummary } from "../api";
+import { IS_STANDALONE, type CharacterSummary } from "../api";
 import type { EditorMode } from "../state/useStudioStore";
 
 export interface TopBarProps {
@@ -256,13 +256,19 @@ export function TopBar({
               onClick={onSave}
               disabled={!isDirty}
               title={
-                isDirty
-                  ? `Save unsaved changes: ${dirtySummary}`
-                  : "All changes saved"
+                IS_STANDALONE
+                  ? isDirty
+                    ? `Save (Local / Download JSON): ${dirtySummary}`
+                    : "Standalone mode — edits stay in memory; Save downloads JSON"
+                  : isDirty
+                    ? `Save unsaved changes: ${dirtySummary}`
+                    : "All changes saved"
               }
             >
               <Save size={12} />
-              <span>{isDirty ? "Save" : "Saved"}</span>
+              <span>
+                {isDirty ? "Save" : IS_STANDALONE ? "Standalone" : "Saved"}
+              </span>
               {isDirty && <span className="dirty-dot" aria-hidden="true" />}
             </button>
 
@@ -321,6 +327,14 @@ export function TopBar({
             <Sparkles size={14} />
           </span>
           <span className="studio-brand__text">Vector Studio</span>
+          {IS_STANDALONE && (
+            <span
+              className="standalone-pill"
+              title="Offline standalone mode — edits stay in memory and Save downloads JSON"
+            >
+              Standalone
+            </span>
+          )}
         </div>
 
         <div className="topbar-divider" />
@@ -500,13 +514,25 @@ export function TopBar({
           onClick={onSave}
           disabled={!isDirty}
           title={
-            isDirty
-              ? `Save unsaved changes: ${dirtySummary} (Ctrl/Cmd+S)`
-              : "All changes saved (Ctrl/Cmd+S)"
+            IS_STANDALONE
+              ? isDirty
+                ? `Save (Local / Download JSON): ${dirtySummary} (Ctrl/Cmd+S)`
+                : "Standalone mode — edits stay in memory; Save downloads JSON (Ctrl/Cmd+S)"
+              : isDirty
+                ? `Save unsaved changes: ${dirtySummary} (Ctrl/Cmd+S)`
+                : "All changes saved (Ctrl/Cmd+S)"
           }
         >
           <Save size={13} />
-          <span>{isDirty ? `Save ${dirtySummary}` : "Saved"}</span>
+          <span>
+            {IS_STANDALONE
+              ? isDirty
+                ? `Save (Download JSON)`
+                : "Standalone"
+              : isDirty
+                ? `Save ${dirtySummary}`
+                : "Saved"}
+          </span>
           {isDirty && <span className="dirty-dot" aria-hidden="true" />}
         </button>
 

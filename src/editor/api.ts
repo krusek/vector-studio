@@ -60,7 +60,13 @@ async function parseResponseJson<T>(res: Response): Promise<T> {
   return parsed as T;
 }
 
+export const IS_STANDALONE = import.meta.env.VITE_STANDALONE === "true";
+
 export async function listCharacters(): Promise<CharacterSummary[]> {
+  if (IS_STANDALONE) {
+    const { embeddedListCharacters } = await import("./embeddedApi");
+    return embeddedListCharacters();
+  }
   const res = await fetch("/api/characters", {
     method: "GET",
     headers: { Accept: "application/json" },
@@ -70,6 +76,10 @@ export async function listCharacters(): Promise<CharacterSummary[]> {
 }
 
 export async function readFile(relPath: string): Promise<FileReadResponse> {
+  if (IS_STANDALONE) {
+    const { embeddedReadFile } = await import("./embeddedApi");
+    return embeddedReadFile(relPath);
+  }
   const query = new URLSearchParams({ path: relPath }).toString();
   const res = await fetch(`/api/file?${query}`, {
     method: "GET",
@@ -82,6 +92,10 @@ export async function writeFile(
   relPath: string,
   content: string,
 ): Promise<FileWriteResponse> {
+  if (IS_STANDALONE) {
+    const { embeddedWriteFile } = await import("./embeddedApi");
+    return embeddedWriteFile(relPath, content);
+  }
   const res = await fetch("/api/file", {
     method: "PUT",
     headers: {
@@ -97,6 +111,10 @@ export async function createFile(
   relPath: string,
   content: string,
 ): Promise<FileWriteResponse> {
+  if (IS_STANDALONE) {
+    const { embeddedCreateFile } = await import("./embeddedApi");
+    return embeddedCreateFile(relPath, content);
+  }
   const res = await fetch("/api/file", {
     method: "POST",
     headers: {
@@ -111,6 +129,9 @@ export async function createFile(
 export function subscribeFileEvents(
   onEvent: (ev: FileChangedEvent) => void,
 ): () => void {
+  if (IS_STANDALONE) {
+    return () => {};
+  }
   const source = new EventSource("/api/events");
 
   const handleFileChanged = (event: Event): void => {
