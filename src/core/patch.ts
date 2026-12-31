@@ -4,13 +4,18 @@ import { pruneAnimationDocument, prunePoseDocument } from "./serialize";
 import { findNodeById, updateNode } from "./tree";
 import type {
   AnimationDocument,
+  AnimationProperty,
+  AnimationTrack,
   EasingType,
+  NumericAnimationTrack,
   PartialTransform2D,
   Point2D,
   PoseDocument,
+  PoseNodeOverride,
   RigDocument,
   Style,
   TransformProperty,
+  VariantAnimationTrack,
 } from "./types";
 
 export const KEYFRAME_TIME_EPSILON = 1e-6;
@@ -40,10 +45,12 @@ export type RigPatchOp =
     }
   | { kind: "set-style"; nodeId: string; style: Partial<Style> }
   | { kind: "set-visible"; nodeId: string; visible: boolean }
-  | { kind: "rename"; nodeId: string; newName: string };
+  | { kind: "rename"; nodeId: string; newName: string }
+  | { kind: "set-variant"; nodeId: string; variantId: string };
 
 export type PosePatchOp =
   | { kind: "set-transform"; nodeId: string; patch: PartialTransform2D }
+  | { kind: "set-variant"; nodeId: string; variantId: string }
   | { kind: "remove-node"; nodeId: string };
 
 export type AnimationPatchOp =
@@ -56,9 +63,17 @@ export type AnimationPatchOp =
       easing?: EasingType;
     }
   | {
+      kind: "set-keyframe";
+      nodeId: string;
+      property: "variant";
+      time: number;
+      value: string;
+      easing?: EasingType;
+    }
+  | {
       kind: "delete-keyframe";
       nodeId: string;
-      property: TransformProperty;
+      property: AnimationProperty;
       time: number;
     }
   | {
@@ -210,6 +225,39 @@ export function applyRigPatches(
         });
         break;
       }
+
+      case "set-variant": {
+        if (targetNode.type !== "group" || targetNode.slot !== true) {
+          errors.push({
+            path: op.nodeId,
+            message: `Cannot set activeVariant on non-slot node "${op.nodeId}"`,
+          });
+          continue;
+        }
+        const hasChild = targetNode.children.some(
+          (c) => c.id === op.variantId,
+        );
+        if (!hasChild) {
+          errors.push({
+            path: `${op.nodeId}.activeVariant`,
+            message: `Variant "${op.variantId}" does not match any direct child of swap slot "${op.nodeId}"`,
+          });
+          continue;
+        }
+        currentRoot = updateNode(currentRoot, op.nodeId, (node) => {
+          if (node.type !== "group") return node;
+          return {
+            ...node,
+            activeVariant: op.variantId,
+          };
+        });
+        changes.push({
+          op: "set-variant",
+          target: op.nodeId,
+          summary: `Set activeVariant on "${op.nodeId}" to "${op.variantId}"`,
+        });
+        break;
+      }
     }
   }
 
@@ -240,7 +288,7 @@ export function applyPosePatches(
 ): PatchResult<PoseDocument> {
   const errors: PatchError[] = [];
   const changes: PatchChange[] = [];
-  const nextNodes: Record<string, PartialTransform2D> = {};
+  const nextNodes: Record<string, PoseNodeOverride> = {};
 
   for (const [k, v] of Object.entries(pose.nodes)) {
     nextNodes[k] = { ...v };
@@ -271,6 +319,30 @@ export function applyPosePatches(
           op: "set-transform",
           target: op.nodeId,
           summary: `${existed ? "Updated" : "Added"} pose override for "${op.nodeId}" (${formatKV(op.patch as Record<string, unknown>)})`,
+        });
+        break;
+      }
+
+      case "set-variant": {
+        if (op.variantId.trim().length === 0) {
+          errors.push({
+            path: `nodes.${op.nodeId}.variant`,
+            message: `Variant id must be a non-empty string`,
+          });
+          continue;
+        }
+        const existed = Object.prototype.hasOwnProperty.call(
+          nextNodes,
+          op.nodeId,
+        );
+        nextNodes[op.nodeId] = {
+          ...(nextNodes[op.nodeId] ?? {}),
+          variant: op.variantId,
+        };
+        changes.push({
+          op: "set-variant",
+          target: op.nodeId,
+          summary: `${existed ? "Updated" : "Added"} pose variant for "${op.nodeId}" -> "${op.variantId}"`,
         });
         break;
       }
@@ -325,10 +397,17 @@ export function applyAnimationPatches(
   let duration = anim.duration;
   let fps = anim.fps;
   let loop = anim.loop;
-  const tracks = anim.tracks.map((t) => ({
-    ...t,
-    keyframes: t.keyframes.map((kf) => ({ ...kf })),
-  }));
+  const tracks: AnimationTrack[] = anim.tracks.map((t): AnimationTrack =>
+    t.property === "variant"
+      ? {
+          ...t,
+          keyframes: t.keyframes.map((kf) => ({ ...kf })),
+        }
+      : {
+          ...t,
+          keyframes: t.keyframes.map((kf) => ({ ...kf })),
+        },
+  );
 
   for (const op of ops) {
     switch (op.kind) {
@@ -340,6 +419,62 @@ export function applyAnimationPatches(
           });
           continue;
         }
+
+        if (op.property === "variant") {
+          if (typeof op.value !== "string" || op.value.trim().length === 0) {
+            errors.push({
+              path: `${op.nodeId}.variant@${op.time}`,
+              message: `Variant keyframe value must be a non-empty string`,
+            });
+            continue;
+          }
+          if (op.easing !== undefined && op.easing !== "step") {
+            errors.push({
+              path: `${op.nodeId}.variant@${op.time}`,
+              message: `Variant keyframes only support discrete "step" timing (got "${op.easing}")`,
+            });
+            continue;
+          }
+
+          let track = tracks.find(
+            (t): t is VariantAnimationTrack =>
+              t.nodeId === op.nodeId && t.property === "variant",
+          );
+          if (!track) {
+            track = {
+              nodeId: op.nodeId,
+              property: "variant",
+              keyframes: [],
+            };
+            tracks.push(track);
+          }
+
+          const existingIdx = track.keyframes.findIndex(
+            (kf) => Math.abs(kf.time - op.time) <= KEYFRAME_TIME_EPSILON,
+          );
+          if (existingIdx >= 0) {
+            const { easing: _oldEasing, ...prevRest } =
+              track.keyframes[existingIdx];
+            track.keyframes[existingIdx] = {
+              ...prevRest,
+              time: op.time,
+              value: op.value,
+            };
+          } else {
+            track.keyframes.push({
+              time: op.time,
+              value: op.value,
+            });
+          }
+
+          changes.push({
+            op: "set-keyframe",
+            target: `${op.nodeId}.variant@${op.time}`,
+            summary: `${existingIdx >= 0 ? "Updated" : "Added"} variant keyframe ${op.nodeId}.variant at t=${op.time}s -> "${op.value}"`,
+          });
+          break;
+        }
+
         if (!Number.isFinite(op.value)) {
           errors.push({
             path: `${op.nodeId}.${op.property}@${op.time}`,
@@ -356,7 +491,8 @@ export function applyAnimationPatches(
         }
 
         let track = tracks.find(
-          (t) => t.nodeId === op.nodeId && t.property === op.property,
+          (t): t is NumericAnimationTrack =>
+            t.nodeId === op.nodeId && t.property === op.property,
         );
         if (!track) {
           track = {

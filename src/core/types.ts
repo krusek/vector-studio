@@ -80,6 +80,10 @@ export interface BaseRigNode {
 export interface GroupNode extends BaseRigNode {
   type: "group";
   children: RigNode[];
+  /** When true, direct children are mutually exclusive drawing variants. */
+  slot?: boolean;
+  /** Semantic `id` of the default active direct child when `slot === true`. */
+  activeVariant?: string;
 }
 
 export interface ShapeNode extends BaseRigNode {
@@ -104,12 +108,17 @@ export interface RigDocument {
   root: GroupNode;
 }
 
+export interface PoseNodeOverride extends PartialTransform2D {
+  /** Overrides the active variant child ID when targeting a `slot: true` GroupNode. */
+  variant?: string;
+}
+
 export interface PoseDocument {
   schemaVersion: "1.0";
   type: "pose";
   name: string;
   rig: string;
-  nodes: Record<string, PartialTransform2D>;
+  nodes: Record<string, PoseNodeOverride>;
 }
 
 export type EasingType = "linear" | "easeIn" | "easeOut" | "easeInOut" | "step";
@@ -122,17 +131,42 @@ export const EASING_TYPES: readonly EasingType[] = [
   "step",
 ] as const;
 
-export interface Keyframe {
+export type AnimationProperty = TransformProperty | "variant";
+
+export const ANIMATION_PROPERTIES: readonly AnimationProperty[] = [
+  ...TRANSFORM_PROPERTIES,
+  "variant",
+] as const;
+
+export interface NumericKeyframe {
   time: number;
   value: number;
   easing?: EasingType;
 }
 
-export interface AnimationTrack {
+/** Backwards-compatible alias for numeric keyframes. */
+export type Keyframe = NumericKeyframe;
+
+export interface VariantKeyframe {
+  time: number;
+  value: string;
+  /** Accepted on parse for tolerance of hand-edited JSON; always ignored during evaluation (step/hold) and omitted on save. */
+  easing?: EasingType;
+}
+
+export interface NumericAnimationTrack {
   nodeId: string;
   property: TransformProperty;
-  keyframes: Keyframe[];
+  keyframes: NumericKeyframe[];
 }
+
+export interface VariantAnimationTrack {
+  nodeId: string;
+  property: "variant";
+  keyframes: VariantKeyframe[];
+}
+
+export type AnimationTrack = NumericAnimationTrack | VariantAnimationTrack;
 
 export interface AnimationDocument {
   schemaVersion: "1.0";
@@ -173,13 +207,22 @@ export interface EvaluatedNode {
   worldMatrix: Matrix2D;
   effectiveOpacity: number;
   effectiveVisible: boolean;
+  /** Resolved active variant child ID for `slot: true` GroupNodes (undefined if empty or non-slot). */
+  resolvedVariant?: string;
 }
 
+export type EvaluationWarningCode =
+  | "ORPHANED_NODE"
+  | "INVALID_SLOT_TARGET"
+  | "ORPHANED_VARIANT";
+
 export interface EvaluationWarning {
-  code: "ORPHANED_NODE";
+  code: EvaluationWarningCode;
   nodeId: string;
   source: "pose" | "animation";
   message: string;
+  /** Present on `ORPHANED_VARIANT` warnings. */
+  variantId?: string;
 }
 
 export interface EvaluationResult {

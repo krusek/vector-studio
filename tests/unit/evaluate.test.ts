@@ -3,13 +3,15 @@ import {
   evaluateEasing,
   evaluateScene,
   evaluateTrack,
+  evaluateVariantTrack,
 } from "../../src/core/evaluate";
 import {
   DEFAULT_TRANSFORM,
   type AnimationDocument,
-  type AnimationTrack,
+  type NumericAnimationTrack,
   type PoseDocument,
   type RigDocument,
+  type VariantAnimationTrack,
 } from "../../src/core/types";
 
 function makeTestRig(): RigDocument {
@@ -85,7 +87,7 @@ describe("scene evaluation & keyframe interpolation", () => {
   });
 
   it("clamps before first / after last keyframe and interpolates unsorted keyframes numerically", () => {
-    const track: AnimationTrack = {
+    const track: NumericAnimationTrack = {
       nodeId: "arm",
       property: "rotation",
       // Intentionally unsorted + negative to multi-turn angle (> 360)
@@ -184,5 +186,211 @@ describe("scene evaluation & keyframe interpolation", () => {
     // Step easing holds -100 until time = 2
     const atOnePointFive = evaluateScene(rig, { animation, time: 1.5 });
     expect(atOnePointFive.nodes.get("arm")?.localTransform.rotation).toBe(-100);
+  });
+
+  it("evaluates variant tracks with discrete step/hold semantics", () => {
+    const track: VariantAnimationTrack = {
+      nodeId: "eyes",
+      property: "variant",
+      keyframes: [
+        { time: 0.8, value: "eyes_blink", easing: "easeInOut" },
+        { time: 0.2, value: "eyes_neutral", easing: "linear" },
+        { time: 1.0, value: "eyes_happy" },
+      ],
+    };
+    expect(evaluateVariantTrack(track, 0)).toBe("eyes_neutral");
+    expect(evaluateVariantTrack(track, 0.2)).toBe("eyes_neutral");
+    expect(evaluateVariantTrack(track, 0.799)).toBe("eyes_neutral");
+    expect(evaluateVariantTrack(track, 0.8)).toBe("eyes_blink");
+    expect(evaluateVariantTrack(track, 0.99)).toBe("eyes_blink");
+    expect(evaluateVariantTrack(track, 1.0)).toBe("eyes_happy");
+    expect(evaluateVariantTrack(track, 5.0)).toBe("eyes_happy");
+
+    expect(
+      evaluateVariantTrack({ nodeId: "eyes", property: "variant", keyframes: [] }, 0.5),
+    ).toBeUndefined();
+  });
+
+  it("resolves swap slots with precedence (animation > pose > rig > first child), nested slots, visible:false active variant, and fallback warnings", () => {
+    const rig: RigDocument = {
+      schemaVersion: "1.0",
+      type: "rig",
+      name: "Slot Eval Rig",
+      canvas: { width: 200, height: 200, background: "#000" },
+      root: {
+        id: "root",
+        name: "Root",
+        type: "group",
+        visible: true,
+        pivot: { x: 0, y: 0 },
+        transform: { ...DEFAULT_TRANSFORM },
+        children: [
+          {
+            id: "eyes",
+            name: "Eyes",
+            type: "group",
+            slot: true,
+            activeVariant: "eyes_b",
+            visible: true,
+            pivot: { x: 0, y: 0 },
+            transform: { ...DEFAULT_TRANSFORM },
+            children: [
+              {
+                id: "eyes_a",
+                name: "A",
+                type: "group",
+                visible: true,
+                pivot: { x: 0, y: 0 },
+                transform: { ...DEFAULT_TRANSFORM },
+                children: [
+                  {
+                    id: "nested_slot",
+                    name: "Nested Slot",
+                    type: "group",
+                    slot: true,
+                    visible: true,
+                    pivot: { x: 0, y: 0 },
+                    transform: { ...DEFAULT_TRANSFORM },
+                    children: [
+                      {
+                        id: "nested_1",
+                        name: "N1",
+                        type: "shape",
+                        visible: true,
+                        pivot: { x: 0, y: 0 },
+                        transform: { ...DEFAULT_TRANSFORM },
+                        geometry: { kind: "circle", cx: 0, cy: 0, r: 2 },
+                        style: { fill: "#fff", stroke: "none", strokeWidth: 0 },
+                      },
+                      {
+                        id: "nested_2",
+                        name: "N2",
+                        type: "shape",
+                        visible: true,
+                        pivot: { x: 0, y: 0 },
+                        transform: { ...DEFAULT_TRANSFORM },
+                        geometry: { kind: "circle", cx: 0, cy: 0, r: 4 },
+                        style: { fill: "#fff", stroke: "none", strokeWidth: 0 },
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                id: "eyes_b",
+                name: "B",
+                type: "shape",
+                visible: true,
+                pivot: { x: 0, y: 0 },
+                transform: { ...DEFAULT_TRANSFORM },
+                geometry: { kind: "circle", cx: 10, cy: 10, r: 5 },
+                style: { fill: "#fff", stroke: "none", strokeWidth: 0 },
+              },
+              {
+                id: "eyes_hidden",
+                name: "Hidden",
+                type: "shape",
+                visible: false,
+                pivot: { x: 0, y: 0 },
+                transform: { ...DEFAULT_TRANSFORM },
+                geometry: { kind: "circle", cx: 10, cy: 10, r: 5 },
+                style: { fill: "#fff", stroke: "none", strokeWidth: 0 },
+              },
+            ],
+          },
+          {
+            id: "non_slot",
+            name: "Non Slot",
+            type: "group",
+            visible: true,
+            pivot: { x: 0, y: 0 },
+            transform: { ...DEFAULT_TRANSFORM },
+            children: [],
+          },
+        ],
+      },
+    };
+
+    // Rig default -> eyes_b active; eyes_a & nested descendants suppressed and excluded from drawOrder
+    const rest = evaluateScene(rig);
+    expect(rest.nodes.get("eyes")?.resolvedVariant).toBe("eyes_b");
+    expect(rest.nodes.get("eyes_b")?.effectiveVisible).toBe(true);
+    expect(rest.nodes.get("eyes_a")?.effectiveVisible).toBe(false);
+    expect(rest.nodes.get("nested_1")?.effectiveVisible).toBe(false);
+    expect(rest.drawOrder.map((n) => n.id)).toEqual(["root", "eyes", "eyes_b", "non_slot"]);
+
+    // Pose overrides rig -> eyes_a active; nested_slot defaults to first child nested_1
+    const pose: PoseDocument = {
+      schemaVersion: "1.0",
+      type: "pose",
+      name: "PoseA",
+      rig: "../rig.vstudio.json",
+      nodes: { eyes: { variant: "eyes_a" } },
+    };
+    const withPose = evaluateScene(rig, { pose });
+    expect(withPose.nodes.get("eyes")?.resolvedVariant).toBe("eyes_a");
+    expect(withPose.nodes.get("nested_slot")?.resolvedVariant).toBe("nested_1");
+    expect(withPose.nodes.get("nested_1")?.effectiveVisible).toBe(true);
+    expect(withPose.nodes.get("nested_2")?.effectiveVisible).toBe(false);
+    expect(withPose.drawOrder.map((n) => n.id)).toEqual([
+      "root",
+      "eyes",
+      "eyes_a",
+      "nested_slot",
+      "nested_1",
+      "non_slot",
+    ]);
+
+    // Animation overrides pose -> eyes_hidden stays visible:false without falling back
+    const anim: AnimationDocument = {
+      schemaVersion: "1.0",
+      type: "animation",
+      name: "Anim",
+      rig: "../rig.vstudio.json",
+      duration: 1,
+      fps: 24,
+      loop: false,
+      tracks: [
+        {
+          nodeId: "eyes",
+          property: "variant",
+          keyframes: [{ time: 0, value: "eyes_hidden" }],
+        },
+      ],
+    };
+    const withAnim = evaluateScene(rig, { pose, animation: anim, time: 0 });
+    expect(withAnim.nodes.get("eyes")?.resolvedVariant).toBe("eyes_hidden");
+    expect(withAnim.nodes.get("eyes_hidden")?.effectiveVisible).toBe(false);
+    expect(withAnim.nodes.get("eyes_b")?.effectiveVisible).toBe(false);
+
+    // Invalid slot target & orphaned variant warnings + fallback to pose/rig default
+    const badAnim: AnimationDocument = {
+      schemaVersion: "1.0",
+      type: "animation",
+      name: "BadAnim",
+      rig: "../rig.vstudio.json",
+      duration: 1,
+      fps: 24,
+      loop: false,
+      tracks: [
+        {
+          nodeId: "non_slot",
+          property: "variant",
+          keyframes: [{ time: 0, value: "anything" }],
+        },
+        {
+          nodeId: "eyes",
+          property: "variant",
+          keyframes: [{ time: 0, value: "eyes_deleted" }],
+        },
+      ],
+    };
+    const withWarnings = evaluateScene(rig, { pose, animation: badAnim, time: 0 });
+    expect(withWarnings.nodes.get("eyes")?.resolvedVariant).toBe("eyes_a"); // fell back to pose
+    expect(withWarnings.warnings.map((w) => w.code)).toEqual([
+      "INVALID_SLOT_TARGET",
+      "ORPHANED_VARIANT",
+    ]);
+    expect(withWarnings.warnings[1].variantId).toBe("eyes_deleted");
   });
 });

@@ -290,4 +290,164 @@ describe("schema validation & serialization", () => {
     expect(cleanedAnim.tracks).toHaveLength(1);
     expect(cleanedAnim.tracks[0].keyframes.map((k) => k.time)).toEqual([0, 1]);
   });
+
+  it("validates swap-slot activeVariant rules and rejects invalid slot configurations", () => {
+    const baseRig = makeValidRig();
+    const validSlotRig: RigDocument = {
+      ...baseRig,
+      root: {
+        ...baseRig.root,
+        children: [
+          {
+            id: "eyes",
+            name: "Eyes",
+            type: "group",
+            slot: true,
+            activeVariant: "eyes_neutral",
+            visible: true,
+            pivot: { x: 0, y: 0 },
+            transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+            children: [
+              {
+                id: "eyes_neutral",
+                name: "Neutral",
+                type: "group",
+                visible: true,
+                pivot: { x: 0, y: 0 },
+                transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+                children: [
+                  {
+                    id: "grandchild_eye",
+                    name: "Grandchild",
+                    type: "shape",
+                    visible: true,
+                    pivot: { x: 0, y: 0 },
+                    transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+                    geometry: { kind: "circle", cx: 0, cy: 0, r: 5 },
+                    style: { fill: "#fff", stroke: "none", strokeWidth: 0 },
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            id: "empty_slot",
+            name: "Empty Slot",
+            type: "group",
+            slot: true,
+            visible: true,
+            pivot: { x: 0, y: 0 },
+            transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+            children: [],
+          },
+        ],
+      },
+    };
+    expect(validateRig(validSlotRig).ok).toBe(true);
+
+    // Non-slot with activeVariant rejected
+    const nonSlotActive = structuredClone(validSlotRig);
+    (nonSlotActive.root.children[0] as { slot?: boolean }).slot = false;
+    const nonSlotRes = validateRig(nonSlotActive);
+    expect(nonSlotRes.ok).toBe(false);
+    if (!nonSlotRes.ok) {
+      expect(nonSlotRes.errors[0].path).toBe("root.children[0].activeVariant");
+      expect(nonSlotRes.errors[0].message).toContain("non-slot");
+    }
+
+    // Slot referencing missing child rejected
+    const missingChild = structuredClone(validSlotRig);
+    (missingChild.root.children[0] as { activeVariant?: string }).activeVariant = "eyes_missing";
+    const missingRes = validateRig(missingChild);
+    expect(missingRes.ok).toBe(false);
+    if (!missingRes.ok) {
+      expect(missingRes.errors[0].path).toBe("root.children[0].activeVariant");
+    }
+
+    // Slot referencing grandchild ID (not direct child) rejected
+    const grandchildRef = structuredClone(validSlotRig);
+    (grandchildRef.root.children[0] as { activeVariant?: string }).activeVariant = "grandchild_eye";
+    expect(validateRig(grandchildRef).ok).toBe(false);
+
+    // Empty slot with activeVariant set rejected
+    const emptyWithActive = structuredClone(validSlotRig);
+    (emptyWithActive.root.children[1] as { activeVariant?: string }).activeVariant = "anything";
+    expect(validateRig(emptyWithActive).ok).toBe(false);
+  });
+
+  it("validates PoseNodeOverride.variant, discriminated AnimationTrackSchema, and serialization pruning", () => {
+    const pose: PoseDocument = {
+      schemaVersion: "1.0",
+      type: "pose",
+      name: "Happy",
+      rig: "../rig.vstudio.json",
+      nodes: {
+        eyes: { variant: "eyes_happy" },
+        empty_node: {},
+      },
+    };
+    expect(validatePose(pose).ok).toBe(true);
+    const prunedPose = prunePoseDocument(pose);
+    expect(prunedPose.nodes).toEqual({ eyes: { variant: "eyes_happy" } });
+
+    // Empty string variant rejected
+    expect(
+      validatePose({ ...pose, nodes: { eyes: { variant: "" } } }).ok,
+    ).toBe(false);
+
+    // Discriminated animation tracks: numeric requires number, variant requires non-empty string
+    const validAnim = {
+      schemaVersion: "1.0",
+      type: "animation",
+      name: "Blink",
+      rig: "../rig.vstudio.json",
+      duration: 1,
+      fps: 24,
+      loop: true,
+      tracks: [
+        {
+          nodeId: "eyes",
+          property: "variant",
+          keyframes: [
+            { time: 0.5, value: "eyes_blink", easing: "easeInOut", note: "meta" },
+            { time: 0, value: "eyes_neutral" },
+          ],
+          customTrackTag: "expr",
+        },
+        {
+          nodeId: "head",
+          property: "rotation",
+          keyframes: [{ time: 0, value: 12 }],
+        },
+      ],
+    };
+    const animRes = validateAnimation(validAnim);
+    expect(animRes.ok).toBe(true);
+    if (animRes.ok) {
+      const pruned = pruneAnimationDocument(animRes.data);
+      const varTrack = pruned.tracks[0];
+      expect(varTrack.property).toBe("variant");
+      expect(varTrack.keyframes.map((k) => k.time)).toEqual([0, 0.5]);
+      // easing stripped on save, unknown metadata preserved
+      expect("easing" in varTrack.keyframes[1]).toBe(false);
+      expect((varTrack.keyframes[1] as unknown as Record<string, unknown>).note).toBe("meta");
+      expect((varTrack as unknown as Record<string, unknown>).customTrackTag).toBe("expr");
+    }
+
+    // Reject string value on numeric track
+    expect(
+      validateAnimation({
+        ...validAnim,
+        tracks: [{ nodeId: "head", property: "rotation", keyframes: [{ time: 0, value: "eyes_happy" }] }],
+      }).ok,
+    ).toBe(false);
+
+    // Reject numeric value on variant track
+    expect(
+      validateAnimation({
+        ...validAnim,
+        tracks: [{ nodeId: "eyes", property: "variant", keyframes: [{ time: 0, value: 42 }] }],
+      }).ok,
+    ).toBe(false);
+  });
 });

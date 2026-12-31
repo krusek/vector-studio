@@ -1,10 +1,17 @@
 import { AlertCircle, AlertTriangle, RefreshCw, X } from "lucide-react";
-import type { EvaluationWarning } from "../../core/types";
-import type {
-  BrokenRigError,
-  ExternalConflict,
-  ValidationErrorBanner,
+import type { EvaluationWarning, EvaluationWarningCode } from "../../core/types";
+import {
+  getWarningKey,
+  type BrokenRigError,
+  type ExternalConflict,
+  type ValidationErrorBanner,
 } from "../state/useStudioStore";
+
+const WARNING_LABELS: Record<EvaluationWarningCode, string> = {
+  ORPHANED_NODE: "Orphaned node: ",
+  INVALID_SLOT_TARGET: "Invalid slot target: ",
+  ORPHANED_VARIANT: "Orphaned variant: ",
+};
 
 export interface StatusBannerProps {
   validationError: ValidationErrorBanner | null;
@@ -112,7 +119,8 @@ export function StatusBanner({
       )}
 
       {warnings.map((w) => {
-        const key = `${w.source}:${w.nodeId}`;
+        const key = getWarningKey(w);
+        const label = WARNING_LABELS[w.code] ?? "Warning: ";
         return (
           <div
             key={key}
@@ -123,7 +131,7 @@ export function StatusBanner({
               <AlertTriangle size={15} />
             </div>
             <div className="status-banner__body">
-              <span className="status-banner__title">Orphaned node: </span>
+              <span className="status-banner__title">{label}</span>
               <span>{w.message}</span>
             </div>
             <button

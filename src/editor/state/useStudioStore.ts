@@ -18,17 +18,21 @@ import {
   moveNodePivot,
   reorderNode,
   reparentNode,
+  setActiveVariant,
+  setGroupSlot,
   ungroupNode,
   updateNode,
 } from "../../core/tree";
 import type {
   AnimationDocument,
+  AnimationProperty,
   EasingType,
   EvaluationResult,
   EvaluationWarning,
   PartialTransform2D,
   Point2D,
   PoseDocument,
+  PoseNodeOverride,
   RigDocument,
   Style,
   TransformProperty,
@@ -71,8 +75,12 @@ export interface ExternalConflict {
 
 export interface SelectedKeyframe {
   nodeId: string;
-  property: TransformProperty;
+  property: AnimationProperty;
   time: number;
+}
+
+export function getWarningKey(w: EvaluationWarning): string {
+  return `${w.code}:${w.source}:${w.nodeId}:${w.variantId ?? ""}`;
 }
 
 interface HistorySnapshot {
@@ -166,6 +174,9 @@ function upsertTrackKeyframe(
   }
 
   const targetTrack = anim.tracks[trackIndex];
+  if (targetTrack.property === "variant") {
+    return anim;
+  }
   const existingIdx = targetTrack.keyframes.findIndex(
     (kf) => Math.abs(kf.time - time) <= TIME_EPSILON,
   );
@@ -190,7 +201,66 @@ function upsertTrackKeyframe(
   }
 
   const nextTracks = anim.tracks.map((tr, idx) =>
-    idx === trackIndex ? { ...tr, keyframes: nextKeyframes } : tr,
+    idx === trackIndex && tr.property !== "variant"
+      ? { ...tr, keyframes: nextKeyframes }
+      : tr,
+  );
+
+  return {
+    ...anim,
+    tracks: nextTracks,
+  };
+}
+
+function upsertVariantTrackKeyframe(
+  anim: AnimationDocument,
+  nodeId: string,
+  rawTime: number,
+  variantId: string,
+): AnimationDocument {
+  const time = roundTime(Math.min(anim.duration, Math.max(0, rawTime)));
+  const trackIndex = anim.tracks.findIndex(
+    (tr) => tr.nodeId === nodeId && tr.property === "variant",
+  );
+
+  if (trackIndex === -1) {
+    return {
+      ...anim,
+      tracks: [
+        ...anim.tracks,
+        {
+          nodeId,
+          property: "variant",
+          keyframes: [{ time, value: variantId }],
+        },
+      ],
+    };
+  }
+
+  const targetTrack = anim.tracks[trackIndex];
+  if (targetTrack.property !== "variant") {
+    return anim;
+  }
+
+  const existingIdx = targetTrack.keyframes.findIndex(
+    (kf) => Math.abs(kf.time - time) <= TIME_EPSILON,
+  );
+
+  const nextKeyframes =
+    existingIdx !== -1
+      ? targetTrack.keyframes.map((kf, idx) => {
+          if (idx !== existingIdx) return kf;
+          const { easing: _ignored, ...rest } = kf;
+          return { ...rest, time, value: variantId };
+        })
+      : [...targetTrack.keyframes, { time, value: variantId }].sort(
+          (a, b) => a.time - b.time,
+        );
+
+  const nextTracks = anim.tracks.map((tr, idx) =>
+    idx === trackIndex && tr.property === "variant"
+      ? { ...tr, keyframes: nextKeyframes }
+      : tr,
   );
 
   return {
@@ -853,7 +923,7 @@ export function useStudioStore() {
         setActivePose((prev) => {
           if (!prev) return prev;
           const existing = prev.nodes[nodeId] ?? {};
-          const nextOverride: PartialTransform2D = { ...existing };
+          const nextOverride: PoseNodeOverride = { ...existing };
           if (patch.x !== undefined) nextOverride.x = roundNumber(patch.x);
           if (patch.y !== undefined) nextOverride.y = roundNumber(patch.y);
           if (patch.rotation !== undefined)
@@ -899,6 +969,115 @@ export function useStudioStore() {
         });
         setAnimDirty(true);
       }
+    },
+    [pushUndoSnapshot],
+  );
+
+  // Mode-aware swap-slot operations
+  const toggleNodeSlot = useCallback(
+    (nodeId: string, enabled: boolean) => {
+      const s = stateRef.current;
+      if (!s.rig || s.mode !== "rig") return;
+      const target = findNodeById(s.rig.root, nodeId);
+      if (!target || target.type !== "group") return;
+      if (Boolean(target.slot) === enabled) return;
+      pushUndoSnapshot();
+      setRig((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          root: setGroupSlot(prev.root, nodeId, enabled),
+        };
+      });
+      setRigDirty(true);
+    },
+    [pushUndoSnapshot],
+  );
+
+  const setSlotVariant = useCallback(
+    (nodeId: string, variantId: string) => {
+      const s = stateRef.current;
+      if (!s.rig) return;
+      const target = findNodeById(s.rig.root, nodeId);
+      if (!target || target.type !== "group" || target.slot !== true) return;
+      if (!target.children.some((c) => c.id === variantId)) return;
+
+      if (s.mode === "rig") {
+        if (target.activeVariant === variantId) return;
+        pushUndoSnapshot();
+        setRig((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            root: setActiveVariant(prev.root, nodeId, variantId),
+          };
+        });
+        setRigDirty(true);
+        return;
+      }
+
+      if (s.mode === "pose") {
+        if (!s.activePose) return;
+        pushUndoSnapshot();
+        setActivePose((prev) => {
+          if (!prev) return prev;
+          const existing = prev.nodes[nodeId] ?? {};
+          return {
+            ...prev,
+            nodes: {
+              ...prev.nodes,
+              [nodeId]: {
+                ...existing,
+                variant: variantId,
+              },
+            },
+          };
+        });
+        setPoseDirty(true);
+        return;
+      }
+
+      // Animation mode: upsert discrete variant keyframe at currentTime
+      if (s.mode === "animation") {
+        if (!s.activeAnimation) return;
+        pushUndoSnapshot();
+        const t = roundTime(
+          Math.min(s.activeAnimation.duration, Math.max(0, s.currentTime)),
+        );
+        setActiveAnimation((prev) =>
+          prev ? upsertVariantTrackKeyframe(prev, nodeId, t, variantId) : prev,
+        );
+        setSelectedKeyframe({ nodeId, property: "variant", time: t });
+        setAnimDirty(true);
+      }
+    },
+    [pushUndoSnapshot],
+  );
+
+  const clearPoseVariant = useCallback(
+    (nodeId: string) => {
+      const s = stateRef.current;
+      if (s.mode !== "pose" || !s.activePose) return;
+      const existing = s.activePose.nodes[nodeId];
+      if (!existing || existing.variant === undefined) return;
+      pushUndoSnapshot();
+      setActivePose((prev) => {
+        if (!prev) return prev;
+        const curr = prev.nodes[nodeId];
+        if (!curr) return prev;
+        const { variant: _removed, ...rest } = curr;
+        const nextNodes = { ...prev.nodes };
+        if (Object.keys(rest).length === 0) {
+          delete nextNodes[nodeId];
+        } else {
+          nextNodes[nodeId] = rest;
+        }
+        return {
+          ...prev,
+          nodes: nextNodes,
+        };
+      });
+      setPoseDirty(true);
     },
     [pushUndoSnapshot],
   );
@@ -1170,10 +1349,33 @@ export function useStudioStore() {
     [pushUndoSnapshot],
   );
 
+  const upsertVariantKeyframe = useCallback(
+    (
+      nodeId: string,
+      time: number,
+      variantId: string,
+      options?: { recordUndo?: boolean },
+    ) => {
+      if (!stateRef.current.activeAnimation) return;
+      if (options?.recordUndo ?? true) {
+        pushUndoSnapshot();
+      }
+      const roundedT = roundTime(
+        Math.min(stateRef.current.activeAnimation.duration, Math.max(0, time)),
+      );
+      setActiveAnimation((prev) =>
+        prev ? upsertVariantTrackKeyframe(prev, nodeId, roundedT, variantId) : prev,
+      );
+      setSelectedKeyframe({ nodeId, property: "variant", time: roundedT });
+      setAnimDirty(true);
+    },
+    [pushUndoSnapshot],
+  );
+
   const moveKeyframeTime = useCallback(
     (
       nodeId: string,
-      property: TransformProperty,
+      property: AnimationProperty,
       oldTime: number,
       newTime: number,
       options?: { recordUndo?: boolean },
@@ -1188,6 +1390,20 @@ export function useStudioStore() {
         if (!prev) return prev;
         const nextTracks = prev.tracks.map((tr) => {
           if (tr.nodeId !== nodeId || tr.property !== property) return tr;
+          if (tr.property === "variant") {
+            const idx = tr.keyframes.findIndex(
+              (kf) => Math.abs(kf.time - oldTime) <= TIME_EPSILON,
+            );
+            if (idx === -1) return tr;
+            const { easing: _ignored, ...rest } = tr.keyframes[idx];
+            const moved = { ...rest, time: clampedNew };
+            const filtered = tr.keyframes.filter(
+              (kf, i) =>
+                i !== idx && Math.abs(kf.time - clampedNew) > TIME_EPSILON,
+            );
+            const sorted = [...filtered, moved].sort((a, b) => a.time - b.time);
+            return { ...tr, keyframes: sorted };
+          }
           const idx = tr.keyframes.findIndex(
             (kf) => Math.abs(kf.time - oldTime) <= TIME_EPSILON,
           );
@@ -1222,7 +1438,13 @@ export function useStudioStore() {
         return {
           ...prev,
           tracks: prev.tracks.map((tr) => {
-            if (tr.nodeId !== nodeId || tr.property !== property) return tr;
+            if (
+              tr.property === "variant" ||
+              tr.nodeId !== nodeId ||
+              tr.property !== property
+            ) {
+              return tr;
+            }
             return {
               ...tr,
               keyframes: tr.keyframes.map((kf) =>
@@ -1257,7 +1479,13 @@ export function useStudioStore() {
         return {
           ...prev,
           tracks: prev.tracks.map((tr) => {
-            if (tr.nodeId !== nodeId || tr.property !== property) return tr;
+            if (
+              tr.property === "variant" ||
+              tr.nodeId !== nodeId ||
+              tr.property !== property
+            ) {
+              return tr;
+            }
             return {
               ...tr,
               keyframes: tr.keyframes.map((kf) =>
@@ -1274,8 +1502,34 @@ export function useStudioStore() {
     [pushUndoSnapshot],
   );
 
+  const setVariantKeyframeValue = useCallback(
+    (nodeId: string, time: number, variantId: string) => {
+      if (!stateRef.current.activeAnimation) return;
+      pushUndoSnapshot();
+      setActiveAnimation((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          tracks: prev.tracks.map((tr) => {
+            if (tr.nodeId !== nodeId || tr.property !== "variant") return tr;
+            return {
+              ...tr,
+              keyframes: tr.keyframes.map((kf) => {
+                if (Math.abs(kf.time - time) > TIME_EPSILON) return kf;
+                const { easing: _ignored, ...rest } = kf;
+                return { ...rest, value: variantId };
+              }),
+            };
+          }),
+        };
+      });
+      setAnimDirty(true);
+    },
+    [pushUndoSnapshot],
+  );
+
   const deleteKeyframe = useCallback(
-    (nodeId: string, property: TransformProperty, time: number) => {
+    (nodeId: string, property: AnimationProperty, time: number) => {
       if (!stateRef.current.activeAnimation) return;
       pushUndoSnapshot();
       setActiveAnimation((prev) => {
@@ -1283,6 +1537,14 @@ export function useStudioStore() {
         const nextTracks = prev.tracks
           .map((tr) => {
             if (tr.nodeId !== nodeId || tr.property !== property) return tr;
+            if (tr.property === "variant") {
+              return {
+                ...tr,
+                keyframes: tr.keyframes.filter(
+                  (kf) => Math.abs(kf.time - time) > TIME_EPSILON,
+                ),
+              };
+            }
             return {
               ...tr,
               keyframes: tr.keyframes.filter(
@@ -1335,8 +1597,11 @@ export function useStudioStore() {
     if (!evalNode) return;
     pushUndoSnapshot();
     const t = roundTime(s.currentTime);
-    const existingProps = s.activeAnimation.tracks
-      .filter((tr) => tr.nodeId === s.selectedNodeId)
+    const existingProps: TransformProperty[] = s.activeAnimation.tracks
+      .filter(
+        (tr): tr is Exclude<typeof tr, { property: "variant" }> =>
+          tr.nodeId === s.selectedNodeId && tr.property !== "variant",
+      )
       .map((tr) => tr.property);
     const propsToKey: TransformProperty[] =
       existingProps.length > 0 ? existingProps : ["rotation"];
@@ -1472,7 +1737,7 @@ export function useStudioStore() {
   const warnings: EvaluationWarning[] = useMemo(() => {
     if (!evaluation) return [];
     return evaluation.warnings.filter(
-      (w) => !dismissedWarnings.has(`${w.source}:${w.nodeId}`),
+      (w) => !dismissedWarnings.has(getWarningKey(w)),
     );
   }, [evaluation, dismissedWarnings]);
 
@@ -1548,6 +1813,9 @@ export function useStudioStore() {
     // Mutations
     pushUndoSnapshot,
     updateNodeTransform,
+    toggleNodeSlot,
+    setSlotVariant,
+    clearPoseVariant,
     toggleVisibility,
     renameNode,
     updateStyle,
@@ -1558,10 +1826,12 @@ export function useStudioStore() {
     reparentNodeById,
     reorderSelectedNode,
     upsertKeyframe,
+    upsertVariantKeyframe,
     addKeyframeForSelectedNode,
     moveKeyframeTime,
     setKeyframeEasing,
     setKeyframeValue,
+    setVariantKeyframeValue,
     deleteKeyframe,
 
     // History & persistence

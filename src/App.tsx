@@ -174,10 +174,12 @@ export function App() {
   const rigTreeElement = (
     <RigTreePanel
       rig={store.rig}
+      evaluation={store.evaluation}
       mode={store.mode}
       selectedNodeId={store.selectedNodeId}
       onSelectNode={(id) => store.setSelectedNodeId(id)}
       onToggleVisibility={store.toggleVisibility}
+      onSetSlotVariant={store.setSlotVariant}
       onGroupSelected={store.groupSelectedNode}
       onUngroupSelected={store.ungroupSelectedNode}
       onReorderSelected={store.reorderSelectedNode}
@@ -224,15 +226,20 @@ export function App() {
       evaluation={store.evaluation}
       onRenameNode={store.renameNode}
       onToggleVisibility={store.toggleVisibility}
+      onToggleNodeSlot={store.toggleNodeSlot}
+      onSetSlotVariant={store.setSlotVariant}
+      onClearPoseVariant={store.clearPoseVariant}
       onUpdateTransform={store.updateNodeTransform}
       onMovePivot={store.movePivot}
       onUpdateStyle={store.updateStyle}
       onUpsertKeyframe={store.upsertKeyframe}
+      onUpsertVariantKeyframe={store.upsertVariantKeyframe}
     />
   );
 
   const timelineElement = (
     <TimelinePanel
+      rig={store.rig}
       animation={store.activeAnimation}
       currentTime={store.currentTime}
       isPlaying={store.isPlaying}
@@ -252,6 +259,7 @@ export function App() {
       onMoveKeyframeTime={store.moveKeyframeTime}
       onSetKeyframeEasing={store.setKeyframeEasing}
       onSetKeyframeValue={store.setKeyframeValue}
+      onSetVariantKeyframeValue={store.setVariantKeyframeValue}
       onDeleteKeyframe={store.deleteKeyframe}
     />
   );

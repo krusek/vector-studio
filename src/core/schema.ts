@@ -137,6 +137,11 @@ export const GroupNodeSchema: z.ZodType<GroupNode, z.ZodTypeDef, unknown> =
         ...BaseNodeFields,
         type: z.literal("group"),
         children: z.array(RigNodeSchema),
+        slot: z.boolean().optional(),
+        activeVariant: z
+          .string()
+          .min(1, "activeVariant must be a non-empty string")
+          .optional(),
       })
       .passthrough(),
   );
@@ -174,6 +179,23 @@ export const RigDocumentSchema = z
       }
 
       if (node.type === "group") {
+        if (node.activeVariant !== undefined && node.slot !== true) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [...path, "activeVariant"],
+            message: `activeVariant cannot be set on non-slot group "${node.id}" (set "slot": true to enable swap slot)`,
+          });
+        } else if (node.slot === true && node.activeVariant !== undefined) {
+          const directChildIds = new Set(node.children.map((c) => c.id));
+          if (!directChildIds.has(node.activeVariant)) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: [...path, "activeVariant"],
+              message: `activeVariant "${node.activeVariant}" on swap slot "${node.id}" does not match any direct child id`,
+            });
+          }
+        }
+
         node.children.forEach((child, index) => {
           walk(child, [...path, "children", index]);
         });
@@ -183,13 +205,17 @@ export const RigDocumentSchema = z
     walk(doc.root, ["root"]);
   });
 
+export const PoseNodeOverrideSchema = PartialTransform2DSchema.extend({
+  variant: z.string().min(1, "variant must be a non-empty string").optional(),
+}).passthrough();
+
 export const PoseDocumentSchema = z
   .object({
     schemaVersion: z.literal("1.0"),
     type: z.literal("pose"),
     name: z.string().min(1),
     rig: z.string().min(1),
-    nodes: z.record(z.string().min(1), PartialTransform2DSchema),
+    nodes: z.record(z.string().min(1), PoseNodeOverrideSchema),
   })
   .passthrough();
 
@@ -210,7 +236,17 @@ export const TransformPropertySchema = z.enum([
   "opacity",
 ]);
 
-export const KeyframeSchema = z
+export const AnimationPropertySchema = z.enum([
+  "x",
+  "y",
+  "rotation",
+  "scaleX",
+  "scaleY",
+  "opacity",
+  "variant",
+]);
+
+export const NumericKeyframeSchema = z
   .object({
     time: finiteNumber.min(0, "Keyframe time must be >= 0"),
     value: finiteNumber,
@@ -218,13 +254,46 @@ export const KeyframeSchema = z
   })
   .passthrough();
 
-export const AnimationTrackSchema = z
+export const KeyframeSchema = NumericKeyframeSchema;
+
+export const VariantKeyframeSchema = z
   .object({
-    nodeId: z.string().min(1),
-    property: TransformPropertySchema,
-    keyframes: z.array(KeyframeSchema),
+    time: finiteNumber.min(0, "Keyframe time must be >= 0"),
+    value: z.string().min(1, "Variant keyframe value must be a non-empty string"),
+    easing: EasingTypeSchema.optional(),
   })
   .passthrough();
+
+const makeNumericTrackSchema = <
+  P extends "x" | "y" | "rotation" | "scaleX" | "scaleY" | "opacity",
+>(
+  prop: P,
+) =>
+  z
+    .object({
+      nodeId: z.string().min(1),
+      property: z.literal(prop),
+      keyframes: z.array(NumericKeyframeSchema),
+    })
+    .passthrough();
+
+export const VariantAnimationTrackSchema = z
+  .object({
+    nodeId: z.string().min(1),
+    property: z.literal("variant"),
+    keyframes: z.array(VariantKeyframeSchema),
+  })
+  .passthrough();
+
+export const AnimationTrackSchema = z.discriminatedUnion("property", [
+  makeNumericTrackSchema("x"),
+  makeNumericTrackSchema("y"),
+  makeNumericTrackSchema("rotation"),
+  makeNumericTrackSchema("scaleX"),
+  makeNumericTrackSchema("scaleY"),
+  makeNumericTrackSchema("opacity"),
+  VariantAnimationTrackSchema,
+]);
 
 export const AnimationDocumentSchema = z
   .object({

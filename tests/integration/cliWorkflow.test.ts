@@ -9,13 +9,31 @@ import type {
   RenderJsonOutput,
   ValidateJsonOutput,
 } from "../../src/cli/types";
-import type { AnimationInspectionSummary } from "../../src/core/inspect";
+import type {
+  AnimationInspectionSummary,
+  NodeTreeSummary,
+  RigInspectionSummary,
+} from "../../src/core/inspect";
 
 interface InspectCharacterJsonOutput {
   command: "inspect";
   ok: true;
   targetKind: "character";
+  rig: RigInspectionSummary;
   animations: AnimationInspectionSummary[];
+}
+
+function findSummaryNode(
+  node: NodeTreeSummary,
+  id: string,
+): NodeTreeSummary | undefined {
+  if (node.id === id) return node;
+  if (!node.children) return undefined;
+  for (const child of node.children) {
+    const found = findSummaryNode(child, id);
+    if (found) return found;
+  }
+  return undefined;
 }
 
 const execFileAsync = promisify(execFile);
@@ -148,5 +166,115 @@ describe("autonomous agent CLI workflow (inspect -> render -> patch -> validate 
     const afterPng = await readFile(afterSheet);
     expect(afterPng.subarray(0, 8).equals(PNG_MAGIC)).toBe(true);
     expect(afterPng.equals(beforePng)).toBe(false);
+  });
+
+  it("completes a swap-slot agent workflow (inspect -> patch prop=variant -> validate --strict -> render --contact-sheet)", async () => {
+    const workDir = await mkdtemp(path.join(tmpdir(), "vstudio-slot-workflow-"));
+    tempDirs.push(workDir);
+
+    const charDir = path.join(workDir, "starter-mascot");
+    await cp(path.join(REPO_ROOT, "characters/starter-mascot"), charDir, {
+      recursive: true,
+    });
+
+    const startedAt = performance.now();
+
+    // 1. Inspect discovers eyes & mouth swap slots and their variants
+    const inspectRes = await runBin(["inspect", charDir, "--json"]);
+    expect(inspectRes.exitCode).toBe(0);
+    expect(inspectRes.stderr).toBe("");
+    const inspected = JSON.parse(
+      inspectRes.stdout,
+    ) as InspectCharacterJsonOutput;
+    expect(inspected.ok).toBe(true);
+
+    const eyesSlot = findSummaryNode(inspected.rig.tree, "eyes");
+    const mouthSlot = findSummaryNode(inspected.rig.tree, "mouth");
+    expect(eyesSlot?.slot).toBe(true);
+    expect(eyesSlot?.variants).toEqual([
+      "eyes_neutral",
+      "eyes_happy",
+      "eyes_blink",
+      "eyes_wide",
+    ]);
+    expect(mouthSlot?.slot).toBe(true);
+    expect(mouthSlot?.variants).toEqual([
+      "mouth_smile",
+      "mouth_open",
+      "mouth_o",
+    ]);
+
+    const waveAnimPath = path.join(charDir, "animations/wave.anim.json");
+    const beforeSheet = path.join(workDir, "renders/slot-before.png");
+    const afterSheet = path.join(workDir, "renders/slot-after.png");
+
+    // Baseline render before patching variants
+    const renderBeforeRes = await runBin([
+      "render",
+      waveAnimPath,
+      "--frames",
+      "4",
+      "--contact-sheet",
+      "--out",
+      beforeSheet,
+      "--json",
+    ]);
+    expect(renderBeforeRes.exitCode).toBe(0);
+    const beforePng = await readFile(beforeSheet);
+
+    // 2. Patch eyes & mouth variant keyframes semantically
+    const patchRes = await runBin([
+      "patch",
+      waveAnimPath,
+      "--set-keyframe",
+      "node=eyes,prop=variant,time=0.0,value=eyes_wide",
+      "--set-keyframe",
+      "node=mouth,prop=variant,time=0.0,value=mouth_o",
+      "--strict",
+      "--json",
+    ]);
+    expect(patchRes.exitCode).toBe(0);
+    expect(patchRes.stderr).toBe("");
+    const patchJson = JSON.parse(patchRes.stdout) as PatchJsonOutput;
+    expect(patchJson.ok).toBe(true);
+    expect(patchJson.written).toBe(true);
+    expect(patchJson.changes).toHaveLength(2);
+
+    // 3. Validate strictly with zero errors and zero warnings
+    const validateRes = await runBin([
+      "validate",
+      charDir,
+      "--strict",
+      "--json",
+    ]);
+    expect(validateRes.exitCode).toBe(0);
+    expect(validateRes.stderr).toBe("");
+    const validateJson = JSON.parse(validateRes.stdout) as ValidateJsonOutput;
+    expect(validateJson.ok).toBe(true);
+    expect(validateJson.summary.errors).toBe(0);
+    expect(validateJson.summary.warnings).toBe(0);
+
+    // 4. Render updated contact sheet and confirm pixel diff
+    const renderAfterRes = await runBin([
+      "render",
+      waveAnimPath,
+      "--frames",
+      "4",
+      "--contact-sheet",
+      "--out",
+      afterSheet,
+      "--json",
+    ]);
+    expect(renderAfterRes.exitCode).toBe(0);
+    expect(renderAfterRes.stderr).toBe("");
+    const afterJson = JSON.parse(renderAfterRes.stdout) as RenderJsonOutput;
+    expect(afterJson.ok).toBe(true);
+    expect(afterJson.mode).toBe("contact-sheet");
+    const afterPng = await readFile(afterSheet);
+    expect(afterPng.subarray(0, 8).equals(PNG_MAGIC)).toBe(true);
+    expect(afterPng.equals(beforePng)).toBe(false);
+
+    const elapsedMs = performance.now() - startedAt;
+    expect(elapsedMs).toBeLessThan(3000);
   });
 });

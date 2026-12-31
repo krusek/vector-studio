@@ -38,7 +38,10 @@ export type DiagnosticCode =
   | "RIG_NOT_FOUND"
   | "RIG_INVALID"
   | "ORPHANED_NODE"
-  | "KEYFRAME_BEYOND_DURATION";
+  | "KEYFRAME_BEYOND_DURATION"
+  | "EMPTY_SLOT"
+  | "INVALID_SLOT_TARGET"
+  | "ORPHANED_VARIANT";
 
 export interface ValidationDiagnostic {
   severity: DiagnosticSeverity;

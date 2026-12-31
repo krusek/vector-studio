@@ -14,13 +14,14 @@ import {
   parseRigJson,
 } from "../../core/schema";
 import { serializeDocument } from "../../core/serialize";
-import { collectNodeIds } from "../../core/tree";
 import {
   EASING_TYPES,
   TRANSFORM_PROPERTIES,
+  type AnimationProperty,
   type EasingType,
   type PartialTransform2D,
   type Point2D,
+  type RigNode,
   type StrokeLinecap,
   type StrokeLinejoin,
   type Style,
@@ -162,6 +163,12 @@ function toRigOps(ops: RawPatchOp[]): RigPatchOp[] {
           nodeId: op.nodeId,
           newName: op.newName,
         };
+      case "set-variant":
+        return {
+          kind: "set-variant",
+          nodeId: op.nodeId,
+          variantId: op.variantId,
+        };
       default:
         throw new CliError(
           EXIT_USAGE_ERROR,
@@ -179,6 +186,12 @@ function toPoseOps(ops: RawPatchOp[]): PosePatchOp[] {
           kind: "set-transform",
           nodeId: op.nodeId,
           patch: parseTransformPairs(op.pairs),
+        };
+      case "set-variant":
+        return {
+          kind: "set-variant",
+          nodeId: op.nodeId,
+          variantId: op.variantId,
         };
       case "remove-node":
         return {
@@ -217,10 +230,10 @@ function toAnimationOps(ops: RawPatchOp[]): AnimationPatchOp[] {
             `--set-keyframe requires node=<id>,prop=<p>,time=<t>,value=<v>.`,
           );
         }
-        if (!TRANSFORM_KEYS.has(prop)) {
+        if (prop !== "variant" && !TRANSFORM_KEYS.has(prop)) {
           throw new CliError(
             EXIT_USAGE_ERROR,
-            `Invalid property "${prop}" in --set-keyframe. Expected: x, y, rotation, scaleX, scaleY, opacity.`,
+            `Invalid property "${prop}" in --set-keyframe. Expected: x, y, rotation, scaleX, scaleY, opacity, variant.`,
           );
         }
         let easing: EasingType | undefined;
@@ -232,6 +245,16 @@ function toAnimationOps(ops: RawPatchOp[]): AnimationPatchOp[] {
             );
           }
           easing = op.pairs.easing as EasingType;
+        }
+        if (prop === "variant") {
+          return {
+            kind: "set-keyframe",
+            nodeId,
+            property: "variant",
+            time: parseFiniteNumber(rawTime, "--set-keyframe time"),
+            value: rawValue,
+            easing,
+          };
         }
         return {
           kind: "set-keyframe",
@@ -261,16 +284,16 @@ function toAnimationOps(ops: RawPatchOp[]): AnimationPatchOp[] {
             `--delete-keyframe requires node=<id>,prop=<p>,time=<t>.`,
           );
         }
-        if (!TRANSFORM_KEYS.has(prop)) {
+        if (prop !== "variant" && !TRANSFORM_KEYS.has(prop)) {
           throw new CliError(
             EXIT_USAGE_ERROR,
-            `Invalid property "${prop}" in --delete-keyframe. Expected: x, y, rotation, scaleX, scaleY, opacity.`,
+            `Invalid property "${prop}" in --delete-keyframe. Expected: x, y, rotation, scaleX, scaleY, opacity, variant.`,
           );
         }
         return {
           kind: "delete-keyframe",
           nodeId,
-          property: prop as TransformProperty,
+          property: prop as AnimationProperty,
           time: parseFiniteNumber(rawTime, "--delete-keyframe time"),
         };
       }
@@ -306,16 +329,30 @@ function toAnimationOps(ops: RawPatchOp[]): AnimationPatchOp[] {
   });
 }
 
-async function collectRigNodeIdsIfResolvable(
+function indexRigNodes(root: RigNode): Map<string, RigNode> {
+  const map = new Map<string, RigNode>();
+  const walk = (node: RigNode) => {
+    map.set(node.id, node);
+    if (node.type === "group") {
+      for (const child of node.children) {
+        walk(child);
+      }
+    }
+  };
+  walk(root);
+  return map;
+}
+
+async function collectRigNodeMapIfResolvable(
   clipAbsPath: string,
   rigField: string,
-): Promise<Set<string> | null> {
+): Promise<Map<string, RigNode> | null> {
   try {
     const resolved = resolveRigPath(clipAbsPath, rigField);
     const raw = await readFile(resolved, "utf8");
     const parsed = parseRigJson(raw);
     if (!parsed.ok) return null;
-    return collectNodeIds(parsed.data.root);
+    return indexRigNodes(parsed.data.root);
   } catch {
     return null;
   }
@@ -506,17 +543,32 @@ export async function runPatchCommand(
       );
     }
 
-    const rigNodeIds = await collectRigNodeIdsIfResolvable(
+    const rigNodeMap = await collectRigNodeMapIfResolvable(
       absPath,
       res.document.rig,
     );
-    if (rigNodeIds) {
-      for (const nodeId of Object.keys(res.document.nodes)) {
-        if (!rigNodeIds.has(nodeId)) {
+    if (rigNodeMap) {
+      for (const [nodeId, override] of Object.entries(res.document.nodes)) {
+        const target = rigNodeMap.get(nodeId);
+        if (!target) {
           warnings.push({
             code: "ORPHANED_NODE",
             message: `Pose references unknown nodeId "${nodeId}" not present in referenced rig`,
           });
+          continue;
+        }
+        if (override.variant !== undefined) {
+          if (target.type !== "group" || target.slot !== true) {
+            warnings.push({
+              code: "INVALID_SLOT_TARGET",
+              message: `Pose sets variant "${override.variant}" on non-slot node "${nodeId}" in referenced rig`,
+            });
+          } else if (!target.children.some((c) => c.id === override.variant)) {
+            warnings.push({
+              code: "ORPHANED_VARIANT",
+              message: `Pose references unknown variant "${override.variant}" on swap slot "${nodeId}" in referenced rig`,
+            });
+          }
         }
       }
     }
@@ -602,19 +654,51 @@ export async function runPatchCommand(
     );
   }
 
-  const rigNodeIds = await collectRigNodeIdsIfResolvable(
+  const rigNodeMap = await collectRigNodeMapIfResolvable(
     absPath,
     res.document.rig,
   );
-  if (rigNodeIds) {
+  if (rigNodeMap) {
     const seenOrphans = new Set<string>();
+    const seenInvalidSlot = new Set<string>();
+    const seenOrphanedVariants = new Set<string>();
     for (const track of res.document.tracks) {
-      if (!rigNodeIds.has(track.nodeId) && !seenOrphans.has(track.nodeId)) {
-        seenOrphans.add(track.nodeId);
-        warnings.push({
-          code: "ORPHANED_NODE",
-          message: `Animation track references unknown nodeId "${track.nodeId}" not present in referenced rig`,
-        });
+      const target = rigNodeMap.get(track.nodeId);
+      if (!target) {
+        if (!seenOrphans.has(track.nodeId)) {
+          seenOrphans.add(track.nodeId);
+          warnings.push({
+            code: "ORPHANED_NODE",
+            message: `Animation track references unknown nodeId "${track.nodeId}" not present in referenced rig`,
+          });
+        }
+        continue;
+      }
+      if (track.property === "variant") {
+        if (target.type !== "group" || target.slot !== true) {
+          if (!seenInvalidSlot.has(track.nodeId)) {
+            seenInvalidSlot.add(track.nodeId);
+            warnings.push({
+              code: "INVALID_SLOT_TARGET",
+              message: `Variant track targets non-slot node "${track.nodeId}" in referenced rig`,
+            });
+          }
+        } else {
+          const directChildIds = new Set(target.children.map((c) => c.id));
+          for (const kf of track.keyframes) {
+            const key = `${track.nodeId}:${kf.value}`;
+            if (
+              !directChildIds.has(kf.value) &&
+              !seenOrphanedVariants.has(key)
+            ) {
+              seenOrphanedVariants.add(key);
+              warnings.push({
+                code: "ORPHANED_VARIANT",
+                message: `Variant keyframe references unknown variant "${kf.value}" on swap slot "${track.nodeId}" in referenced rig`,
+              });
+            }
+          }
+        }
       }
     }
   }

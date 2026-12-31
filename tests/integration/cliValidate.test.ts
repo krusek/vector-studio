@@ -237,4 +237,114 @@ describe("vstudio validate (integration)", () => {
     expect(res.stdout).toBe("");
     expect(res.stderr).toMatch(/No Vector Studio files found/);
   });
+
+  it("reports EMPTY_SLOT, INVALID_SLOT_TARGET, and ORPHANED_VARIANT warnings and fails under --strict", async () => {
+    const dir = await makeTempDir();
+    const rigPath = path.join(dir, "rig.vstudio.json");
+    await writeFile(
+      rigPath,
+      JSON.stringify({
+        schemaVersion: "1.0",
+        type: "rig",
+        name: "SlotRig",
+        canvas: { width: 100, height: 100, background: "transparent" },
+        root: {
+          id: "root",
+          name: "Root",
+          type: "group",
+          visible: true,
+          pivot: { x: 0, y: 0 },
+          transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+          children: [
+            {
+              id: "eyes",
+              name: "Eyes",
+              type: "group",
+              slot: true,
+              activeVariant: "eyes_a",
+              visible: true,
+              pivot: { x: 0, y: 0 },
+              transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+              children: [
+                {
+                  id: "eyes_a",
+                  name: "A",
+                  type: "shape",
+                  visible: true,
+                  pivot: { x: 0, y: 0 },
+                  transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+                  geometry: { kind: "circle", cx: 0, cy: 0, r: 5 },
+                  style: { fill: "#fff", stroke: "none", strokeWidth: 0 },
+                },
+              ],
+            },
+            {
+              id: "empty_slot",
+              name: "Empty Slot",
+              type: "group",
+              slot: true,
+              visible: true,
+              pivot: { x: 0, y: 0 },
+              transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+              children: [],
+            },
+          ],
+        },
+      }),
+    );
+
+    const posePath = path.join(dir, "bad.pose.json");
+    await writeFile(
+      posePath,
+      JSON.stringify({
+        schemaVersion: "1.0",
+        type: "pose",
+        name: "BadPose",
+        rig: "./rig.vstudio.json",
+        nodes: {
+          root: { variant: "eyes" },
+          eyes: { variant: "eyes_missing" },
+        },
+      }),
+    );
+
+    const animPath = path.join(dir, "bad.anim.json");
+    await writeFile(
+      animPath,
+      JSON.stringify({
+        schemaVersion: "1.0",
+        type: "animation",
+        name: "BadAnim",
+        rig: "./rig.vstudio.json",
+        duration: 1,
+        fps: 24,
+        loop: false,
+        tracks: [
+          {
+            nodeId: "root",
+            property: "variant",
+            keyframes: [{ time: 0, value: "eyes" }],
+          },
+          {
+            nodeId: "eyes",
+            property: "variant",
+            keyframes: [{ time: 0, value: "eyes_missing" }],
+          },
+        ],
+      }),
+    );
+
+    const defaultRes = await runBin(["validate", dir, "--json"]);
+    expect(defaultRes.exitCode).toBe(0);
+    const defaultOut = JSON.parse(defaultRes.stdout) as ValidateJsonOutput;
+    const allCodes = defaultOut.files.flatMap((f) => f.diagnostics.map((d) => d.code));
+    expect(allCodes).toContain("EMPTY_SLOT");
+    expect(allCodes).toContain("INVALID_SLOT_TARGET");
+    expect(allCodes).toContain("ORPHANED_VARIANT");
+
+    const strictRes = await runBin(["validate", dir, "--strict", "--json"]);
+    expect(strictRes.exitCode).toBe(1);
+    const strictOut = JSON.parse(strictRes.stdout) as ValidateJsonOutput;
+    expect(strictOut.ok).toBe(false);
+  });
 });

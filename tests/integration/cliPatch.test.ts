@@ -234,4 +234,90 @@ describe("vstudio patch (integration)", () => {
     expect(badComp.exitCode).toBe(2);
     expect(badComp.stdout).toBe("");
   });
+
+  it("supports --set-variant on rigs/poses and prop=variant on animations (with --strict and non-step easing rejection)", async () => {
+    const dir = await makeTempCopyOfMascot();
+    const rigPath = path.join(dir, "rig.vstudio.json");
+    const posePath = path.join(dir, "poses/wave-high.pose.json");
+    const animPath = path.join(dir, "animations/wave.anim.json");
+
+    // Rig --set-variant valid & invalid
+    const rigOk = await runBin([
+      "patch",
+      rigPath,
+      "--set-variant",
+      "eyes=eyes_wide",
+      "--json",
+    ]);
+    expect(rigOk.exitCode).toBe(0);
+    const rigOut = JSON.parse(rigOk.stdout) as PatchJsonOutput;
+    expect(rigOut.ok).toBe(true);
+    expect(rigOut.written).toBe(true);
+
+    const rigInvalid = await runBin([
+      "patch",
+      rigPath,
+      "--set-variant",
+      "eyes=eyes_nope",
+      "--json",
+    ]);
+    expect(rigInvalid.exitCode).toBe(1);
+
+    // Pose --set-variant valid + --strict orphan rejection
+    const poseOk = await runBin([
+      "patch",
+      posePath,
+      "--set-variant",
+      "mouth=mouth_o",
+      "--strict",
+      "--json",
+    ]);
+    expect(poseOk.exitCode).toBe(0);
+    const poseParsed = JSON.parse(await readFile(posePath, "utf8")) as {
+      nodes: Record<string, { variant?: string }>;
+    };
+    expect(poseParsed.nodes.mouth?.variant).toBe("mouth_o");
+
+    const poseStrictBad = await runBin([
+      "patch",
+      posePath,
+      "--set-variant",
+      "eyes=eyes_nope",
+      "--strict",
+      "--json",
+    ]);
+    expect(poseStrictBad.exitCode).toBe(1);
+    const poseStrictOut = JSON.parse(poseStrictBad.stdout) as PatchJsonOutput;
+    expect(poseStrictOut.warnings[0].code).toBe("ORPHANED_VARIANT");
+
+    // Animation prop=variant: reject non-step easing (exit 1), accept valid, delete keyframe
+    const animBadEasing = await runBin([
+      "patch",
+      animPath,
+      "--set-keyframe",
+      "node=eyes,prop=variant,time=0.5,value=eyes_wide,easing=linear",
+      "--json",
+    ]);
+    expect(animBadEasing.exitCode).toBe(1);
+
+    const animOk = await runBin([
+      "patch",
+      animPath,
+      "--set-keyframe",
+      "node=eyes,prop=variant,time=0.5,value=eyes_wide,easing=step",
+      "--strict",
+      "--json",
+    ]);
+    expect(animOk.exitCode).toBe(0);
+
+    const animDel = await runBin([
+      "patch",
+      animPath,
+      "--delete-keyframe",
+      "node=eyes,prop=variant,time=0.5",
+      "--strict",
+      "--json",
+    ]);
+    expect(animDel.exitCode).toBe(0);
+  });
 });

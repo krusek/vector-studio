@@ -455,44 +455,218 @@
                 "style": { "fill": "#0f172a", "stroke": "#0284c7", "strokeWidth": 3.5 }
               },
               {
-                "id": "left_eye",
-                "name": "Left Eye",
-                "type": "shape",
+                "id": "eyes",
+                "name": "Eyes",
+                "type": "group",
+                "slot": true,
+                "activeVariant": "eyes_neutral",
                 "visible": true,
-                "pivot": { "x": 224, "y": 164 },
+                "pivot": { "x": 250, "y": 164 },
                 "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
-                "geometry": { "kind": "circle", "cx": 224, "cy": 164, "r": 11 },
-                "style": { "fill": "#38bdf8", "stroke": "none", "strokeWidth": 0 }
-              },
-              {
-                "id": "left_eye_spark",
-                "name": "Left Eye Highlight",
-                "type": "shape",
-                "visible": true,
-                "pivot": { "x": 228, "y": 160 },
-                "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
-                "geometry": { "kind": "circle", "cx": 228, "cy": 160, "r": 3.5 },
-                "style": { "fill": "#f8fafc", "stroke": "none", "strokeWidth": 0 }
-              },
-              {
-                "id": "right_eye",
-                "name": "Right Eye",
-                "type": "shape",
-                "visible": true,
-                "pivot": { "x": 276, "y": 164 },
-                "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
-                "geometry": { "kind": "circle", "cx": 276, "cy": 164, "r": 11 },
-                "style": { "fill": "#38bdf8", "stroke": "none", "strokeWidth": 0 }
-              },
-              {
-                "id": "right_eye_spark",
-                "name": "Right Eye Highlight",
-                "type": "shape",
-                "visible": true,
-                "pivot": { "x": 280, "y": 160 },
-                "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
-                "geometry": { "kind": "circle", "cx": 280, "cy": 160, "r": 3.5 },
-                "style": { "fill": "#f8fafc", "stroke": "none", "strokeWidth": 0 }
+                "children": [
+                  {
+                    "id": "eyes_neutral",
+                    "name": "Neutral",
+                    "type": "group",
+                    "visible": true,
+                    "pivot": { "x": 250, "y": 164 },
+                    "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                    "children": [
+                      {
+                        "id": "left_eye",
+                        "name": "Left Eye",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": { "x": 224, "y": 164 },
+                        "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                        "geometry": { "kind": "circle", "cx": 224, "cy": 164, "r": 11 },
+                        "style": { "fill": "#38bdf8", "stroke": "none", "strokeWidth": 0 }
+                      },
+                      {
+                        "id": "left_eye_spark",
+                        "name": "Left Eye Highlight",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": { "x": 228, "y": 160 },
+                        "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                        "geometry": { "kind": "circle", "cx": 228, "cy": 160, "r": 3.5 },
+                        "style": { "fill": "#f8fafc", "stroke": "none", "strokeWidth": 0 }
+                      },
+                      {
+                        "id": "right_eye",
+                        "name": "Right Eye",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": { "x": 276, "y": 164 },
+                        "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                        "geometry": { "kind": "circle", "cx": 276, "cy": 164, "r": 11 },
+                        "style": { "fill": "#38bdf8", "stroke": "none", "strokeWidth": 0 }
+                      },
+                      {
+                        "id": "right_eye_spark",
+                        "name": "Right Eye Highlight",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": { "x": 280, "y": 160 },
+                        "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                        "geometry": { "kind": "circle", "cx": 280, "cy": 160, "r": 3.5 },
+                        "style": { "fill": "#f8fafc", "stroke": "none", "strokeWidth": 0 }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "eyes_happy",
+                    "name": "Happy",
+                    "type": "group",
+                    "visible": true,
+                    "pivot": { "x": 250, "y": 164 },
+                    "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                    "children": [
+                      {
+                        "id": "left_eye_happy",
+                        "name": "Left Eye Happy Arc",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": { "x": 224, "y": 163 },
+                        "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                        "geometry": { "kind": "path", "d": "M 213 168 Q 224 152 235 168" },
+                        "style": {
+                          "fill": "none",
+                          "stroke": "#38bdf8",
+                          "strokeWidth": 5.5,
+                          "strokeLinecap": "round",
+                          "strokeLinejoin": "round"
+                        }
+                      },
+                      {
+                        "id": "right_eye_happy",
+                        "name": "Right Eye Happy Arc",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": { "x": 276, "y": 163 },
+                        "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                        "geometry": { "kind": "path", "d": "M 265 168 Q 276 152 287 168" },
+                        "style": {
+                          "fill": "none",
+                          "stroke": "#38bdf8",
+                          "strokeWidth": 5.5,
+                          "strokeLinecap": "round",
+                          "strokeLinejoin": "round"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "eyes_blink",
+                    "name": "Blink",
+                    "type": "group",
+                    "visible": true,
+                    "pivot": { "x": 250, "y": 166 },
+                    "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                    "children": [
+                      {
+                        "id": "left_eye_blink",
+                        "name": "Left Eye Blink Line",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": { "x": 224, "y": 166 },
+                        "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                        "geometry": { "kind": "line", "x1": 213, "y1": 166, "x2": 235, "y2": 166 },
+                        "style": {
+                          "fill": "none",
+                          "stroke": "#38bdf8",
+                          "strokeWidth": 5,
+                          "strokeLinecap": "round"
+                        }
+                      },
+                      {
+                        "id": "right_eye_blink",
+                        "name": "Right Eye Blink Line",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": { "x": 276, "y": 166 },
+                        "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                        "geometry": { "kind": "line", "x1": 265, "y1": 166, "x2": 287, "y2": 166 },
+                        "style": {
+                          "fill": "none",
+                          "stroke": "#38bdf8",
+                          "strokeWidth": 5,
+                          "strokeLinecap": "round"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "eyes_wide",
+                    "name": "Wide",
+                    "type": "group",
+                    "visible": true,
+                    "pivot": { "x": 250, "y": 164 },
+                    "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                    "children": [
+                      {
+                        "id": "left_eye_wide",
+                        "name": "Left Eye Wide",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": { "x": 224, "y": 164 },
+                        "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                        "geometry": { "kind": "circle", "cx": 224, "cy": 164, "r": 14 },
+                        "style": { "fill": "#7dd3fc", "stroke": "#38bdf8", "strokeWidth": 2 }
+                      },
+                      {
+                        "id": "left_eye_wide_spark_lg",
+                        "name": "Left Eye Wide Spark Large",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": { "x": 229, "y": 159 },
+                        "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                        "geometry": { "kind": "circle", "cx": 229, "cy": 159, "r": 4.5 },
+                        "style": { "fill": "#f8fafc", "stroke": "none", "strokeWidth": 0 }
+                      },
+                      {
+                        "id": "left_eye_wide_spark_sm",
+                        "name": "Left Eye Wide Spark Small",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": { "x": 219, "y": 169 },
+                        "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                        "geometry": { "kind": "circle", "cx": 219, "cy": 169, "r": 2.2 },
+                        "style": { "fill": "#f8fafc", "stroke": "none", "strokeWidth": 0 }
+                      },
+                      {
+                        "id": "right_eye_wide",
+                        "name": "Right Eye Wide",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": { "x": 276, "y": 164 },
+                        "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                        "geometry": { "kind": "circle", "cx": 276, "cy": 164, "r": 14 },
+                        "style": { "fill": "#7dd3fc", "stroke": "#38bdf8", "strokeWidth": 2 }
+                      },
+                      {
+                        "id": "right_eye_wide_spark_lg",
+                        "name": "Right Eye Wide Spark Large",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": { "x": 281, "y": 159 },
+                        "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                        "geometry": { "kind": "circle", "cx": 281, "cy": 159, "r": 4.5 },
+                        "style": { "fill": "#f8fafc", "stroke": "none", "strokeWidth": 0 }
+                      },
+                      {
+                        "id": "right_eye_wide_spark_sm",
+                        "name": "Right Eye Wide Spark Small",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": { "x": 271, "y": 169 },
+                        "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                        "geometry": { "kind": "circle", "cx": 271, "cy": 169, "r": 2.2 },
+                        "style": { "fill": "#f8fafc", "stroke": "none", "strokeWidth": 0 }
+                      }
+                    ]
+                  }
+                ]
               },
               {
                 "id": "left_cheek",
@@ -515,20 +689,82 @@
                 "style": { "fill": "#fb7185", "stroke": "none", "strokeWidth": 0 }
               },
               {
-                "id": "mouth_smile",
-                "name": "Smile",
-                "type": "shape",
+                "id": "mouth",
+                "name": "Mouth",
+                "type": "group",
+                "slot": true,
+                "activeVariant": "mouth_smile",
                 "visible": true,
                 "pivot": { "x": 250, "y": 187 },
                 "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
-                "geometry": { "kind": "path", "d": "M 236 182 Q 250 195 264 182" },
-                "style": {
-                  "fill": "none",
-                  "stroke": "#7dd3fc",
-                  "strokeWidth": 4.5,
-                  "strokeLinecap": "round",
-                  "strokeLinejoin": "round"
-                }
+                "children": [
+                  {
+                    "id": "mouth_smile",
+                    "name": "Smile",
+                    "type": "shape",
+                    "visible": true,
+                    "pivot": { "x": 250, "y": 187 },
+                    "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                    "geometry": { "kind": "path", "d": "M 236 182 Q 250 195 264 182" },
+                    "style": {
+                      "fill": "none",
+                      "stroke": "#7dd3fc",
+                      "strokeWidth": 4.5,
+                      "strokeLinecap": "round",
+                      "strokeLinejoin": "round"
+                    }
+                  },
+                  {
+                    "id": "mouth_open",
+                    "name": "Open",
+                    "type": "group",
+                    "visible": true,
+                    "pivot": { "x": 250, "y": 189 },
+                    "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                    "children": [
+                      {
+                        "id": "mouth_open_cavity",
+                        "name": "Open Mouth Cavity",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": { "x": 250, "y": 189 },
+                        "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                        "geometry": { "kind": "path", "d": "M 235 181 Q 250 183 265 181 Q 262 199 250 199 Q 238 199 235 181 Z" },
+                        "style": {
+                          "fill": "#0284c7",
+                          "stroke": "#7dd3fc",
+                          "strokeWidth": 3,
+                          "strokeLinecap": "round",
+                          "strokeLinejoin": "round"
+                        }
+                      },
+                      {
+                        "id": "mouth_open_highlight",
+                        "name": "Open Mouth Highlight",
+                        "type": "shape",
+                        "visible": true,
+                        "pivot": { "x": 250, "y": 193 },
+                        "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 0.7 },
+                        "geometry": { "kind": "ellipse", "cx": 250, "cy": 193, "rx": 8, "ry": 3.5 },
+                        "style": { "fill": "#bae6fd", "stroke": "none", "strokeWidth": 0 }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "mouth_o",
+                    "name": "O",
+                    "type": "shape",
+                    "visible": true,
+                    "pivot": { "x": 250, "y": 188 },
+                    "transform": { "x": 0, "y": 0, "rotation": 0, "scaleX": 1, "scaleY": 1, "opacity": 1 },
+                    "geometry": { "kind": "ellipse", "cx": 250, "cy": 188, "rx": 7.5, "ry": 9 },
+                    "style": {
+                      "fill": "#0284c7",
+                      "stroke": "#7dd3fc",
+                      "strokeWidth": 3.5
+                    }
+                  }
+                ]
               }
             ]
           },

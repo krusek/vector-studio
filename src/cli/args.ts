@@ -49,6 +49,7 @@ export type RawPatchOp =
   | { kind: "set-style"; nodeId: string; pairs: Record<string, string> }
   | { kind: "set-visible"; nodeId: string; value: boolean }
   | { kind: "rename"; nodeId: string; newName: string }
+  | { kind: "set-variant"; nodeId: string; variantId: string }
   | { kind: "remove-node"; nodeId: string }
   | { kind: "set-keyframe"; pairs: Record<string, string> }
   | { kind: "delete-keyframe"; pairs: Record<string, string> }
@@ -610,6 +611,28 @@ export function parsePatchArgs(argv: string[]): PatchArgs {
       const nodeId = requireArg(token, ++i, "<nodeId>");
       const newName = requireArg(token, ++i, "<newName>");
       ops.push({ kind: "rename", nodeId, newName });
+      continue;
+    }
+    if (token === "--set-variant") {
+      const rawPair = requireArg(token, ++i, "<nodeId>=<variantId>");
+      const eqIdx = rawPair.indexOf("=");
+      if (eqIdx <= 0 || eqIdx === rawPair.length - 1) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          `Invalid --set-variant argument "${rawPair}". Expected <nodeId>=<variantId>.`,
+          usage,
+        );
+      }
+      const nodeId = rawPair.slice(0, eqIdx).trim();
+      const variantId = rawPair.slice(eqIdx + 1).trim();
+      if (!nodeId || !variantId) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          `Invalid --set-variant argument "${rawPair}". Expected non-empty <nodeId>=<variantId>.`,
+          usage,
+        );
+      }
+      ops.push({ kind: "set-variant", nodeId, variantId });
       continue;
     }
     if (token === "--remove-node") {

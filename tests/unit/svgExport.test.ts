@@ -258,6 +258,100 @@ describe("standalone SVG export", () => {
     expect(withoutLabels).toContain('id="__vstudio_pivots__"');
     expect(withoutLabels).not.toContain("<text ");
   });
+
+  it("renders only the active swap-slot variant and omits inactive variant shapes and pivot crosshairs", () => {
+    const rig: RigDocument = {
+      schemaVersion: "1.0",
+      type: "rig",
+      name: "Slot SVG Test",
+      canvas: { width: 200, height: 200, background: "#000000" },
+      root: {
+        id: "root",
+        name: "Root",
+        type: "group",
+        visible: true,
+        pivot: { x: 100, y: 100 },
+        transform: { ...DEFAULT_TRANSFORM },
+        children: [
+          {
+            id: "eyes",
+            name: "Eyes",
+            type: "group",
+            slot: true,
+            activeVariant: "eyes_neutral",
+            visible: true,
+            pivot: { x: 100, y: 80 },
+            transform: { ...DEFAULT_TRANSFORM },
+            children: [
+              {
+                id: "eyes_neutral",
+                name: "Neutral",
+                type: "group",
+                visible: true,
+                pivot: { x: 100, y: 80 },
+                transform: { ...DEFAULT_TRANSFORM },
+                children: [
+                  {
+                    id: "neutral_dot",
+                    name: "Neutral Dot",
+                    type: "shape",
+                    visible: true,
+                    pivot: { x: 100, y: 80 },
+                    transform: { ...DEFAULT_TRANSFORM },
+                    geometry: { kind: "circle", cx: 100, cy: 80, r: 10 },
+                    style: { fill: "#38bdf8", stroke: "none", strokeWidth: 0 },
+                  },
+                ],
+              },
+              {
+                id: "eyes_happy",
+                name: "Happy",
+                type: "group",
+                visible: true,
+                pivot: { x: 100, y: 80 },
+                transform: { ...DEFAULT_TRANSFORM },
+                children: [
+                  {
+                    id: "happy_arc",
+                    name: "Happy Arc",
+                    type: "shape",
+                    visible: true,
+                    pivot: { x: 100, y: 80 },
+                    transform: { ...DEFAULT_TRANSFORM },
+                    geometry: { kind: "path", d: "M 90 82 Q 100 72 110 82" },
+                    style: { fill: "none", stroke: "#38bdf8", strokeWidth: 3 },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const neutralSvg = exportFrameToSvg(rig, { showPivots: true, pivotLabels: true });
+    expect(neutralSvg).toContain('id="neutral_dot"');
+    expect(neutralSvg).not.toContain('id="happy_arc"');
+    expect(neutralSvg).toContain('data-pivot-node="eyes"');
+    expect(neutralSvg).toContain('data-pivot-node="eyes_neutral"');
+    expect(neutralSvg).not.toContain('data-pivot-node="eyes_happy"');
+
+    const happySvg = exportFrameToSvg(rig, {
+      pose: {
+        schemaVersion: "1.0",
+        type: "pose",
+        name: "Happy",
+        rig: "../rig.vstudio.json",
+        nodes: { eyes: { variant: "eyes_happy" } },
+      },
+      showPivots: true,
+      pivotLabels: true,
+    });
+    expect(happySvg).toContain('id="happy_arc"');
+    expect(happySvg).not.toContain('id="neutral_dot"');
+    expect(happySvg).toContain('data-pivot-node="eyes_happy"');
+    expect(happySvg).not.toContain('data-pivot-node="eyes_neutral"');
+  });
 });
 
 describe("bundled starter-mascot (Pip the Bot)", () => {

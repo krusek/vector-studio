@@ -336,4 +336,47 @@ describe("vstudio render (integration)", () => {
     ]);
     expect(svgSheet.exitCode).toBe(2);
   });
+
+  it("renders active variant per timestamp and excludes inactive variant sub-groups from --show-pivots", async () => {
+    const dir = await makeTempDir();
+    const t0Svg = path.join(dir, "t0.svg");
+    const tHappySvg = path.join(dir, "tHappy.svg");
+
+    const r0 = await runBin([
+      "render",
+      "characters/starter-mascot/animations/wave.anim.json",
+      "--time",
+      "0",
+      "--show-pivots",
+      "--pivot-labels",
+      "--out",
+      t0Svg,
+      "--json",
+    ]);
+    expect(r0.exitCode).toBe(0);
+    const svg0 = await readFile(t0Svg, "utf8");
+    expect(svg0).toContain('id="left_eye"');
+    expect(svg0).not.toContain('id="left_eye_happy"');
+    expect(svg0).toContain('data-pivot-node="eyes_neutral"');
+    expect(svg0).not.toContain('data-pivot-node="eyes_happy"');
+
+    const rHappy = await runBin([
+      "render",
+      "characters/starter-mascot/animations/wave.anim.json",
+      "--time",
+      "0.5",
+      "--show-pivots",
+      "--pivot-labels",
+      "--out",
+      tHappySvg,
+      "--json",
+    ]);
+    expect(rHappy.exitCode).toBe(0);
+    const svgHappy = await readFile(tHappySvg, "utf8");
+    expect(svgHappy).toContain('id="left_eye_happy"');
+    expect(svgHappy).not.toContain('id="left_eye"');
+    expect(svgHappy).toContain('id="mouth_open_cavity"');
+    expect(svgHappy).toContain('data-pivot-node="eyes_happy"');
+    expect(svgHappy).not.toContain('data-pivot-node="eyes_neutral"');
+  });
 });

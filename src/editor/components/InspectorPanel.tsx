@@ -1,4 +1,4 @@
-import { Diamond, Eye, EyeOff, Lock } from "lucide-react";
+import { Diamond, Eye, EyeOff, Lock, RotateCcw } from "lucide-react";
 import { findNodeById } from "../../core/tree";
 import type {
   AnimationDocument,
@@ -27,6 +27,9 @@ export interface InspectorPanelProps {
   evaluation: EvaluationResult | null;
   onRenameNode: (nodeId: string, name: string) => void;
   onToggleVisibility: (nodeId: string) => void;
+  onToggleNodeSlot: (nodeId: string, enabled: boolean) => void;
+  onSetSlotVariant: (nodeId: string, variantId: string) => void;
+  onClearPoseVariant: (nodeId: string) => void;
   onUpdateTransform: (nodeId: string, patch: PartialTransform2D) => void;
   onMovePivot: (nodeId: string, pivot: Point2D) => void;
   onUpdateStyle: (nodeId: string, patch: Partial<Style>) => void;
@@ -35,6 +38,11 @@ export interface InspectorPanelProps {
     property: TransformProperty,
     time: number,
     value: number,
+  ) => void;
+  onUpsertVariantKeyframe: (
+    nodeId: string,
+    time: number,
+    variantId: string,
   ) => void;
 }
 
@@ -61,10 +69,14 @@ export function InspectorPanel({
   evaluation,
   onRenameNode,
   onToggleVisibility,
+  onToggleNodeSlot,
+  onSetSlotVariant,
+  onClearPoseVariant,
   onUpdateTransform,
   onMovePivot,
   onUpdateStyle,
   onUpsertKeyframe,
+  onUpsertVariantKeyframe,
 }: InspectorPanelProps) {
   const node =
     rig && selectedNodeId ? findNodeById(rig.root, selectedNodeId) : null;
@@ -111,6 +123,32 @@ export function InspectorPanel({
     if (!track) return false;
     return track.keyframes.some((kf) => Math.abs(kf.time - currentTime) < 0.015);
   };
+
+  const hasVariantTrack =
+    mode === "animation" &&
+    Boolean(activeAnimation) &&
+    Boolean(node) &&
+    activeAnimation!.tracks.some(
+      (tr) => tr.nodeId === node!.id && tr.property === "variant",
+    );
+
+  const isVariantKeyedNow =
+    mode === "animation" &&
+    Boolean(activeAnimation) &&
+    Boolean(node) &&
+    Boolean(
+      activeAnimation!.tracks
+        .find((tr) => tr.nodeId === node!.id && tr.property === "variant")
+        ?.keyframes.some((kf) => Math.abs(kf.time - currentTime) < 0.015),
+    );
+
+  const resolvedSlotVariant =
+    node?.type === "group" && node.slot === true
+      ? evaluated?.resolvedVariant ??
+        node.activeVariant ??
+        node.children[0]?.id ??
+        ""
+      : "";
 
   const renderNumberField = (
     label: string,
@@ -205,10 +243,125 @@ export function InspectorPanel({
             <div className="inspector-meta">
               <span className="meta-pill">id: {node.id}</span>
               <span className="meta-pill">
-                {node.type === "group" ? "group" : node.geometry.kind}
+                {node.type === "group"
+                  ? node.slot
+                    ? "swap slot"
+                    : "group"
+                  : node.geometry.kind}
               </span>
             </div>
           </section>
+
+          {/* Swap Slot Section (Groups only) */}
+          {node.type === "group" && (isRigMode || node.slot === true) && (
+            <section className="inspector-section">
+              <div className="section-title">
+                <span>Swap Slot</span>
+                {node.slot === true && mode === "rig" && (
+                  <span className="section-hint section-hint--rig">
+                    Edits Rig
+                  </span>
+                )}
+                {node.slot === true && mode === "pose" && (
+                  <span className="section-hint section-hint--pose">
+                    Edits Pose
+                  </span>
+                )}
+                {node.slot === true && mode === "animation" && (
+                  <span className="section-hint section-hint--anim">
+                    Keys @ {currentTime.toFixed(2)}s
+                  </span>
+                )}
+              </div>
+
+              {isRigMode && (
+                <label className="inspector-checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(node.slot)}
+                    onChange={(e) =>
+                      onToggleNodeSlot(node.id, e.target.checked)
+                    }
+                  />
+                  <span>Swap Slot (mutually exclusive children)</span>
+                </label>
+              )}
+
+              {node.slot === true && (
+                <div
+                  className={`inspector-field ${
+                    (mode === "pose" && poseOverrides?.variant !== undefined) ||
+                    hasVariantTrack
+                      ? "is-overridden-variant"
+                      : ""
+                  }`}
+                >
+                  <div className="inspector-field__header">
+                    <label
+                      className="inspector-field__label"
+                      htmlFor="slot-active-variant"
+                    >
+                      Active Variant
+                    </label>
+                    {mode === "pose" && poseOverrides?.variant !== undefined && (
+                      <button
+                        type="button"
+                        className="slot-reset-btn"
+                        onClick={() => onClearPoseVariant(node.id)}
+                        title="Reset pose override back to rig default"
+                      >
+                        <RotateCcw size={10} />
+                        <span>Reset</span>
+                      </button>
+                    )}
+                    {mode === "animation" &&
+                      activeAnimation &&
+                      resolvedSlotVariant && (
+                        <button
+                          type="button"
+                          className={`slot-key-btn ${isVariantKeyedNow ? "is-keyed" : ""}`}
+                          onClick={() =>
+                            onUpsertVariantKeyframe(
+                              node.id,
+                              currentTime,
+                              resolvedSlotVariant,
+                            )
+                          }
+                          title={`Key variant "${resolvedSlotVariant}" at ${currentTime.toFixed(2)}s`}
+                        >
+                          <Diamond size={10} />
+                          <span>Key Variant</span>
+                        </button>
+                      )}
+                  </div>
+
+                  {node.children.length === 0 ? (
+                    <div className="slot-empty-note">
+                      Empty slot — add or reparent children in Rig mode.
+                    </div>
+                  ) : (
+                    <select
+                      id="slot-active-variant"
+                      className="studio-select studio-select--variant"
+                      value={resolvedSlotVariant}
+                      disabled={!canEditTransform}
+                      onChange={(e) => {
+                        if (e.target.value) {
+                          onSetSlotVariant(node.id, e.target.value);
+                        }
+                      }}
+                    >
+                      {node.children.map((child) => (
+                        <option key={child.id} value={child.id}>
+                          {child.name} ({child.id})
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
 
           {/* Transform Section */}
           <section className="inspector-section">

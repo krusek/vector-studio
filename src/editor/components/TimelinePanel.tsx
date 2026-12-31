@@ -13,15 +13,19 @@ import {
   Square,
   Trash2,
 } from "lucide-react";
+import { findNodeById } from "../../core/tree";
 import {
   EASING_TYPES,
   type AnimationDocument,
+  type AnimationProperty,
   type EasingType,
+  type RigDocument,
   type TransformProperty,
 } from "../../core/types";
 import type { SelectedKeyframe } from "../state/useStudioStore";
 
 export interface TimelinePanelProps {
+  rig: RigDocument | null;
   animation: AnimationDocument | null;
   currentTime: number;
   isPlaying: boolean;
@@ -40,7 +44,7 @@ export interface TimelinePanelProps {
   onPushUndoSnapshot: () => void;
   onMoveKeyframeTime: (
     nodeId: string,
-    property: TransformProperty,
+    property: AnimationProperty,
     oldTime: number,
     newTime: number,
     options?: { recordUndo?: boolean },
@@ -57,9 +61,14 @@ export interface TimelinePanelProps {
     time: number,
     value: number,
   ) => void;
+  onSetVariantKeyframeValue: (
+    nodeId: string,
+    time: number,
+    variantId: string,
+  ) => void;
   onDeleteKeyframe: (
     nodeId: string,
-    property: TransformProperty,
+    property: AnimationProperty,
     time: number,
   ) => void;
 }
@@ -67,6 +76,7 @@ export interface TimelinePanelProps {
 const TIME_EPSILON = 0.001;
 
 export function TimelinePanel({
+  rig,
   animation,
   currentTime,
   isPlaying,
@@ -86,13 +96,14 @@ export function TimelinePanel({
   onMoveKeyframeTime,
   onSetKeyframeEasing,
   onSetKeyframeValue,
+  onSetVariantKeyframeValue,
   onDeleteKeyframe,
 }: TimelinePanelProps) {
   const lanesRef = useRef<HTMLDivElement | null>(null);
 
   const dragKfRef = useRef<{
     nodeId: string;
-    property: TransformProperty;
+    property: AnimationProperty;
     currentKfTime: number;
   } | null>(null);
 
@@ -143,11 +154,18 @@ export function TimelinePanel({
         tr.property === selectedKeyframe.property,
     );
     if (!track) return null;
+    if (track.property === "variant") {
+      const kf = track.keyframes.find(
+        (k) => Math.abs(k.time - selectedKeyframe.time) <= TIME_EPSILON,
+      );
+      if (!kf) return null;
+      return { kind: "variant" as const, track, kf };
+    }
     const kf = track.keyframes.find(
       (k) => Math.abs(k.time - selectedKeyframe.time) <= TIME_EPSILON,
     );
     if (!kf) return null;
-    return { track, kf };
+    return { kind: "numeric" as const, track, kf };
   }, [animation, selectedKeyframe]);
 
   const ticks = useMemo(() => {
@@ -315,10 +333,11 @@ export function TimelinePanel({
           ) : (
             animation.tracks.map((track) => {
               const isNodeSelected = track.nodeId === selectedNodeId;
+              const isVariantTrack = track.property === "variant";
               return (
                 <div
                   key={`${track.nodeId}:${track.property}`}
-                  className={`timeline-track-row ${isNodeSelected ? "is-selected-node" : ""}`}
+                  className={`timeline-track-row ${isNodeSelected ? "is-selected-node" : ""} ${isVariantTrack ? "is-variant-track" : ""}`}
                 >
                   <button
                     type="button"
@@ -327,7 +346,11 @@ export function TimelinePanel({
                     title={`Select ${track.nodeId}`}
                   >
                     <span className="track-node-id">{track.nodeId}</span>
-                    <span className="track-prop-badge">{track.property}</span>
+                    <span
+                      className={`track-prop-badge ${isVariantTrack ? "track-prop-badge--variant" : ""}`}
+                    >
+                      {track.property}
+                    </span>
                   </button>
 
                   <div
@@ -355,20 +378,20 @@ export function TimelinePanel({
                         <button
                           key={`${kf.time}-${idx}`}
                           type="button"
-                          className={`kf-diamond ${isKfSelected ? "is-selected" : ""}`}
+                          className={`kf-diamond ${isVariantTrack ? "kf-diamond--variant" : ""} ${isKfSelected ? "is-selected" : ""}`}
                           style={{ left: `${pct}%` }}
-                          title={`${track.nodeId}.${track.property} = ${kf.value} @ ${kf.time.toFixed(2)}s (${kf.easing ?? "linear"})`}
+                          title={`${track.nodeId}.${track.property} = ${kf.value} @ ${kf.time.toFixed(2)}s (${isVariantTrack ? "step" : (kf.easing ?? "linear")})`}
                           aria-label={`Keyframe at ${kf.time.toFixed(2)}s`}
                           onPointerDown={(e) => {
                             e.stopPropagation();
                             onSetIsPlaying(false);
                             onSelectNode(track.nodeId);
+                            onSetCurrentTime(kf.time);
                             onSelectKeyframe({
                               nodeId: track.nodeId,
                               property: track.property,
                               time: kf.time,
                             });
-                            onSetCurrentTime(kf.time);
                             onPushUndoSnapshot();
                             e.currentTarget.setPointerCapture(e.pointerId);
                             dragKfRef.current = {
@@ -420,7 +443,14 @@ export function TimelinePanel({
       {activeKfData && (
         <div className="timeline-kf-bar">
           <div className="timeline-kf-bar__info">
-            <Diamond size={11} className="kf-accent" />
+            <Diamond
+              size={11}
+              className={
+                activeKfData.kind === "variant"
+                  ? "kf-accent kf-accent--variant"
+                  : "kf-accent"
+              }
+            />
             <span>
               <strong>{activeKfData.track.nodeId}</strong> ·{" "}
               <code>{activeKfData.track.property}</code> @{" "}
@@ -429,59 +459,136 @@ export function TimelinePanel({
           </div>
 
           <div className="timeline-kf-bar__controls">
-            <label className="timeline-compact-field">
-              <span>Value</span>
-              <input
-                type="number"
-                className="studio-input studio-input--xs"
-                step={activeKfData.track.property === "opacity" ? 0.05 : 1}
-                value={activeKfData.kf.value}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  if (Number.isFinite(v)) {
-                    onSetKeyframeValue(
-                      activeKfData.track.nodeId,
-                      activeKfData.track.property,
-                      activeKfData.kf.time,
-                      v,
-                    );
-                  }
-                }}
-              />
-            </label>
+            {activeKfData.kind === "variant" ? (
+              (() => {
+                const slotNode = rig
+                  ? findNodeById(rig.root, activeKfData.track.nodeId)
+                  : null;
+                const slotChildren =
+                  slotNode && slotNode.type === "group" ? slotNode.children : [];
+                const hasCurrentOption = slotChildren.some(
+                  (c) => c.id === activeKfData.kf.value,
+                );
+                return (
+                  <>
+                    <label className="timeline-compact-field">
+                      <span>Variant</span>
+                      <select
+                        className="studio-select studio-select--xs studio-select--variant"
+                        value={activeKfData.kf.value}
+                        onChange={(e) => {
+                          if (e.target.value) {
+                            onSetVariantKeyframeValue(
+                              activeKfData.track.nodeId,
+                              activeKfData.kf.time,
+                              e.target.value,
+                            );
+                          }
+                        }}
+                      >
+                        {!hasCurrentOption && (
+                          <option value={activeKfData.kf.value}>
+                            {activeKfData.kf.value} (missing)
+                          </option>
+                        )}
+                        {slotChildren.map((child) => (
+                          <option key={child.id} value={child.id}>
+                            {child.name} ({child.id})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
 
-            <label className="timeline-compact-field">
-              <span>Easing</span>
-              <select
-                className="studio-select studio-select--xs"
-                value={activeKfData.kf.easing ?? "linear"}
-                onChange={(e) =>
-                  onSetKeyframeEasing(
-                    activeKfData.track.nodeId,
-                    activeKfData.track.property,
-                    activeKfData.kf.time,
-                    e.target.value as EasingType,
-                  )
-                }
-              >
-                {EASING_TYPES.map((easing) => (
-                  <option key={easing} value={easing}>
-                    {easing}
-                  </option>
-                ))}
-              </select>
-            </label>
+                    <label className="timeline-compact-field">
+                      <span>Time</span>
+                      <input
+                        type="number"
+                        className="studio-input studio-input--xs"
+                        min={0}
+                        max={duration}
+                        step={0.05}
+                        value={Number(activeKfData.kf.time.toFixed(3))}
+                        onChange={(e) => {
+                          const t = Number(e.target.value);
+                          if (Number.isFinite(t)) {
+                            onMoveKeyframeTime(
+                              activeKfData.track.nodeId,
+                              "variant",
+                              activeKfData.kf.time,
+                              t,
+                            );
+                            onSetCurrentTime(t);
+                          }
+                        }}
+                      />
+                    </label>
+
+                    <span
+                      className="kf-step-badge"
+                      title="Variant tracks always switch discretely (step/hold)"
+                    >
+                      Step (hold)
+                    </span>
+                  </>
+                );
+              })()
+            ) : (
+              <>
+                <label className="timeline-compact-field">
+                  <span>Value</span>
+                  <input
+                    type="number"
+                    className="studio-input studio-input--xs"
+                    step={activeKfData.track.property === "opacity" ? 0.05 : 1}
+                    value={activeKfData.kf.value}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (Number.isFinite(v)) {
+                        onSetKeyframeValue(
+                          activeKfData.track.nodeId,
+                          activeKfData.track.property,
+                          activeKfData.kf.time,
+                          v,
+                        );
+                      }
+                    }}
+                  />
+                </label>
+
+                <label className="timeline-compact-field">
+                  <span>Easing</span>
+                  <select
+                    className="studio-select studio-select--xs"
+                    value={activeKfData.kf.easing ?? "linear"}
+                    onChange={(e) => {
+                      onSetKeyframeEasing(
+                        activeKfData.track.nodeId,
+                        activeKfData.track.property,
+                        activeKfData.kf.time,
+                        e.target.value as EasingType,
+                      );
+                    }}
+                  >
+                    {EASING_TYPES.map((easing) => (
+                      <option key={easing} value={easing}>
+                        {easing}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </>
+            )}
 
             <button
               type="button"
               className="btn btn--xs btn--danger"
-              onClick={() =>
+              onClick={() => {
                 onDeleteKeyframe(
                   activeKfData.track.nodeId,
                   activeKfData.track.property,
                   activeKfData.kf.time,
-                )
-              }
+                );
+              }}
               title="Delete selected keyframe"
             >
               <Trash2 size={12} />

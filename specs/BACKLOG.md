@@ -8,14 +8,12 @@ Queued feature specs for future iterations. Pull any item into `/speckit-specify
   Lean v1: modular `rig.vstudio.json` + `*.pose.json` + `*.anim.json` schemas, hierarchical groups with joint pivots, local web editor with disk sync, direct canvas manipulation, keyframe timeline, starter mascot folder, and SVG export.
 - **`002-agent-cli-render`** *(Completed — see [spec.md](./002-agent-cli-render/spec.md))*
   Agent CLI (`vstudio`) with `validate`, `inspect`, `render` (headless PNG/SVG frames, labeled contact sheets, world-space pivot overlays), and atomic semantic `patch` operations.
+- **`003-character-swap-slots`** *(Completed — see [spec.md](./003-character-swap-slots/spec.md))*
+  Drawing substitutions on any `GroupNode` (`slot: true`, `activeVariant`), Pose `variant` overrides, discrete step/hold `"property": "variant"` animation tracks, full `vstudio` CLI support (`validate`/`inspect`/`patch --set-variant`/`render`), mode-aware web editor controls, and expressive `eyes` + `mouth` slots on Pip the Bot and MonkeySee.
 
 ---
 
 ## Queued Specs (Prioritized)
-
-### 003 — Character Swap Slots (Drawing Substitutions)
-- Named variant slots inside a group (e.g., `eyes`: `neutral | happy | blink | surprised`; `mouth`: `A | E | O | M | smile | frown`; `hand`: `open | fist | point`; turnaround views).
-- Keyframeable active variant on the timeline so characters can blink, lip-sync, and emote without duplicating geometry.
 
 ### 004 — Dynamic Draw Order (Z-Nudging) & Clipping/Masking
 - **Z-Nudging**: Keyframeable `zIndex` on nodes/groups so limbs or props can pass in front of or behind the torso mid-animation without reparenting the rig.

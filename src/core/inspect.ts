@@ -1,13 +1,13 @@
 import { findNodeById, findParentOf } from "./tree";
 import type {
   AnimationDocument,
+  AnimationProperty,
   PartialTransform2D,
   PoseDocument,
   RigDocument,
   RigNode,
   ShapeGeometry,
   Transform2D,
-  TransformProperty,
 } from "./types";
 
 export interface CompactTransform {
@@ -26,6 +26,12 @@ export interface NodeTreeSummary {
   visible: boolean;
   pivot: { x: number; y: number };
   transform?: CompactTransform;
+  /** Present when type === "group" && node.slot === true */
+  slot?: true;
+  /** Resolved active variant ID (node.activeVariant ?? children[0]?.id) when slot === true */
+  activeVariant?: string;
+  /** Direct child IDs in order when slot === true */
+  variants?: string[];
   shapeKind?: ShapeGeometry["kind"];
   geometry?: GeometrySummary;
   childCount?: number;
@@ -67,6 +73,9 @@ export interface NodeInspectionDetail {
     scaleY: number;
     opacity: number;
   };
+  slot?: true;
+  activeVariant?: string;
+  variants?: string[];
   style?: {
     fill: string;
     stroke: string;
@@ -88,6 +97,7 @@ export interface PoseInspectionSummary {
   nodes: Array<{
     nodeId: string;
     overrides: CompactTransform;
+    variant?: string;
   }>;
 }
 
@@ -105,10 +115,11 @@ export interface AnimationInspectionSummary {
   trackedNodes: string[];
   tracks: Array<{
     nodeId: string;
-    property: TransformProperty;
+    property: AnimationProperty;
     keyframeCount: number;
     timeRange: [number, number] | null;
     valueRange: [number, number] | null;
+    variants?: string[];
   }>;
 }
 
@@ -228,6 +239,16 @@ export function inspectRig(
     if (node.type === "group") {
       groups += 1;
       const children = node.children.map(visit);
+      const slotFields =
+        node.slot === true
+          ? {
+              slot: true as const,
+              ...(node.activeVariant !== undefined || node.children[0]
+                ? { activeVariant: node.activeVariant ?? node.children[0].id }
+                : {}),
+              variants: node.children.map((c) => c.id),
+            }
+          : {};
       return {
         id: node.id,
         name: node.name,
@@ -235,6 +256,7 @@ export function inspectRig(
         visible: node.visible,
         pivot: { x: node.pivot.x, y: node.pivot.y },
         ...(compact ? { transform: compact } : {}),
+        ...slotFields,
         childCount: children.length,
         children,
       };
@@ -304,6 +326,15 @@ export function inspectNode(
     },
   };
 
+  if (node.type === "group" && node.slot === true) {
+    base.slot = true;
+    const resolved = node.activeVariant ?? node.children[0]?.id;
+    if (resolved !== undefined) {
+      base.activeVariant = resolved;
+    }
+    base.variants = node.children.map((c) => c.id);
+  }
+
   if (node.type === "shape") {
     base.style = {
       fill: node.style.fill,
@@ -333,6 +364,7 @@ export function inspectPose(
   const nodes = Object.entries(pose.nodes).map(([nodeId, overrides]) => ({
     nodeId,
     overrides: compactPartialTransform(overrides),
+    ...(overrides.variant !== undefined ? { variant: overrides.variant } : {}),
   }));
 
   return {
@@ -359,6 +391,30 @@ export function inspectAnimation(
     if (!trackedSet.has(track.nodeId)) {
       trackedSet.add(track.nodeId);
       trackedNodes.push(track.nodeId);
+    }
+
+    if (track.property === "variant") {
+      let timeRange: [number, number] | null = null;
+      const variants: string[] = [];
+      const seenVariants = new Set<string>();
+      if (track.keyframes.length > 0) {
+        const sorted = [...track.keyframes].sort((a, b) => a.time - b.time);
+        timeRange = [sorted[0].time, sorted[sorted.length - 1].time];
+        for (const kf of sorted) {
+          if (!seenVariants.has(kf.value)) {
+            seenVariants.add(kf.value);
+            variants.push(kf.value);
+          }
+        }
+      }
+      return {
+        nodeId: track.nodeId,
+        property: track.property,
+        keyframeCount: track.keyframes.length,
+        timeRange,
+        valueRange: null,
+        variants,
+      };
     }
 
     let timeRange: [number, number] | null = null;

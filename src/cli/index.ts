@@ -37,18 +37,18 @@ const SUBCOMMAND_HELP: Record<SubcommandName, string> = {
   validate: `Usage: vstudio validate <target> [--strict] [--json]
 
 Validate a single file, character folder, or workspace directory against
-Vector Studio v1.0 schemas, duplicate node IDs, relative rig paths, and
-orphaned nodeId references.
+Vector Studio v1.0 schemas, duplicate node IDs, swap-slot invariants,
+relative rig paths, and orphaned nodeId/variant references.
 
 Options:
-  --strict             Promote warnings (e.g. orphaned nodeIds) to errors (exit 1)
+  --strict             Promote warnings (orphaned nodeIds, empty slots, invalid slot targets, orphaned variants) to errors (exit 1)
   --json               Emit ValidateJsonOutput on stdout
   -h, --help           Show this help message
 `,
   inspect: `Usage: vstudio inspect <target> [--node <id>] [--full-geometry] [--json]
 
-Print a compact, token-efficient summary of a character folder, rig, pose,
-or animation without dumping raw SVG path data by default.
+Print a compact, token-efficient summary of a character folder, rig (with swap
+slots and variants), pose, or animation without dumping raw SVG path data.
 
 Options:
   --node <id>          Inspect a single rig node in detail (rig/character targets only)
@@ -90,19 +90,22 @@ Rig operations:
   --set-style <nodeId> <k=v,...>       Update shape fill, stroke, strokeWidth, strokeLinecap, strokeLinejoin
   --set-visible <nodeId> <true|false>  Update node visibility
   --rename <nodeId> <newName>          Update node name
+  --set-variant <nodeId>=<variantId>   Update activeVariant on a swap-slot group
 
 Pose operations:
   --set-transform <nodeId> <k=v,...>   Upsert sparse transform override
+  --set-variant <nodeId>=<variantId>   Upsert swap-slot variant override
   --remove-node <nodeId>               Remove node override entry
 
 Animation operations:
   --set-keyframe node=<id>,prop=<p>,time=<t>,value=<v>[,easing=<e>]
+                                       prop: x, y, rotation, scaleX, scaleY, opacity, or variant (step/hold)
   --delete-keyframe node=<id>,prop=<p>,time=<t>
   --set-meta <k=v,...>                 Update duration, fps, loop
 
 Options:
   --dry-run            Validate and report changes without writing to disk
-  --strict             Treat orphaned nodeId warnings as errors (exit 1)
+  --strict             Treat orphaned nodeId/variant/slot warnings as errors (exit 1)
   --json               Emit PatchJsonOutput on stdout
   -h, --help           Show this help message
 `,

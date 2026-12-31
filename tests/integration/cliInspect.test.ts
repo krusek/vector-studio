@@ -161,4 +161,52 @@ describe("vstudio inspect (integration)", () => {
     expect(emptyRes.exitCode).toBe(2);
     expect(emptyRes.stdout).toBe("");
   });
+
+  it("annotates swap slots in human and JSON inspect output including --node", async () => {
+    const humanMascot = await runBin(["inspect", "characters/starter-mascot"]);
+    expect(humanMascot.exitCode).toBe(0);
+    expect(humanMascot.stdout).toContain(
+      "[slot: active=eyes_neutral | variants: eyes_neutral, eyes_happy, eyes_blink, eyes_wide]",
+    );
+    expect(humanMascot.stdout).toContain(
+      "[slot: active=mouth_smile | variants: mouth_smile, mouth_open, mouth_o]",
+    );
+
+    const nodeEyes = await runBin([
+      "inspect",
+      "characters/starter-mascot",
+      "--node",
+      "eyes",
+    ]);
+    expect(nodeEyes.exitCode).toBe(0);
+    expect(nodeEyes.stdout).toContain(
+      "Slot: true (active: eyes_neutral | variants: eyes_neutral, eyes_happy, eyes_blink, eyes_wide)",
+    );
+
+    const nodeEyesJson = await runBin([
+      "inspect",
+      "characters/starter-mascot",
+      "--node",
+      "eyes",
+      "--json",
+    ]);
+    expect(nodeEyesJson.exitCode).toBe(0);
+    const parsedNode = JSON.parse(nodeEyesJson.stdout) as InspectNodeJsonOutput;
+    expect(parsedNode.node.slot).toBe(true);
+    expect(parsedNode.node.activeVariant).toBe("eyes_neutral");
+    expect(parsedNode.node.variants).toEqual([
+      "eyes_neutral",
+      "eyes_happy",
+      "eyes_blink",
+      "eyes_wide",
+    ]);
+
+    const waveAnim = await runBin([
+      "inspect",
+      "characters/starter-mascot/animations/wave.anim.json",
+    ]);
+    expect(waveAnim.exitCode).toBe(0);
+    expect(waveAnim.stdout).toContain("eyes.variant:");
+    expect(waveAnim.stdout).toContain("variants=[eyes_neutral, eyes_happy, eyes_blink]");
+  });
 });

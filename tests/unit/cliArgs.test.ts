@@ -280,4 +280,23 @@ describe("CLI argument parsing", () => {
     expect(helpCode).toBe(EXIT_OK);
     expect(helpOut).toContain("vstudio");
   });
+
+  it("parses repeatable --set-variant <nodeId>=<variantId> and rejects malformed pairs", () => {
+    const parsed = parsePatchArgs([
+      "rig.vstudio.json",
+      "--set-variant",
+      "eyes=eyes_happy",
+      "--set-variant",
+      "mouth=mouth_open",
+    ]);
+    expect(parsed.ops).toEqual([
+      { kind: "set-variant", nodeId: "eyes", variantId: "eyes_happy" },
+      { kind: "set-variant", nodeId: "mouth", variantId: "mouth_open" },
+    ]);
+
+    expectUsageError(() => parsePatchArgs(["rig.vstudio.json", "--set-variant"]));
+    expectUsageError(() => parsePatchArgs(["rig.vstudio.json", "--set-variant", "eyes"]));
+    expectUsageError(() => parsePatchArgs(["rig.vstudio.json", "--set-variant", "=eyes_happy"]));
+    expectUsageError(() => parsePatchArgs(["rig.vstudio.json", "--set-variant", "eyes="]));
+  });
 });

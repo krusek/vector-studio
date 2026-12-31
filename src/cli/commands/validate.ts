@@ -1,11 +1,12 @@
 import { readFile } from "node:fs/promises";
 import {
+  formatJsonPath,
   parseAnimationJson,
   parsePoseJson,
   parseRigJson,
 } from "../../core/schema";
 import { collectNodeIds } from "../../core/tree";
-import type { RigDocument } from "../../core/types";
+import type { RigDocument, RigNode } from "../../core/types";
 import type { ValidateArgs } from "../args";
 import {
   discoverTargets,
@@ -27,7 +28,43 @@ interface CachedRigResult {
   status: "ok" | "not_found" | "invalid";
   rig?: RigDocument;
   nodeIds?: Set<string>;
+  nodeMap?: Map<string, RigNode>;
   errorMessage?: string;
+}
+
+function indexRigNodes(root: RigNode): Map<string, RigNode> {
+  const map = new Map<string, RigNode>();
+  const walk = (node: RigNode) => {
+    map.set(node.id, node);
+    if (node.type === "group") {
+      for (const child of node.children) {
+        walk(child);
+      }
+    }
+  };
+  walk(root);
+  return map;
+}
+
+function collectEmptySlotWarnings(root: RigNode): ValidationDiagnostic[] {
+  const out: ValidationDiagnostic[] = [];
+  const walk = (node: RigNode, pathSegments: (string | number)[]) => {
+    if (node.type === "group") {
+      if (node.slot === true && node.children.length === 0) {
+        out.push({
+          severity: "warning",
+          code: "EMPTY_SLOT",
+          path: formatJsonPath(pathSegments),
+          message: `Swap slot "${node.id}" has no child variants`,
+        });
+      }
+      node.children.forEach((child, idx) => {
+        walk(child, [...pathSegments, "children", idx]);
+      });
+    }
+  };
+  walk(root, ["root"]);
+  return out;
 }
 
 function classifySchemaIssue(
@@ -98,6 +135,7 @@ async function loadRigCached(
     status: "ok",
     rig: parsed.data,
     nodeIds: collectNodeIds(parsed.data.root),
+    nodeMap: indexRigNodes(parsed.data.root),
   };
   cache.set(rigAbsPath, res);
   return res;
@@ -143,10 +181,12 @@ async function validateSingleFile(
         errorMessage: parsed.errors[0]?.message ?? "Rig schema error",
       });
     } else {
+      diagnostics.push(...collectEmptySlotWarnings(parsed.data.root));
       rigCache.set(file.absPath, {
         status: "ok",
         rig: parsed.data,
         nodeIds: collectNodeIds(parsed.data.root),
+        nodeMap: indexRigNodes(parsed.data.root),
       });
     }
   } else if (file.kind === "pose") {
@@ -175,15 +215,36 @@ async function validateSingleFile(
           path: "rig",
           message: rigResult.errorMessage ?? `Referenced rig "${rigDisplay}" is invalid`,
         });
-      } else if (rigResult.nodeIds) {
-        for (const nodeId of Object.keys(pose.nodes)) {
-          if (!rigResult.nodeIds.has(nodeId)) {
+      } else if (rigResult.nodeMap) {
+        for (const [nodeId, override] of Object.entries(pose.nodes)) {
+          const target = rigResult.nodeMap.get(nodeId);
+          if (!target) {
             diagnostics.push({
               severity: "warning",
               code: "ORPHANED_NODE",
               path: `nodes.${nodeId}`,
               message: `Pose references unknown nodeId "${nodeId}" not present in rig "${rigDisplay}"`,
             });
+            continue;
+          }
+          if (override.variant !== undefined) {
+            if (target.type !== "group" || target.slot !== true) {
+              diagnostics.push({
+                severity: "warning",
+                code: "INVALID_SLOT_TARGET",
+                path: `nodes.${nodeId}.variant`,
+                message: `Pose sets variant "${override.variant}" on non-slot node "${nodeId}" in rig "${rigDisplay}"`,
+              });
+            } else if (
+              !target.children.some((c) => c.id === override.variant)
+            ) {
+              diagnostics.push({
+                severity: "warning",
+                code: "ORPHANED_VARIANT",
+                path: `nodes.${nodeId}.variant`,
+                message: `Pose references unknown variant "${override.variant}" on swap slot "${nodeId}" in rig "${rigDisplay}"`,
+              });
+            }
           }
         }
       }
@@ -214,15 +275,39 @@ async function validateSingleFile(
           path: "rig",
           message: rigResult.errorMessage ?? `Referenced rig "${rigDisplay}" is invalid`,
         });
-      } else if (rigResult.nodeIds) {
+      } else if (rigResult.nodeMap) {
         anim.tracks.forEach((track, trackIdx) => {
-          if (!rigResult.nodeIds!.has(track.nodeId)) {
+          const target = rigResult.nodeMap!.get(track.nodeId);
+          if (!target) {
             diagnostics.push({
               severity: "warning",
               code: "ORPHANED_NODE",
               path: `tracks[${trackIdx}].nodeId`,
               message: `Track references unknown nodeId "${track.nodeId}" not present in rig "${rigDisplay}"`,
             });
+            return;
+          }
+          if (track.property === "variant") {
+            if (target.type !== "group" || target.slot !== true) {
+              diagnostics.push({
+                severity: "warning",
+                code: "INVALID_SLOT_TARGET",
+                path: `tracks[${trackIdx}]`,
+                message: `Variant track targets non-slot node "${track.nodeId}" in rig "${rigDisplay}"`,
+              });
+            } else {
+              const directChildIds = new Set(target.children.map((c) => c.id));
+              track.keyframes.forEach((kf, kfIdx) => {
+                if (!directChildIds.has(kf.value)) {
+                  diagnostics.push({
+                    severity: "warning",
+                    code: "ORPHANED_VARIANT",
+                    path: `tracks[${trackIdx}].keyframes[${kfIdx}].value`,
+                    message: `Variant keyframe references unknown variant "${kf.value}" on swap slot "${track.nodeId}" in rig "${rigDisplay}"`,
+                  });
+                }
+              });
+            }
           }
         });
       }

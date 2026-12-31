@@ -1,7 +1,8 @@
 import type {
   AnimationDocument,
-  PartialTransform2D,
+  AnimationTrack,
   PoseDocument,
+  PoseNodeOverride,
   RigDocument,
 } from "./types";
 
@@ -17,12 +18,12 @@ export function serializeDocument(
 
 /**
  * Removes empty node override objects from a PoseDocument without mutating the input.
- * Preserves any unknown passthrough metadata fields on the PoseDocument.
+ * Retains variant-only overrides and preserves any unknown passthrough metadata fields.
  */
 export function prunePoseDocument(pose: PoseDocument): PoseDocument {
-  const cleanedNodes: Record<string, PartialTransform2D> = {};
+  const cleanedNodes: Record<string, PoseNodeOverride> = {};
   for (const [nodeId, override] of Object.entries(pose.nodes)) {
-    const cleanedOverride: PartialTransform2D = {};
+    const cleanedOverride: PoseNodeOverride = {};
     let hasKey = false;
     for (const [k, v] of Object.entries(override)) {
       if (v !== undefined) {
@@ -41,18 +42,32 @@ export function prunePoseDocument(pose: PoseDocument): PoseDocument {
 }
 
 /**
- * Removes tracks with zero keyframes and sorts keyframes by ascending time.
- * Preserves any unknown passthrough metadata fields on the AnimationDocument.
+ * Removes tracks with zero keyframes, sorts keyframes by ascending time,
+ * and omits `easing` from saved variant keyframes while preserving passthrough metadata.
  */
 export function pruneAnimationDocument(
   anim: AnimationDocument,
 ): AnimationDocument {
-  const cleanedTracks = anim.tracks
+  const cleanedTracks: AnimationTrack[] = anim.tracks
     .filter((track) => track.keyframes.length > 0)
-    .map((track) => ({
-      ...track,
-      keyframes: [...track.keyframes].sort((a, b) => a.time - b.time),
-    }));
+    .map((track): AnimationTrack => {
+      if (track.property === "variant") {
+        const sortedVariantKeyframes = [...track.keyframes]
+          .sort((a, b) => a.time - b.time)
+          .map((kf) => {
+            const { easing: _easing, ...rest } = kf;
+            return rest;
+          });
+        return {
+          ...track,
+          keyframes: sortedVariantKeyframes,
+        };
+      }
+      return {
+        ...track,
+        keyframes: [...track.keyframes].sort((a, b) => a.time - b.time),
+      };
+    });
 
   return {
     ...anim,

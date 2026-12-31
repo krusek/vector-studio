@@ -279,4 +279,130 @@ describe("src/core/patch", () => {
     ]);
     expect(badDelete.ok).toBe(false);
   });
+
+  it("applies set-variant on rigs/poses and variant keyframes on animations (rejecting non-step easing)", () => {
+    const rig = makeRig();
+    rig.root.children.push({
+      id: "eyes",
+      name: "Eyes",
+      type: "group",
+      slot: true,
+      activeVariant: "eyes_a",
+      visible: true,
+      pivot: { x: 0, y: 0 },
+      transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+      children: [
+        {
+          id: "eyes_a",
+          name: "A",
+          type: "shape",
+          visible: true,
+          pivot: { x: 0, y: 0 },
+          transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+          geometry: { kind: "circle", cx: 0, cy: 0, r: 5 },
+          style: { fill: "#fff", stroke: "none", strokeWidth: 0 },
+        },
+        {
+          id: "eyes_b",
+          name: "B",
+          type: "shape",
+          visible: true,
+          pivot: { x: 0, y: 0 },
+          transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+          geometry: { kind: "circle", cx: 0, cy: 0, r: 8 },
+          style: { fill: "#fff", stroke: "none", strokeWidth: 0 },
+        },
+      ],
+    });
+
+    // Rig set-variant valid & invalid
+    const rigOk = applyRigPatches(rig, [
+      { kind: "set-variant", nodeId: "eyes", variantId: "eyes_b" },
+    ]);
+    expect(rigOk.ok).toBe(true);
+    if (rigOk.ok) {
+      const eyes = findNodeById(rigOk.document.root, "eyes");
+      expect(eyes?.type === "group" && eyes.activeVariant).toBe("eyes_b");
+    }
+
+    expect(
+      applyRigPatches(rig, [{ kind: "set-variant", nodeId: "right_arm", variantId: "arm_shape" }]).ok,
+    ).toBe(false);
+    expect(
+      applyRigPatches(rig, [{ kind: "set-variant", nodeId: "eyes", variantId: "missing" }]).ok,
+    ).toBe(false);
+
+    // Pose set-variant
+    const pose: PoseDocument = {
+      schemaVersion: "1.0",
+      type: "pose",
+      name: "P",
+      rig: "../rig.vstudio.json",
+      nodes: {},
+    };
+    const poseRes = applyPosePatches(pose, [
+      { kind: "set-variant", nodeId: "eyes", variantId: "eyes_b" },
+    ]);
+    expect(poseRes.ok).toBe(true);
+    if (poseRes.ok) {
+      expect(poseRes.document.nodes.eyes).toEqual({ variant: "eyes_b" });
+    }
+
+    // Animation variant keyframes: upsert, omit easing on save, reject non-step easing, delete
+    const anim: AnimationDocument = {
+      schemaVersion: "1.0",
+      type: "animation",
+      name: "A",
+      rig: "../rig.vstudio.json",
+      duration: 1,
+      fps: 24,
+      loop: false,
+      tracks: [],
+    };
+    const animBadEasing = applyAnimationPatches(anim, [
+      {
+        kind: "set-keyframe",
+        nodeId: "eyes",
+        property: "variant",
+        time: 0,
+        value: "eyes_a",
+        easing: "linear",
+      },
+    ]);
+    expect(animBadEasing.ok).toBe(false);
+
+    const animOk = applyAnimationPatches(anim, [
+      {
+        kind: "set-keyframe",
+        nodeId: "eyes",
+        property: "variant",
+        time: 0.5,
+        value: "eyes_b",
+        easing: "step",
+      },
+      {
+        kind: "set-keyframe",
+        nodeId: "eyes",
+        property: "variant",
+        time: 0,
+        value: "eyes_a",
+      },
+    ]);
+    expect(animOk.ok).toBe(true);
+    if (animOk.ok) {
+      const vt = animOk.document.tracks[0];
+      expect(vt.property).toBe("variant");
+      expect(vt.keyframes).toEqual([
+        { time: 0, value: "eyes_a" },
+        { time: 0.5, value: "eyes_b" },
+      ]);
+      const animDel = applyAnimationPatches(animOk.document, [
+        { kind: "delete-keyframe", nodeId: "eyes", property: "variant", time: 0.5 },
+      ]);
+      expect(animDel.ok).toBe(true);
+      if (animDel.ok) {
+        expect(animDel.document.tracks[0].keyframes).toHaveLength(1);
+      }
+    }
+  });
 });

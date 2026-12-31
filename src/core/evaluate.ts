@@ -1,18 +1,18 @@
 import { IDENTITY_MATRIX, composeLocalMatrix, multiplyMatrices } from "./math";
-import { collectNodeIds } from "./tree";
 import type {
   AnimationDocument,
-  AnimationTrack,
   EasingType,
   EvaluatedNode,
   EvaluationResult,
   EvaluationWarning,
   Matrix2D,
+  NumericAnimationTrack,
   PartialTransform2D,
   PoseDocument,
   RigDocument,
   RigNode,
   Transform2D,
+  VariantAnimationTrack,
 } from "./types";
 
 function clamp01(value: number): number {
@@ -41,14 +41,14 @@ export function evaluateEasing(type: EasingType, t: number): number {
 }
 
 /**
- * Evaluates an animation track at `time` (seconds).
+ * Evaluates a numeric animation track at `time` (seconds).
  * - Keyframes are evaluated in ascending time order (without mutating input).
  * - Before the first keyframe, returns the first keyframe's value.
  * - After the last keyframe, holds the last keyframe's value.
  * - Interpolation is strictly numerical (no forced 360-degree angle wrapping).
  */
 export function evaluateTrack(
-  track: AnimationTrack,
+  track: NumericAnimationTrack,
   time: number,
 ): number | undefined {
   if (track.keyframes.length === 0) {
@@ -81,68 +81,169 @@ export function evaluateTrack(
   return last.value;
 }
 
+/**
+ * Evaluates a discrete variant animation track at `time` (seconds) using step/hold semantics.
+ * - Keyframes are evaluated in ascending time order (without mutating input).
+ * - Before the first keyframe, returns the first keyframe's value.
+ * - Otherwise returns the latest keyframe with `kf.time <= time`.
+ * - Any `easing` field is ignored.
+ */
+export function evaluateVariantTrack(
+  track: VariantAnimationTrack,
+  time: number,
+): string | undefined {
+  if (track.keyframes.length === 0) {
+    return undefined;
+  }
+  const sorted = [...track.keyframes].sort((a, b) => a.time - b.time);
+  if (time < sorted[0].time) {
+    return sorted[0].value;
+  }
+  let active = sorted[0].value;
+  for (let i = 0; i < sorted.length; i += 1) {
+    if (sorted[i].time <= time) {
+      active = sorted[i].value;
+    } else {
+      break;
+    }
+  }
+  return active;
+}
+
 export interface EvaluateSceneOptions {
   pose?: PoseDocument;
   animation?: AnimationDocument;
   time?: number;
 }
 
+function indexRigNodes(root: RigNode): Map<string, RigNode> {
+  const map = new Map<string, RigNode>();
+  const walk = (node: RigNode) => {
+    map.set(node.id, node);
+    if (node.type === "group") {
+      for (const child of node.children) {
+        walk(child);
+      }
+    }
+  };
+  walk(root);
+  return map;
+}
+
 /**
  * Evaluates a rig at rest pose, with an optional PoseDocument override,
  * and/or an optional AnimationDocument evaluated at `time` (default 0).
- * Reports non-blocking warnings for orphaned `nodeId`s referenced by poses or animations.
+ * Reports non-blocking warnings for orphaned `nodeId`s, invalid slot targets,
+ * and orphaned variant IDs referenced by poses or animations.
  */
 export function evaluateScene(
   rig: RigDocument,
   options?: EvaluateSceneOptions,
 ): EvaluationResult {
-  const validIds = collectNodeIds(rig.root);
+  const rigNodeMap = indexRigNodes(rig.root);
   const warnings: EvaluationWarning[] = [];
   const warnedKeys = new Set<string>();
   const overrides = new Map<string, PartialTransform2D>();
+  const variantOverrides = new Map<string, string>();
+
+  const pushWarning = (key: string, warning: EvaluationWarning) => {
+    if (!warnedKeys.has(key)) {
+      warnedKeys.add(key);
+      warnings.push(warning);
+    }
+  };
 
   const recordOverride = (
     nodeId: string,
     patch: PartialTransform2D,
     source: "pose" | "animation",
   ) => {
-    if (!validIds.has(nodeId)) {
-      const key = `${source}:${nodeId}`;
-      if (!warnedKeys.has(key)) {
-        warnedKeys.add(key);
-        warnings.push({
-          code: "ORPHANED_NODE",
-          nodeId,
-          source,
-          message: `${source === "pose" ? "Pose" : "Animation"} references missing nodeId "${nodeId}".`,
-        });
-      }
+    if (!rigNodeMap.has(nodeId)) {
+      pushWarning(`ORPHANED_NODE:${source}:${nodeId}`, {
+        code: "ORPHANED_NODE",
+        nodeId,
+        source,
+        message: `${source === "pose" ? "Pose" : "Animation"} references missing nodeId "${nodeId}".`,
+      });
       return;
     }
     const existing = overrides.get(nodeId) ?? {};
     overrides.set(nodeId, { ...existing, ...patch });
   };
 
+  const recordVariantOverride = (
+    nodeId: string,
+    variantId: string,
+    source: "pose" | "animation",
+  ) => {
+    const target = rigNodeMap.get(nodeId);
+    if (!target) {
+      pushWarning(`ORPHANED_NODE:${source}:${nodeId}`, {
+        code: "ORPHANED_NODE",
+        nodeId,
+        source,
+        message: `${source === "pose" ? "Pose" : "Animation"} references missing nodeId "${nodeId}".`,
+      });
+      return;
+    }
+    if (target.type !== "group" || target.slot !== true) {
+      pushWarning(`INVALID_SLOT_TARGET:${source}:${nodeId}`, {
+        code: "INVALID_SLOT_TARGET",
+        nodeId,
+        source,
+        message: `${source === "pose" ? "Pose" : "Animation"} sets variant on non-slot node "${nodeId}".`,
+      });
+      return;
+    }
+    const directChildIds = new Set(target.children.map((c) => c.id));
+    if (!directChildIds.has(variantId)) {
+      pushWarning(`ORPHANED_VARIANT:${source}:${nodeId}:${variantId}`, {
+        code: "ORPHANED_VARIANT",
+        nodeId,
+        source,
+        variantId,
+        message: `${source === "pose" ? "Pose" : "Animation"} references missing variant "${variantId}" on swap slot "${nodeId}".`,
+      });
+      return;
+    }
+    variantOverrides.set(nodeId, variantId);
+  };
+
   if (options?.pose) {
     for (const [nodeId, partial] of Object.entries(options.pose.nodes)) {
-      recordOverride(nodeId, partial, "pose");
+      if (!rigNodeMap.has(nodeId)) {
+        recordOverride(nodeId, {}, "pose");
+        continue;
+      }
+      const { variant, ...transformPatch } = partial;
+      recordOverride(nodeId, transformPatch, "pose");
+      if (variant !== undefined) {
+        recordVariantOverride(nodeId, variant, "pose");
+      }
     }
   }
 
   if (options?.animation) {
     const t = options.time ?? 0;
     for (const track of options.animation.tracks) {
-      if (!validIds.has(track.nodeId)) {
+      if (!rigNodeMap.has(track.nodeId)) {
         recordOverride(track.nodeId, {}, "animation");
         continue;
       }
-      const value = evaluateTrack(track, t);
-      if (value !== undefined) {
-        recordOverride(
-          track.nodeId,
-          { [track.property]: value } as PartialTransform2D,
-          "animation",
-        );
+      if (track.property === "variant") {
+        const value = evaluateVariantTrack(track, t);
+        if (value !== undefined) {
+          recordVariantOverride(track.nodeId, value, "animation");
+        }
+      } else {
+        const value = evaluateTrack(track, t);
+        if (value !== undefined) {
+          recordOverride(
+            track.nodeId,
+            { [track.property]: value } as PartialTransform2D,
+            "animation",
+          );
+        }
       }
     }
   }
@@ -156,6 +257,7 @@ export function evaluateScene(
     parentWorld: Matrix2D,
     parentOpacity: number,
     parentVisible: boolean,
+    inActiveBranch: boolean,
   ) => {
     const patch = overrides.get(node.id);
     const rawTransform: Transform2D = patch
@@ -177,6 +279,13 @@ export function evaluateScene(
     const effectiveOpacity = parentOpacity * rawTransform.opacity;
     const effectiveVisible = parentVisible && node.visible;
 
+    const isSlot = node.type === "group" && node.slot === true;
+    const resolvedVariant = isSlot
+      ? (variantOverrides.get(node.id) ??
+        node.activeVariant ??
+        node.children[0]?.id)
+      : undefined;
+
     const evaluated: EvaluatedNode = {
       id: node.id,
       node,
@@ -186,19 +295,30 @@ export function evaluateScene(
       worldMatrix,
       effectiveOpacity,
       effectiveVisible,
+      ...(resolvedVariant !== undefined ? { resolvedVariant } : {}),
     };
 
     nodes.set(node.id, evaluated);
-    drawOrder.push(evaluated);
+    if (inActiveBranch) {
+      drawOrder.push(evaluated);
+    }
 
     if (node.type === "group") {
       for (const child of node.children) {
-        walk(child, node.id, worldMatrix, effectiveOpacity, effectiveVisible);
+        const isChildActive = !isSlot || child.id === resolvedVariant;
+        walk(
+          child,
+          node.id,
+          worldMatrix,
+          effectiveOpacity,
+          effectiveVisible && isChildActive,
+          inActiveBranch && isChildActive,
+        );
       }
     }
   };
 
-  walk(rig.root, null, IDENTITY_MATRIX, 1, true);
+  walk(rig.root, null, IDENTITY_MATRIX, 1, true, true);
 
   return { nodes, drawOrder, warnings };
 }

@@ -11,6 +11,8 @@ import {
   moveNodePivot,
   reorderNode,
   reparentNode,
+  setActiveVariant,
+  setGroupSlot,
   ungroupNode,
 } from "../../src/core/tree";
 import { DEFAULT_TRANSFORM, type GroupNode, type ShapeNode } from "../../src/core/types";
@@ -190,5 +192,95 @@ describe("immutable rig tree helpers", () => {
     const deleted = deleteNode(root, "torso");
     expect(findNodeById(deleted, "torso")).toBeNull();
     expect(deleteNode(root, "root")).toBe(root);
+  });
+
+  it("maintains activeVariant invariants on deleteNode, reparentNode, groupNodes, ungroupNode, and setGroupSlot", () => {
+    const slotRoot: GroupNode = {
+      id: "root",
+      name: "Root",
+      type: "group",
+      visible: true,
+      pivot: { x: 0, y: 0 },
+      transform: { ...DEFAULT_TRANSFORM },
+      children: [
+        {
+          id: "eyes",
+          name: "Eyes",
+          type: "group",
+          slot: true,
+          activeVariant: "v2",
+          visible: true,
+          pivot: { x: 0, y: 0 },
+          transform: { ...DEFAULT_TRANSFORM },
+          children: [makeShape("v1"), makeShape("v2"), makeShape("v3")],
+        },
+        {
+          id: "empty_slot",
+          name: "Empty Slot",
+          type: "group",
+          slot: true,
+          visible: true,
+          pivot: { x: 0, y: 0 },
+          transform: { ...DEFAULT_TRANSFORM },
+          children: [],
+        },
+        makeShape("loose"),
+      ],
+    };
+
+    // Delete middle active child -> selects next neighbor at same index ("v3")
+    const afterDelMiddle = deleteNode(slotRoot, "v2");
+    expect((findNodeById(afterDelMiddle, "eyes") as GroupNode).activeVariant).toBe("v3");
+
+    // Delete last active child -> selects previous neighbor ("v1")
+    const afterDelLast = deleteNode(afterDelMiddle, "v3");
+    expect((findNodeById(afterDelLast, "eyes") as GroupNode).activeVariant).toBe("v1");
+
+    // Delete only remaining child -> omits activeVariant
+    const afterDelOnly = deleteNode(afterDelLast, "v1");
+    const emptyEyes = findNodeById(afterDelOnly, "eyes") as GroupNode;
+    expect(emptyEyes.children).toHaveLength(0);
+    expect("activeVariant" in emptyEyes).toBe(false);
+
+    // Reparent within same slot preserves activeVariant
+    const sameSlot = reparentNode(slotRoot, "v2", "eyes", 0);
+    expect(sameSlot.ok).toBe(true);
+    expect((findNodeById(sameSlot.root, "eyes") as GroupNode).activeVariant).toBe("v2");
+
+    // Reparent active child out of slot into empty slot repairs old slot and activates in empty slot
+    const movedToEmpty = reparentNode(slotRoot, "v2", "empty_slot");
+    expect(movedToEmpty.ok).toBe(true);
+    expect((findNodeById(movedToEmpty.root, "eyes") as GroupNode).activeVariant).toBe("v3");
+    expect((findNodeById(movedToEmpty.root, "empty_slot") as GroupNode).activeVariant).toBe("v2");
+
+    // Reparent another child into non-empty slot keeps existing activeVariant
+    const movedToNonEmpty = reparentNode(movedToEmpty.root, "loose", "empty_slot");
+    expect(movedToNonEmpty.ok).toBe(true);
+    expect((findNodeById(movedToNonEmpty.root, "empty_slot") as GroupNode).activeVariant).toBe("v2");
+
+    // groupNodes wrapping activeVariant updates parent slot activeVariant to new group
+    const grouped = groupNodes(slotRoot, ["v2", "v3"], { id: "v_group", name: "Grouped" });
+    expect(grouped.groupId).toBe("v_group");
+    expect((findNodeById(grouped.root, "eyes") as GroupNode).activeVariant).toBe("v_group");
+
+    // ungroupNode on activeVariant promotes first child as activeVariant
+    const ungrouped = ungroupNode(grouped.root, "v_group");
+    expect((findNodeById(ungrouped, "eyes") as GroupNode).activeVariant).toBe("v2");
+
+    // setGroupSlot toggle off removes slot and activeVariant; toggle on restores slot and first child
+    const disabled = setGroupSlot(slotRoot, "eyes", false);
+    const disabledEyes = findNodeById(disabled, "eyes") as GroupNode;
+    expect("slot" in disabledEyes).toBe(false);
+    expect("activeVariant" in disabledEyes).toBe(false);
+
+    const reenabled = setGroupSlot(disabled, "eyes", true);
+    const reenabledEyes = findNodeById(reenabled, "eyes") as GroupNode;
+    expect(reenabledEyes.slot).toBe(true);
+    expect(reenabledEyes.activeVariant).toBe("v1");
+
+    // setActiveVariant updates valid child and ignores invalid child
+    const switched = setActiveVariant(reenabled, "eyes", "v3");
+    expect((findNodeById(switched, "eyes") as GroupNode).activeVariant).toBe("v3");
+    expect(setActiveVariant(switched, "eyes", "nonexistent")).toBe(switched);
   });
 });

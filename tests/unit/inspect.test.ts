@@ -119,4 +119,78 @@ describe("src/core/inspect", () => {
       expect(animSummary.tracks[0].valueRange).not.toBeNull();
     }
   });
+
+  it("reports swap-slot metadata in inspectRig, inspectNode, inspectPose, and inspectAnimation", async () => {
+    const mascotRaw = await readFile(
+      path.join(REPO_ROOT, "characters/starter-mascot/rig.vstudio.json"),
+      "utf8",
+    );
+    const parsedRig = parseRigJson(mascotRaw);
+    expect(parsedRig.ok).toBe(true);
+    if (!parsedRig.ok) return;
+
+    const rigSummary = inspectRig(parsedRig.data, "characters/starter-mascot/rig.vstudio.json");
+    const findSummary = (
+      node: typeof rigSummary.tree,
+      id: string,
+    ): typeof rigSummary.tree | null => {
+      if (node.id === id) return node;
+      for (const c of node.children ?? []) {
+        const found = findSummary(c, id);
+        if (found) return found;
+      }
+      return null;
+    };
+
+    const eyesSummary = findSummary(rigSummary.tree, "eyes");
+    expect(eyesSummary?.slot).toBe(true);
+    expect(eyesSummary?.activeVariant).toBe("eyes_neutral");
+    expect(eyesSummary?.variants).toEqual([
+      "eyes_neutral",
+      "eyes_happy",
+      "eyes_blink",
+      "eyes_wide",
+    ]);
+
+    const eyesDetail = inspectNode(parsedRig.data, "eyes");
+    expect(eyesDetail?.slot).toBe(true);
+    expect(eyesDetail?.activeVariant).toBe("eyes_neutral");
+    expect(eyesDetail?.variants).toEqual([
+      "eyes_neutral",
+      "eyes_happy",
+      "eyes_blink",
+      "eyes_wide",
+    ]);
+
+    const poseSummary = inspectPose(
+      {
+        schemaVersion: "1.0",
+        type: "pose",
+        name: "Happy",
+        rig: "../rig.vstudio.json",
+        nodes: { eyes: { variant: "eyes_happy" } },
+      },
+      "poses/happy.pose.json",
+      { rigResolved: true },
+    );
+    expect(poseSummary.nodes[0].variant).toBe("eyes_happy");
+
+    const waveRaw = await readFile(
+      path.join(REPO_ROOT, "characters/starter-mascot/animations/wave.anim.json"),
+      "utf8",
+    );
+    const waveParsed = parseAnimationJson(waveRaw);
+    expect(waveParsed.ok).toBe(true);
+    if (waveParsed.ok) {
+      const animSummary = inspectAnimation(waveParsed.data, "animations/wave.anim.json", {
+        rigResolved: true,
+      });
+      const eyesTrack = animSummary.tracks.find(
+        (t) => t.nodeId === "eyes" && t.property === "variant",
+      );
+      expect(eyesTrack).toBeDefined();
+      expect(eyesTrack?.valueRange).toBeNull();
+      expect(eyesTrack?.variants).toEqual(["eyes_neutral", "eyes_happy", "eyes_blink"]);
+    }
+  });
 });

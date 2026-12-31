@@ -147,8 +147,14 @@ function formatTreeLines(
       ? ` pivot(${node.pivot.x},${node.pivot.y})`
       : "";
   const xfTag = formatCompactTransform(node.transform);
+  const slotTag =
+    node.slot === true
+      ? node.variants && node.variants.length > 0
+        ? ` [slot: active=${node.activeVariant} | variants: ${node.variants.join(", ")}]`
+        : " [slot: empty]"
+      : "";
   lines.push(
-    `${prefix}${connector}${node.id} (${kindTag}) "${node.name}"${pivotTag}${xfTag}${visTag}`,
+    `${prefix}${connector}${node.id} (${kindTag}) "${node.name}"${pivotTag}${xfTag}${slotTag}${visTag}`,
   );
 
   if (node.children && node.children.length > 0) {
@@ -183,7 +189,15 @@ function formatHumanPose(pose: PoseInspectionSummary): string {
     `Overrides (${pose.nodeCount}):`,
   ];
   for (const entry of pose.nodes) {
-    lines.push(`  - ${entry.nodeId}${formatCompactTransform(entry.overrides)}`);
+    const parts: string[] = [];
+    if (entry.variant !== undefined) {
+      parts.push(`variant=${entry.variant}`);
+    }
+    for (const [k, v] of Object.entries(entry.overrides)) {
+      parts.push(`${k}=${v}`);
+    }
+    const suffix = parts.length > 0 ? ` [${parts.join(", ")}]` : "";
+    lines.push(`  - ${entry.nodeId}${suffix}`);
   }
   return lines.join("\n");
 }
@@ -199,12 +213,19 @@ function formatHumanAnimation(anim: AnimationInspectionSummary): string {
     const tRange = track.timeRange
       ? `[${track.timeRange[0]}s..${track.timeRange[1]}s]`
       : "[]";
-    const vRange = track.valueRange
-      ? `[${track.valueRange[0]}..${track.valueRange[1]}]`
-      : "[]";
-    lines.push(
-      `  - ${track.nodeId}.${track.property}: ${track.keyframeCount} kf, t=${tRange}, v=${vRange}`,
-    );
+    if (track.property === "variant") {
+      const variantsList = `[${(track.variants ?? []).join(", ")}]`;
+      lines.push(
+        `  - ${track.nodeId}.variant: ${track.keyframeCount} kf, t=${tRange}, variants=${variantsList}`,
+      );
+    } else {
+      const vRange = track.valueRange
+        ? `[${track.valueRange[0]}..${track.valueRange[1]}]`
+        : "[]";
+      lines.push(
+        `  - ${track.nodeId}.${track.property}: ${track.keyframeCount} kf, t=${tRange}, v=${vRange}`,
+      );
+    }
   }
   return lines.join("\n");
 }
@@ -219,6 +240,13 @@ function formatHumanNode(out: InspectNodeJsonOutput): string {
     `Pivot: (${n.pivot.x}, ${n.pivot.y})`,
     `Transform: x=${n.transform.x}, y=${n.transform.y}, rotation=${n.transform.rotation}, scaleX=${n.transform.scaleX}, scaleY=${n.transform.scaleY}, opacity=${n.transform.opacity}`,
   ];
+  if (n.slot === true) {
+    const slotDetail =
+      n.variants && n.variants.length > 0
+        ? `active: ${n.activeVariant} | variants: ${n.variants.join(", ")}`
+        : "empty";
+    lines.push(`Slot: true (${slotDetail})`);
+  }
   if (n.type === "group") {
     lines.push(
       `Children (${n.childIds.length}): ${n.childIds.length > 0 ? n.childIds.join(", ") : "(none)"}`,

@@ -87,6 +87,26 @@
         { "time": 1.35, "value": -4, "easing": "easeInOut" },
         { "time": 1.8, "value": 0, "easing": "easeInOut" }
       ]
+    },
+    {
+      "nodeId": "eyes",
+      "property": "variant",
+      "keyframes": [
+        { "time": 0, "value": "eyes_neutral" },
+        { "time": 0.35, "value": "eyes_happy" },
+        { "time": 0.85, "value": "eyes_blink" },
+        { "time": 0.98, "value": "eyes_happy" },
+        { "time": 1.45, "value": "eyes_neutral" }
+      ]
+    },
+    {
+      "nodeId": "mouth",
+      "property": "variant",
+      "keyframes": [
+        { "time": 0, "value": "mouth_smile" },
+        { "time": 0.35, "value": "mouth_open" },
+        { "time": 1.4, "value": "mouth_smile" }
+      ]
     }
   ]
 }

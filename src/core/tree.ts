@@ -135,10 +135,13 @@ export function deleteNode(root: GroupNode, id: string): GroupNode {
   }
   const visit = (group: GroupNode): GroupNode => {
     let changed = false;
+    let removedIndex = -1;
     const nextChildren: RigNode[] = [];
-    for (const child of group.children) {
+    for (let i = 0; i < group.children.length; i += 1) {
+      const child = group.children[i];
       if (child.id === id) {
         changed = true;
+        removedIndex = i;
         continue;
       }
       if (child.type === "group") {
@@ -151,7 +154,23 @@ export function deleteNode(root: GroupNode, id: string): GroupNode {
         nextChildren.push(child);
       }
     }
-    return changed ? { ...group, children: nextChildren } : group;
+    if (!changed) {
+      return group;
+    }
+    if (
+      removedIndex !== -1 &&
+      group.slot === true &&
+      group.activeVariant === id
+    ) {
+      if (nextChildren.length === 0) {
+        const { activeVariant: _removed, ...rest } = group;
+        return { ...rest, children: nextChildren };
+      }
+      const nextActive =
+        nextChildren[Math.min(removedIndex, nextChildren.length - 1)].id;
+      return { ...group, children: nextChildren, activeVariant: nextActive };
+    }
+    return { ...group, children: nextChildren };
   };
   return visit(root);
 }
@@ -276,6 +295,13 @@ export function groupNodes(
         remaining.push(child);
       }
     });
+    if (
+      parentNode.slot === true &&
+      parentNode.activeVariant !== undefined &&
+      groupedSet.has(parentNode.activeVariant)
+    ) {
+      return { ...parentNode, children: remaining, activeVariant: groupId };
+    }
     return { ...parentNode, children: remaining };
   });
 
@@ -326,6 +352,18 @@ export function ungroupNode(root: GroupNode, groupId: string): GroupNode {
         nextChildren.push(child);
       }
     }
+    if (parentNode.slot === true && parentNode.activeVariant === groupId) {
+      const nextActive = promotedChildren[0]?.id ?? nextChildren[0]?.id;
+      if (nextActive === undefined) {
+        const { activeVariant: _removed, ...rest } = parentNode;
+        return { ...rest, children: nextChildren };
+      }
+      return {
+        ...parentNode,
+        children: nextChildren,
+        activeVariant: nextActive,
+      };
+    }
     return { ...parentNode, children: nextChildren };
   });
 }
@@ -340,6 +378,7 @@ export interface ReparentResult {
  * Moves `nodeId` to become a child of `newParentId` (at optional `index`).
  * Rejects cycles (moving a node into itself or any of its descendants) and root moves.
  * Preserves the node's world-space transform after reparenting.
+ * Maintains `activeVariant` invariants on source and destination swap slots.
  */
 export function reparentNode(
   root: GroupNode,
@@ -391,21 +430,103 @@ export function reparentNode(
     };
   }
 
+  const oldParent = findParentOf(root, nodeId);
+  if (oldParent && oldParent.id === newParentId) {
+    const reorderedRoot = updateNode(root, newParentId, (parentNode) => {
+      if (parentNode.type !== "group") {
+        return parentNode;
+      }
+      const nextChildren = parentNode.children.filter((c) => c.id !== nodeId);
+      const insertAt =
+        index === undefined
+          ? nextChildren.length
+          : Math.max(0, Math.min(index, nextChildren.length));
+      nextChildren.splice(insertAt, 0, updatedNode);
+      return { ...parentNode, children: nextChildren };
+    });
+    return { root: reorderedRoot, ok: true };
+  }
+
   const withoutNode = deleteNode(root, nodeId);
   const insertedRoot = updateNode(withoutNode, newParentId, (parentNode) => {
     if (parentNode.type !== "group") {
       return parentNode;
     }
+    const wasEmpty = parentNode.children.length === 0;
     const nextChildren = [...parentNode.children];
     const insertAt =
       index === undefined
         ? nextChildren.length
         : Math.max(0, Math.min(index, nextChildren.length));
     nextChildren.splice(insertAt, 0, updatedNode);
+    if (parentNode.slot === true && wasEmpty) {
+      return {
+        ...parentNode,
+        children: nextChildren,
+        activeVariant: updatedNode.id,
+      };
+    }
     return { ...parentNode, children: nextChildren };
   });
 
   return { root: insertedRoot, ok: true };
+}
+
+/**
+ * Toggles a GroupNode's swap-slot status cleanly.
+ * - When enabled: sets `slot: true` and ensures `activeVariant` points to a valid direct child (or omits it if empty).
+ * - When disabled: removes both `slot` and `activeVariant` properties.
+ */
+export function setGroupSlot(
+  root: GroupNode,
+  nodeId: string,
+  enabled: boolean,
+): GroupNode {
+  return updateNode(root, nodeId, (node) => {
+    if (node.type !== "group") {
+      return node;
+    }
+    if (enabled) {
+      const hasValidActive =
+        node.activeVariant !== undefined &&
+        node.children.some((c) => c.id === node.activeVariant);
+      const nextActive = hasValidActive
+        ? node.activeVariant
+        : node.children[0]?.id;
+      if (nextActive === undefined) {
+        const { activeVariant: _removed, ...rest } = node;
+        return { ...rest, slot: true };
+      }
+      return { ...node, slot: true, activeVariant: nextActive };
+    }
+    const { slot: _slot, activeVariant: _activeVariant, ...rest } = node;
+    return rest;
+  });
+}
+
+export const toggleNodeSlot = setGroupSlot;
+
+/**
+ * Sets `activeVariant` on a `slot: true` GroupNode when `variantId` matches a direct child ID.
+ * Returns the tree unchanged if the node is missing, not a swap slot, or `variantId` is not a direct child.
+ */
+export function setActiveVariant(
+  root: GroupNode,
+  nodeId: string,
+  variantId: string,
+): GroupNode {
+  return updateNode(root, nodeId, (node) => {
+    if (node.type !== "group" || node.slot !== true) {
+      return node;
+    }
+    if (!node.children.some((c) => c.id === variantId)) {
+      return node;
+    }
+    if (node.activeVariant === variantId) {
+      return node;
+    }
+    return { ...node, activeVariant: variantId };
+  });
 }
 
 /**

@@ -219,6 +219,27 @@
         { "time": 1.25, "value": 16, "easing": "easeInOut" },
         { "time": 1.6, "value": 0, "easing": "easeInOut" }
       ]
+    },
+    {
+      "nodeId": "eyes",
+      "property": "variant",
+      "keyframes": [
+        { "time": 0, "value": "eyes_neutral" },
+        { "time": 0.2, "value": "eyes_blink" },
+        { "time": 0.32, "value": "eyes_happy" },
+        { "time": 1.18, "value": "eyes_neutral" }
+      ]
+    },
+    {
+      "nodeId": "mouth",
+      "property": "variant",
+      "keyframes": [
+        { "time": 0, "value": "mouth_smile" },
+        { "time": 0.32, "value": "mouth_open" },
+        { "time": 0.55, "value": "mouth_excited" },
+        { "time": 1.15, "value": "mouth_open" },
+        { "time": 1.35, "value": "mouth_smile" }
+      ]
     }
   ]
 }
