@@ -1,0 +1,168 @@
+import { parseCliArgs } from "./args";
+import { runInspectCommand } from "./commands/inspect";
+import { runPatchCommand } from "./commands/patch";
+import { runRenderCommand } from "./commands/render";
+import { runValidateCommand } from "./commands/validate";
+import {
+  CliError,
+  EXIT_OK,
+  EXIT_USAGE_ERROR,
+  type CliIo,
+  type ExitCode,
+  type SubcommandName,
+} from "./types";
+
+export const CLI_VERSION = "0.1.0";
+
+const GLOBAL_HELP = `vstudio ${CLI_VERSION} — Vector Studio Agent CLI
+
+Usage:
+  vstudio <command> [options]
+
+Commands:
+  validate <target>    Validate rig, pose, or animation files (file, character dir, or workspace)
+  inspect  <target>    Compact semantic summary of a character, rig, pose, animation, or node
+  render   <target>    Render standalone PNG/SVG frames or multi-frame contact sheets headlessly
+  patch    <file>      Apply atomic, schema-validated semantic edits to a rig, pose, or animation
+
+Global options:
+  --json               Emit machine-readable JSON on stdout
+  -h, --help           Show help for vstudio or a subcommand
+  -v, --version        Show version number
+
+Run \`vstudio <command> --help\` for command-specific options.
+`;
+
+const SUBCOMMAND_HELP: Record<SubcommandName, string> = {
+  validate: `Usage: vstudio validate <target> [--strict] [--json]
+
+Validate a single file, character folder, or workspace directory against
+Vector Studio v1.0 schemas, duplicate node IDs, relative rig paths, and
+orphaned nodeId references.
+
+Options:
+  --strict             Promote warnings (e.g. orphaned nodeIds) to errors (exit 1)
+  --json               Emit ValidateJsonOutput on stdout
+  -h, --help           Show this help message
+`,
+  inspect: `Usage: vstudio inspect <target> [--node <id>] [--full-geometry] [--json]
+
+Print a compact, token-efficient summary of a character folder, rig, pose,
+or animation without dumping raw SVG path data by default.
+
+Options:
+  --node <id>          Inspect a single rig node in detail (rig/character targets only)
+  --full-geometry      Include raw geometry payload (path d / polygon points)
+  --json               Emit Inspect*JsonOutput on stdout
+  -h, --help           Show this help message
+`,
+  render: `Usage: vstudio render <target> --out <path> [options]
+
+Render a rig, pose, or animation headlessly to PNG or SVG frames, or a
+labeled multi-frame contact sheet with optional world-space pivot overlays.
+
+Options:
+  -o, --out <path>         Output file path, directory, or printf template (%d) (required)
+  --format <png|svg>       Output format (default: inferred from --out or png)
+  --scale <factor>         Raster scale factor (exclusive with --width)
+  --width <px>             Raster output width in pixels (exclusive with --scale)
+  --background <color>     Override canvas background (e.g. transparent, #ffffff)
+  --time <seconds>         Single animation timestamp (default: 0)
+  --times <t1,t2,...>      Comma-separated animation timestamps
+  --frames <N>             Sample N evenly spaced animation frames across [0, duration]
+  --contact-sheet          Compose sampled frames into a single labeled PNG grid
+  --cols <N>               Contact sheet columns (default: 4)
+  --tile-width <px>        Contact sheet tile width in pixels (default: 320)
+  --show-pivots            Overlay evaluated world-space group pivots above artwork
+  --pivot-labels           Show node ID labels next to pivot crosshairs
+  --no-pivot-labels        Hide node ID labels next to pivot crosshairs
+  --json                   Emit RenderJsonOutput on stdout
+  -h, --help               Show this help message
+`,
+  patch: `Usage: vstudio patch <file> [--dry-run] [--strict] [--json] <patch-ops...>
+
+Apply atomic, schema-validated semantic edits to a rig, pose, or animation file.
+
+Rig operations:
+  --set-transform <nodeId> <k=v,...>   Update x, y, rotation, scaleX, scaleY, opacity
+  --set-pivot <nodeId> <x=X,y=Y>       Update node pivot
+  --compensate                         Keep geometry stationary on --set-pivot
+  --set-style <nodeId> <k=v,...>       Update shape fill, stroke, strokeWidth, strokeLinecap, strokeLinejoin
+  --set-visible <nodeId> <true|false>  Update node visibility
+  --rename <nodeId> <newName>          Update node name
+
+Pose operations:
+  --set-transform <nodeId> <k=v,...>   Upsert sparse transform override
+  --remove-node <nodeId>               Remove node override entry
+
+Animation operations:
+  --set-keyframe node=<id>,prop=<p>,time=<t>,value=<v>[,easing=<e>]
+  --delete-keyframe node=<id>,prop=<p>,time=<t>
+  --set-meta <k=v,...>                 Update duration, fps, loop
+
+Options:
+  --dry-run            Validate and report changes without writing to disk
+  --strict             Treat orphaned nodeId warnings as errors (exit 1)
+  --json               Emit PatchJsonOutput on stdout
+  -h, --help           Show this help message
+`,
+};
+
+export async function runCli(
+  argv: string[],
+  ioOverride?: Partial<CliIo>,
+): Promise<ExitCode> {
+  const io: CliIo = {
+    stdout: ioOverride?.stdout ?? ((text) => process.stdout.write(text)),
+    stderr: ioOverride?.stderr ?? ((text) => process.stderr.write(text)),
+    cwd: ioOverride?.cwd ?? process.cwd(),
+  };
+
+  try {
+    const parsed = parseCliArgs(argv);
+
+    if (parsed.command === "help") {
+      io.stdout(
+        parsed.subcommand ? SUBCOMMAND_HELP[parsed.subcommand] : GLOBAL_HELP,
+      );
+      return EXIT_OK;
+    }
+
+    if (parsed.command === "version") {
+      io.stdout(`${CLI_VERSION}\n`);
+      return EXIT_OK;
+    }
+
+    if (parsed.help) {
+      io.stdout(SUBCOMMAND_HELP[parsed.command]);
+      return EXIT_OK;
+    }
+
+    switch (parsed.command) {
+      case "validate":
+        return await runValidateCommand(parsed, io);
+      case "inspect":
+        return await runInspectCommand(parsed, io);
+      case "render":
+        return await runRenderCommand(parsed, io);
+      case "patch":
+        return await runPatchCommand(parsed, io);
+    }
+  } catch (err) {
+    if (err instanceof CliError) {
+      io.stderr(`Error: ${err.message}\n`);
+      if (err.usageHint) {
+        io.stderr(`${err.usageHint}\n`);
+      }
+      return err.exitCode;
+    }
+    const message = err instanceof Error ? err.message : String(err);
+    io.stderr(`Error: ${message}\n`);
+    return EXIT_USAGE_ERROR;
+  }
+}
+
+export async function main(argv: string[] = process.argv.slice(2)): Promise<void> {
+  const code = await runCli(argv);
+  process.exitCode = code;
+}

@@ -1,0 +1,237 @@
+import { execFile } from "node:child_process";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { afterEach, describe, expect, it } from "vitest";
+import type { PatchJsonOutput } from "../../src/cli/types";
+
+const execFileAsync = promisify(execFile);
+const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
+const BIN_PATH = path.join(REPO_ROOT, "bin/vstudio.mjs");
+
+async function runBin(
+  args: string[],
+  cwd = REPO_ROOT,
+): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  try {
+    const { stdout, stderr } = await execFileAsync("node", [BIN_PATH, ...args], {
+      cwd,
+    });
+    return { exitCode: 0, stdout, stderr };
+  } catch (err) {
+    const e = err as { code?: number; stdout?: string; stderr?: string };
+    return {
+      exitCode: typeof e.code === "number" ? e.code : 1,
+      stdout: e.stdout ?? "",
+      stderr: e.stderr ?? "",
+    };
+  }
+}
+
+const tempDirs: string[] = [];
+
+async function makeTempCopyOfMascot(): Promise<string> {
+  const dir = await mkdtemp(path.join(tmpdir(), "vstudio-patch-"));
+  tempDirs.push(dir);
+  await cp(path.join(REPO_ROOT, "characters/starter-mascot"), dir, {
+    recursive: true,
+  });
+  return dir;
+}
+
+afterEach(async () => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+describe("vstudio patch (integration)", () => {
+  it("supports --dry-run without modifying disk and returns patched document", async () => {
+    const dir = await makeTempCopyOfMascot();
+    const rigPath = path.join(dir, "rig.vstudio.json");
+    const beforeRaw = await readFile(rigPath, "utf8");
+
+    const res = await runBin([
+      "patch",
+      rigPath,
+      "--set-transform",
+      "root",
+      "x=15,y=-10",
+      "--dry-run",
+      "--json",
+    ]);
+
+    expect(res.exitCode).toBe(0);
+    expect(res.stderr).toBe("");
+    const parsed = JSON.parse(res.stdout) as PatchJsonOutput;
+    expect(parsed.ok).toBe(true);
+    expect(parsed.dryRun).toBe(true);
+    expect(parsed.written).toBe(false);
+    expect(parsed.document).toBeDefined();
+
+    const afterRaw = await readFile(rigPath, "utf8");
+    expect(afterRaw).toBe(beforeRaw);
+  });
+
+  it("writes rig patches atomically with --set-pivot --compensate and preserves passthrough metadata", async () => {
+    const dir = await makeTempCopyOfMascot();
+    const rigPath = path.join(dir, "rig.vstudio.json");
+    const orig = JSON.parse(await readFile(rigPath, "utf8")) as Record<
+      string,
+      unknown
+    >;
+    orig.customAuthor = "keep-roundtrip";
+    await writeFile(rigPath, `${JSON.stringify(orig, null, 2)}\n`);
+
+    const res = await runBin([
+      "patch",
+      rigPath,
+      "--set-pivot",
+      "root",
+      "x=250,y=250",
+      "--compensate",
+      "--rename",
+      "root",
+      "Mascot Root",
+      "--json",
+    ]);
+
+    expect(res.exitCode).toBe(0);
+    expect(res.stderr).toBe("");
+    const parsed = JSON.parse(res.stdout) as PatchJsonOutput;
+    expect(parsed.ok).toBe(true);
+    expect(parsed.written).toBe(true);
+    expect(parsed.changes).toHaveLength(2);
+
+    const updatedRaw = await readFile(rigPath, "utf8");
+    expect(updatedRaw.endsWith("\n")).toBe(true);
+    const updated = JSON.parse(updatedRaw) as {
+      customAuthor?: string;
+      root: { name: string; pivot: { x: number; y: number } };
+    };
+    expect(updated.customAuthor).toBe("keep-roundtrip");
+    expect(updated.root.name).toBe("Mascot Root");
+    expect(updated.root.pivot).toEqual({ x: 250, y: 250 });
+  });
+
+  it("patches pose and animation files while leaving rig.vstudio.json untouched and handles --strict orphan checks", async () => {
+    const dir = await makeTempCopyOfMascot();
+    const rigPath = path.join(dir, "rig.vstudio.json");
+    const posePath = path.join(dir, "poses/wave-high.pose.json");
+    const animPath = path.join(dir, "animations/wave.anim.json");
+    const rigBefore = await readFile(rigPath, "utf8");
+
+    // Patch pose with orphaned node under --strict -> rejected (exit 1), disk untouched
+    const poseBefore = await readFile(posePath, "utf8");
+    const strictOrphan = await runBin([
+      "patch",
+      posePath,
+      "--set-transform",
+      "ghost_limb",
+      "rotation=40",
+      "--strict",
+      "--json",
+    ]);
+    expect(strictOrphan.exitCode).toBe(1);
+    expect(strictOrphan.stderr).toBe("");
+    const strictOut = JSON.parse(strictOrphan.stdout) as PatchJsonOutput;
+    expect(strictOut.ok).toBe(false);
+    expect(strictOut.written).toBe(false);
+    expect(strictOut.warnings[0].code).toBe("ORPHANED_NODE");
+    expect(await readFile(posePath, "utf8")).toBe(poseBefore);
+
+    // Without --strict, orphaned node warns and writes (exit 0)
+    const warnOrphan = await runBin([
+      "patch",
+      posePath,
+      "--set-transform",
+      "ghost_limb",
+      "rotation=40",
+      "--json",
+    ]);
+    expect(warnOrphan.exitCode).toBe(0);
+    const warnOut = JSON.parse(warnOrphan.stdout) as PatchJsonOutput;
+    expect(warnOut.ok).toBe(true);
+    expect(warnOut.written).toBe(true);
+    expect(warnOut.warnings[0].code).toBe("ORPHANED_NODE");
+
+    // Patch animation keyframes and metadata
+    const animRes = await runBin([
+      "patch",
+      animPath,
+      "--set-keyframe",
+      "node=root,prop=y,time=0.5,value=-12,easing=easeOut",
+      "--set-meta",
+      "fps=30,loop=true",
+      "--json",
+    ]);
+    expect(animRes.exitCode).toBe(0);
+    const animOut = JSON.parse(animRes.stdout) as PatchJsonOutput;
+    expect(animOut.ok).toBe(true);
+    expect(animOut.written).toBe(true);
+
+    // rig.vstudio.json must remain byte-for-byte identical
+    expect(await readFile(rigPath, "utf8")).toBe(rigBefore);
+  });
+
+  it("rolls back invalid patches without touching disk (exit 1) and rejects mismatched flags (exit 2)", async () => {
+    const dir = await makeTempCopyOfMascot();
+    const rigPath = path.join(dir, "rig.vstudio.json");
+    const animPath = path.join(dir, "animations/wave.anim.json");
+    const rigBefore = await readFile(rigPath, "utf8");
+
+    // Invalid rig patch (nonexistent node) -> exit 1, disk untouched
+    const badRig = await runBin([
+      "patch",
+      rigPath,
+      "--set-visible",
+      "no_such_node",
+      "false",
+      "--json",
+    ]);
+    expect(badRig.exitCode).toBe(1);
+    expect(badRig.stderr).toBe("");
+    const badRigOut = JSON.parse(badRig.stdout) as PatchJsonOutput;
+    expect(badRigOut.ok).toBe(false);
+    expect(badRigOut.written).toBe(false);
+    expect(await readFile(rigPath, "utf8")).toBe(rigBefore);
+
+    // Out-of-range opacity on animation -> exit 1
+    const badOpacity = await runBin([
+      "patch",
+      animPath,
+      "--set-keyframe",
+      "node=root,prop=opacity,time=0,value=1.5",
+      "--json",
+    ]);
+    expect(badOpacity.exitCode).toBe(1);
+    expect(badOpacity.stderr).toBe("");
+
+    // File-type/flag mismatch (--set-keyframe on rig) -> exit 2, empty stdout
+    const mismatch = await runBin([
+      "patch",
+      rigPath,
+      "--set-keyframe",
+      "node=root,prop=x,time=0,value=10",
+      "--json",
+    ]);
+    expect(mismatch.exitCode).toBe(2);
+    expect(mismatch.stdout).toBe("");
+    expect(mismatch.stderr).toMatch(/not supported on rig/);
+
+    // --compensate without --set-pivot -> exit 2
+    const badComp = await runBin([
+      "patch",
+      rigPath,
+      "--compensate",
+      "--set-transform",
+      "root",
+      "x=1",
+      "--json",
+    ]);
+    expect(badComp.exitCode).toBe(2);
+    expect(badComp.stdout).toBe("");
+  });
+});

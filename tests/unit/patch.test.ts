@@ -1,0 +1,282 @@
+import { describe, expect, it } from "vitest";
+import { applyMatrixToPoint, composeLocalMatrix } from "../../src/core/math";
+import {
+  applyAnimationPatches,
+  applyPosePatches,
+  applyRigPatches,
+} from "../../src/core/patch";
+import { findNodeById } from "../../src/core/tree";
+import type {
+  AnimationDocument,
+  PoseDocument,
+  RigDocument,
+} from "../../src/core/types";
+
+function makeRig(): RigDocument & { customMeta?: string } {
+  return {
+    schemaVersion: "1.0",
+    type: "rig",
+    name: "TestRig",
+    customMeta: "keep-me",
+    canvas: { width: 400, height: 400, background: "transparent" },
+    root: {
+      id: "root",
+      name: "Root",
+      type: "group",
+      visible: true,
+      pivot: { x: 200, y: 200 },
+      transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+      children: [
+        {
+          id: "right_arm",
+          name: "Right Arm",
+          type: "group",
+          visible: true,
+          pivot: { x: 100, y: 150 },
+          transform: {
+            x: 12,
+            y: -8,
+            rotation: 37,
+            scaleX: 1.25,
+            scaleY: 0.85,
+            opacity: 1,
+          },
+          children: [
+            {
+              id: "arm_shape",
+              name: "Arm Shape",
+              type: "shape",
+              visible: true,
+              pivot: { x: 0, y: 0 },
+              transform: {
+                x: 0,
+                y: 0,
+                rotation: 0,
+                scaleX: 1,
+                scaleY: 1,
+                opacity: 1,
+              },
+              geometry: { kind: "rect", x: 100, y: 150, width: 80, height: 20 },
+              style: { fill: "#3b82f6", stroke: "#0f172a", strokeWidth: 2 },
+            },
+          ],
+        },
+      ],
+    },
+  };
+}
+
+describe("src/core/patch", () => {
+  it("applies rig transform, style, visible, and rename patches while preserving passthrough metadata", () => {
+    const rig = makeRig();
+    const res = applyRigPatches(rig, [
+      { kind: "set-transform", nodeId: "right_arm", patch: { rotation: -45 } },
+      {
+        kind: "set-style",
+        nodeId: "arm_shape",
+        style: { fill: "#ef4444", strokeWidth: 4 },
+      },
+      { kind: "set-visible", nodeId: "arm_shape", visible: false },
+      { kind: "rename", nodeId: "right_arm", newName: "Waving Arm" },
+    ]);
+
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    expect((res.document as RigDocument & { customMeta?: string }).customMeta).toBe(
+      "keep-me",
+    );
+    const arm = findNodeById(res.document.root, "right_arm");
+    expect(arm?.transform.rotation).toBe(-45);
+    expect(arm?.name).toBe("Waving Arm");
+
+    const shape = findNodeById(res.document.root, "arm_shape");
+    expect(shape?.visible).toBe(false);
+    if (shape?.type === "shape") {
+      expect(shape.style.fill).toBe("#ef4444");
+      expect(shape.style.strokeWidth).toBe(4);
+    }
+    expect(res.changes).toHaveLength(4);
+  });
+
+  it("preserves world-space geometry within < 0.01px on --set-pivot --compensate for rotated & scaled groups", () => {
+    const rig = makeRig();
+    const beforeArm = findNodeById(rig.root, "right_arm")!;
+    const beforeMatrix = composeLocalMatrix(beforeArm.transform, beforeArm.pivot);
+    const samplePoints = [
+      { x: 100, y: 150 },
+      { x: 180, y: 170 },
+      { x: 140, y: 160 },
+    ];
+    const beforeWorld = samplePoints.map((p) =>
+      applyMatrixToPoint(beforeMatrix, p),
+    );
+
+    const res = applyRigPatches(rig, [
+      {
+        kind: "set-pivot",
+        nodeId: "right_arm",
+        pivot: { x: 145, y: 162 },
+        compensate: true,
+      },
+    ]);
+
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    const afterArm = findNodeById(res.document.root, "right_arm")!;
+    expect(afterArm.pivot).toEqual({ x: 145, y: 162 });
+    const afterMatrix = composeLocalMatrix(afterArm.transform, afterArm.pivot);
+    const afterWorld = samplePoints.map((p) =>
+      applyMatrixToPoint(afterMatrix, p),
+    );
+
+    for (let i = 0; i < samplePoints.length; i += 1) {
+      const dist = Math.hypot(
+        afterWorld[i].x - beforeWorld[i].x,
+        afterWorld[i].y - beforeWorld[i].y,
+      );
+      expect(dist).toBeLessThan(0.01);
+    }
+  });
+
+  it("rejects setting style on a group or missing node transactionally", () => {
+    const rig = makeRig();
+    const groupStyleRes = applyRigPatches(rig, [
+      { kind: "set-style", nodeId: "right_arm", style: { fill: "#000" } },
+    ]);
+    expect(groupStyleRes.ok).toBe(false);
+
+    const missingRes = applyRigPatches(rig, [
+      { kind: "set-visible", nodeId: "no_such_node", visible: false },
+    ]);
+    expect(missingRes.ok).toBe(false);
+  });
+
+  it("patches pose overrides and removes nodes while preserving passthrough metadata", () => {
+    const pose: PoseDocument & { author?: string } = {
+      schemaVersion: "1.0",
+      type: "pose",
+      name: "Wave",
+      rig: "../rig.vstudio.json",
+      author: "agent",
+      nodes: {
+        right_arm: { rotation: -20 },
+      },
+    };
+
+    const res = applyPosePatches(pose, [
+      { kind: "set-transform", nodeId: "right_arm", patch: { x: 5 } },
+      { kind: "set-transform", nodeId: "head", patch: { rotation: 10 } },
+      { kind: "remove-node", nodeId: "right_arm" },
+    ]);
+
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect((res.document as PoseDocument & { author?: string }).author).toBe(
+      "agent",
+    );
+    expect(res.document.nodes.right_arm).toBeUndefined();
+    expect(res.document.nodes.head).toEqual({ rotation: 10 });
+
+    const badRemove = applyPosePatches(pose, [
+      { kind: "remove-node", nodeId: "not_in_pose" },
+    ]);
+    expect(badRemove.ok).toBe(false);
+  });
+
+  it("patches animation keyframes (1e-6s matching, sorting, empty track pruning, opacity bounds, meta)", () => {
+    const anim: AnimationDocument & { note?: string } = {
+      schemaVersion: "1.0",
+      type: "animation",
+      name: "Wave",
+      rig: "../rig.vstudio.json",
+      note: "keep-note",
+      duration: 1.0,
+      fps: 24,
+      loop: true,
+      tracks: [
+        {
+          nodeId: "right_arm",
+          property: "rotation",
+          keyframes: [
+            { time: 0, value: 0, easing: "linear" },
+            { time: 0.5, value: -30, easing: "easeInOut" },
+          ],
+        },
+      ],
+    };
+
+    const res = applyAnimationPatches(anim, [
+      // Update existing keyframe within 1e-6s
+      {
+        kind: "set-keyframe",
+        nodeId: "right_arm",
+        property: "rotation",
+        time: 0.5000001,
+        value: -45,
+        easing: "easeOut",
+      },
+      // Insert out-of-order keyframe to verify ascending sort
+      {
+        kind: "set-keyframe",
+        nodeId: "right_arm",
+        property: "rotation",
+        time: 0.25,
+        value: -20,
+      },
+      // Add new track and then delete its only keyframe -> track pruned
+      {
+        kind: "set-keyframe",
+        nodeId: "head",
+        property: "opacity",
+        time: 0,
+        value: 0.8,
+      },
+      {
+        kind: "delete-keyframe",
+        nodeId: "head",
+        property: "opacity",
+        time: 0,
+      },
+      { kind: "set-meta", duration: 2.0, fps: 30, loop: false },
+    ]);
+
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect((res.document as AnimationDocument & { note?: string }).note).toBe(
+      "keep-note",
+    );
+    expect(res.document.duration).toBe(2.0);
+    expect(res.document.fps).toBe(30);
+    expect(res.document.loop).toBe(false);
+    expect(res.document.tracks).toHaveLength(1);
+    expect(res.document.tracks[0].keyframes.map((k) => k.time)).toEqual([
+      0, 0.25, 0.5000001,
+    ]);
+    expect(res.document.tracks[0].keyframes[2].value).toBe(-45);
+
+    // Reject out-of-range opacity
+    const badOpacity = applyAnimationPatches(anim, [
+      {
+        kind: "set-keyframe",
+        nodeId: "head",
+        property: "opacity",
+        time: 0.2,
+        value: 1.5,
+      },
+    ]);
+    expect(badOpacity.ok).toBe(false);
+
+    // Reject deleting non-existent keyframe
+    const badDelete = applyAnimationPatches(anim, [
+      {
+        kind: "delete-keyframe",
+        nodeId: "right_arm",
+        property: "rotation",
+        time: 0.99,
+      },
+    ]);
+    expect(badDelete.ok).toBe(false);
+  });
+});

@@ -1,0 +1,326 @@
+import { readFile } from "node:fs/promises";
+import {
+  parseAnimationJson,
+  parsePoseJson,
+  parseRigJson,
+} from "../../core/schema";
+import { collectNodeIds } from "../../core/tree";
+import type { RigDocument } from "../../core/types";
+import type { ValidateArgs } from "../args";
+import {
+  discoverTargets,
+  resolveRigPath,
+  toDisplayPath,
+  type DiscoveredFile,
+} from "../discovery";
+import {
+  EXIT_DOMAIN_ERROR,
+  EXIT_OK,
+  type CliIo,
+  type ExitCode,
+  type FileValidationReport,
+  type ValidateJsonOutput,
+  type ValidationDiagnostic,
+} from "../types";
+
+interface CachedRigResult {
+  status: "ok" | "not_found" | "invalid";
+  rig?: RigDocument;
+  nodeIds?: Set<string>;
+  errorMessage?: string;
+}
+
+function classifySchemaIssue(
+  pathStr: string,
+  message: string,
+): ValidationDiagnostic {
+  if (pathStr === "(json)") {
+    return {
+      severity: "error",
+      code: "INVALID_JSON",
+      path: pathStr,
+      message,
+    };
+  }
+  if (message.startsWith("Duplicate node id ")) {
+    return {
+      severity: "error",
+      code: "DUPLICATE_NODE_ID",
+      path: pathStr,
+      message,
+    };
+  }
+  return {
+    severity: "error",
+    code: "SCHEMA_ERROR",
+    path: pathStr,
+    message,
+  };
+}
+
+async function loadRigCached(
+  rigAbsPath: string,
+  cache: Map<string, CachedRigResult>,
+): Promise<CachedRigResult> {
+  const existing = cache.get(rigAbsPath);
+  if (existing) return existing;
+
+  let raw: string;
+  try {
+    raw = await readFile(rigAbsPath, "utf8");
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    const res: CachedRigResult = {
+      status: "not_found",
+      errorMessage:
+        code === "ENOENT"
+          ? `Referenced rig file not found: ${rigAbsPath}`
+          : `Failed to read referenced rig "${rigAbsPath}": ${err instanceof Error ? err.message : String(err)}`,
+    };
+    cache.set(rigAbsPath, res);
+    return res;
+  }
+
+  const parsed = parseRigJson(raw);
+  if (!parsed.ok) {
+    const first = parsed.errors[0];
+    const res: CachedRigResult = {
+      status: "invalid",
+      errorMessage: first
+        ? `Referenced rig is invalid (${first.path}: ${first.message})`
+        : "Referenced rig failed schema validation",
+    };
+    cache.set(rigAbsPath, res);
+    return res;
+  }
+
+  const res: CachedRigResult = {
+    status: "ok",
+    rig: parsed.data,
+    nodeIds: collectNodeIds(parsed.data.root),
+  };
+  cache.set(rigAbsPath, res);
+  return res;
+}
+
+async function validateSingleFile(
+  file: DiscoveredFile,
+  strict: boolean,
+  cwd: string,
+  rigCache: Map<string, CachedRigResult>,
+): Promise<FileValidationReport> {
+  const diagnostics: ValidationDiagnostic[] = [];
+  let rigDisplay: string | undefined;
+
+  let raw: string;
+  try {
+    raw = await readFile(file.absPath, "utf8");
+  } catch (err) {
+    diagnostics.push({
+      severity: "error",
+      code: "INVALID_JSON",
+      path: "(file)",
+      message: `Failed to read file: ${err instanceof Error ? err.message : String(err)}`,
+    });
+    return {
+      file: file.relPath,
+      kind: file.kind,
+      ok: false,
+      errors: 1,
+      warnings: 0,
+      diagnostics,
+    };
+  }
+
+  if (file.kind === "rig") {
+    const parsed = parseRigJson(raw);
+    if (!parsed.ok) {
+      for (const issue of parsed.errors) {
+        diagnostics.push(classifySchemaIssue(issue.path, issue.message));
+      }
+      rigCache.set(file.absPath, {
+        status: "invalid",
+        errorMessage: parsed.errors[0]?.message ?? "Rig schema error",
+      });
+    } else {
+      rigCache.set(file.absPath, {
+        status: "ok",
+        rig: parsed.data,
+        nodeIds: collectNodeIds(parsed.data.root),
+      });
+    }
+  } else if (file.kind === "pose") {
+    const parsed = parsePoseJson(raw);
+    if (!parsed.ok) {
+      for (const issue of parsed.errors) {
+        diagnostics.push(classifySchemaIssue(issue.path, issue.message));
+      }
+    } else {
+      const pose = parsed.data;
+      const resolvedRigAbs = resolveRigPath(file.absPath, pose.rig);
+      rigDisplay = toDisplayPath(resolvedRigAbs, cwd);
+      const rigResult = await loadRigCached(resolvedRigAbs, rigCache);
+
+      if (rigResult.status === "not_found") {
+        diagnostics.push({
+          severity: "error",
+          code: "RIG_NOT_FOUND",
+          path: "rig",
+          message: `Rig file not found at "${pose.rig}" (resolved: ${rigDisplay})`,
+        });
+      } else if (rigResult.status === "invalid") {
+        diagnostics.push({
+          severity: "error",
+          code: "RIG_INVALID",
+          path: "rig",
+          message: rigResult.errorMessage ?? `Referenced rig "${rigDisplay}" is invalid`,
+        });
+      } else if (rigResult.nodeIds) {
+        for (const nodeId of Object.keys(pose.nodes)) {
+          if (!rigResult.nodeIds.has(nodeId)) {
+            diagnostics.push({
+              severity: "warning",
+              code: "ORPHANED_NODE",
+              path: `nodes.${nodeId}`,
+              message: `Pose references unknown nodeId "${nodeId}" not present in rig "${rigDisplay}"`,
+            });
+          }
+        }
+      }
+    }
+  } else {
+    const parsed = parseAnimationJson(raw);
+    if (!parsed.ok) {
+      for (const issue of parsed.errors) {
+        diagnostics.push(classifySchemaIssue(issue.path, issue.message));
+      }
+    } else {
+      const anim = parsed.data;
+      const resolvedRigAbs = resolveRigPath(file.absPath, anim.rig);
+      rigDisplay = toDisplayPath(resolvedRigAbs, cwd);
+      const rigResult = await loadRigCached(resolvedRigAbs, rigCache);
+
+      if (rigResult.status === "not_found") {
+        diagnostics.push({
+          severity: "error",
+          code: "RIG_NOT_FOUND",
+          path: "rig",
+          message: `Rig file not found at "${anim.rig}" (resolved: ${rigDisplay})`,
+        });
+      } else if (rigResult.status === "invalid") {
+        diagnostics.push({
+          severity: "error",
+          code: "RIG_INVALID",
+          path: "rig",
+          message: rigResult.errorMessage ?? `Referenced rig "${rigDisplay}" is invalid`,
+        });
+      } else if (rigResult.nodeIds) {
+        anim.tracks.forEach((track, trackIdx) => {
+          if (!rigResult.nodeIds!.has(track.nodeId)) {
+            diagnostics.push({
+              severity: "warning",
+              code: "ORPHANED_NODE",
+              path: `tracks[${trackIdx}].nodeId`,
+              message: `Track references unknown nodeId "${track.nodeId}" not present in rig "${rigDisplay}"`,
+            });
+          }
+        });
+      }
+
+      anim.tracks.forEach((track, trackIdx) => {
+        track.keyframes.forEach((kf, kfIdx) => {
+          if (kf.time > anim.duration) {
+            diagnostics.push({
+              severity: "warning",
+              code: "KEYFRAME_BEYOND_DURATION",
+              path: `tracks[${trackIdx}].keyframes[${kfIdx}].time`,
+              message: `Keyframe time ${kf.time}s exceeds animation duration ${anim.duration}s`,
+            });
+          }
+        });
+      });
+    }
+  }
+
+  const errors = diagnostics.filter((d) => d.severity === "error").length;
+  const warnings = diagnostics.filter((d) => d.severity === "warning").length;
+  const ok = errors === 0 && (!strict || warnings === 0);
+
+  return {
+    file: file.relPath,
+    kind: file.kind,
+    ok,
+    ...(rigDisplay !== undefined ? { rig: rigDisplay } : {}),
+    errors,
+    warnings,
+    diagnostics,
+  };
+}
+
+function formatHumanValidate(output: ValidateJsonOutput): string {
+  const lines: string[] = [];
+  for (const report of output.files) {
+    const status = report.ok
+      ? report.warnings > 0
+        ? "WARN"
+        : "OK"
+      : "FAIL";
+    lines.push(`[${status}] ${report.file} (${report.kind})`);
+    for (const diag of report.diagnostics) {
+      lines.push(
+        `  ${diag.severity.toUpperCase()} [${diag.code}] ${diag.path}: ${diag.message}`,
+      );
+    }
+  }
+
+  const { filesChecked, filesValid, filesInvalid, errors, warnings } =
+    output.summary;
+  lines.push(
+    `Checked ${filesChecked} file${filesChecked === 1 ? "" : "s"}: ${filesValid} valid, ${filesInvalid} invalid (${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"})${output.strict ? " [strict]" : ""}.`,
+  );
+  return `${lines.join("\n")}\n`;
+}
+
+export async function runValidateCommand(
+  args: ValidateArgs,
+  io: CliIo,
+): Promise<ExitCode> {
+  const cwd = io.cwd ?? process.cwd();
+  const discovered = await discoverTargets(args.target, cwd);
+  const rigCache = new Map<string, CachedRigResult>();
+
+  const files: FileValidationReport[] = [];
+  for (const file of discovered.files) {
+    const report = await validateSingleFile(file, args.strict, cwd, rigCache);
+    files.push(report);
+  }
+
+  const totalErrors = files.reduce((sum, f) => sum + f.errors, 0);
+  const totalWarnings = files.reduce((sum, f) => sum + f.warnings, 0);
+  const filesValid = files.filter((f) => f.ok).length;
+  const filesInvalid = files.length - filesValid;
+  const ok = totalErrors === 0 && (!args.strict || totalWarnings === 0);
+
+  const output: ValidateJsonOutput = {
+    command: "validate",
+    ok,
+    strict: args.strict,
+    target: args.target,
+    summary: {
+      filesChecked: files.length,
+      filesValid,
+      filesInvalid,
+      errors: totalErrors,
+      warnings: totalWarnings,
+    },
+    files,
+  };
+
+  if (args.json) {
+    io.stdout(`${JSON.stringify(output, null, 2)}\n`);
+  } else {
+    io.stdout(formatHumanValidate(output));
+  }
+
+  return ok ? EXIT_OK : EXIT_DOMAIN_ERROR;
+}

@@ -1,0 +1,480 @@
+import { compensatePivotMove } from "./math";
+import { validateAnimation, validatePose, validateRig } from "./schema";
+import { pruneAnimationDocument, prunePoseDocument } from "./serialize";
+import { findNodeById, updateNode } from "./tree";
+import type {
+  AnimationDocument,
+  EasingType,
+  PartialTransform2D,
+  Point2D,
+  PoseDocument,
+  RigDocument,
+  Style,
+  TransformProperty,
+} from "./types";
+
+export const KEYFRAME_TIME_EPSILON = 1e-6;
+
+export interface PatchChange {
+  op: string;
+  target: string;
+  summary: string;
+}
+
+export interface PatchError {
+  path: string;
+  message: string;
+}
+
+export type PatchResult<T> =
+  | { ok: true; document: T; changes: PatchChange[] }
+  | { ok: false; errors: PatchError[] };
+
+export type RigPatchOp =
+  | { kind: "set-transform"; nodeId: string; patch: PartialTransform2D }
+  | {
+      kind: "set-pivot";
+      nodeId: string;
+      pivot: Partial<Point2D>;
+      compensate?: boolean;
+    }
+  | { kind: "set-style"; nodeId: string; style: Partial<Style> }
+  | { kind: "set-visible"; nodeId: string; visible: boolean }
+  | { kind: "rename"; nodeId: string; newName: string };
+
+export type PosePatchOp =
+  | { kind: "set-transform"; nodeId: string; patch: PartialTransform2D }
+  | { kind: "remove-node"; nodeId: string };
+
+export type AnimationPatchOp =
+  | {
+      kind: "set-keyframe";
+      nodeId: string;
+      property: TransformProperty;
+      time: number;
+      value: number;
+      easing?: EasingType;
+    }
+  | {
+      kind: "delete-keyframe";
+      nodeId: string;
+      property: TransformProperty;
+      time: number;
+    }
+  | {
+      kind: "set-meta";
+      duration?: number;
+      fps?: number;
+      loop?: boolean;
+    };
+
+function formatKV(obj: Record<string, unknown>): string {
+  return Object.entries(obj)
+    .filter(([, v]) => v !== undefined)
+    .map(([k, v]) => `${k}=${v}`)
+    .join(", ");
+}
+
+export function applyRigPatches(
+  rig: RigDocument,
+  ops: RigPatchOp[],
+): PatchResult<RigDocument> {
+  const errors: PatchError[] = [];
+  const changes: PatchChange[] = [];
+  let currentRoot = rig.root;
+
+  for (const op of ops) {
+    const targetNode = findNodeById(currentRoot, op.nodeId);
+    if (!targetNode) {
+      errors.push({
+        path: op.nodeId,
+        message: `Node "${op.nodeId}" not found in rig`,
+      });
+      continue;
+    }
+
+    switch (op.kind) {
+      case "set-transform": {
+        if (
+          op.patch.opacity !== undefined &&
+          (op.patch.opacity < 0 || op.patch.opacity > 1)
+        ) {
+          errors.push({
+            path: `${op.nodeId}.transform.opacity`,
+            message: `Opacity must be between 0 and 1 (got ${op.patch.opacity})`,
+          });
+          continue;
+        }
+        currentRoot = updateNode(currentRoot, op.nodeId, (node) => ({
+          ...node,
+          transform: {
+            ...node.transform,
+            ...op.patch,
+          },
+        }));
+        changes.push({
+          op: "set-transform",
+          target: op.nodeId,
+          summary: `Updated transform on "${op.nodeId}" (${formatKV(op.patch as Record<string, unknown>)})`,
+        });
+        break;
+      }
+
+      case "set-pivot": {
+        const nextPivot: Point2D = {
+          x: op.pivot.x ?? targetNode.pivot.x,
+          y: op.pivot.y ?? targetNode.pivot.y,
+        };
+        const compensate = Boolean(op.compensate);
+        currentRoot = updateNode(currentRoot, op.nodeId, (node) => ({
+          ...node,
+          pivot: {
+            ...node.pivot,
+            x: nextPivot.x,
+            y: nextPivot.y,
+          },
+          transform: compensate
+            ? compensatePivotMove(node.transform, node.pivot, nextPivot)
+            : node.transform,
+        }));
+        changes.push({
+          op: "set-pivot",
+          target: op.nodeId,
+          summary: `Set pivot on "${op.nodeId}" to (${nextPivot.x}, ${nextPivot.y})${compensate ? " with transform compensation" : ""}`,
+        });
+        break;
+      }
+
+      case "set-style": {
+        if (targetNode.type !== "shape") {
+          errors.push({
+            path: op.nodeId,
+            message: `Cannot set style on group node "${op.nodeId}" (only shape nodes have style)`,
+          });
+          continue;
+        }
+        if (op.style.strokeWidth !== undefined && op.style.strokeWidth < 0) {
+          errors.push({
+            path: `${op.nodeId}.style.strokeWidth`,
+            message: `strokeWidth must be >= 0 (got ${op.style.strokeWidth})`,
+          });
+          continue;
+        }
+        currentRoot = updateNode(currentRoot, op.nodeId, (node) => {
+          if (node.type !== "shape") return node;
+          return {
+            ...node,
+            style: {
+              ...node.style,
+              ...op.style,
+            },
+          };
+        });
+        changes.push({
+          op: "set-style",
+          target: op.nodeId,
+          summary: `Updated style on "${op.nodeId}" (${formatKV(op.style as Record<string, unknown>)})`,
+        });
+        break;
+      }
+
+      case "set-visible": {
+        currentRoot = updateNode(currentRoot, op.nodeId, (node) => ({
+          ...node,
+          visible: op.visible,
+        }));
+        changes.push({
+          op: "set-visible",
+          target: op.nodeId,
+          summary: `Set visibility on "${op.nodeId}" to ${op.visible}`,
+        });
+        break;
+      }
+
+      case "rename": {
+        if (op.newName.trim().length === 0) {
+          errors.push({
+            path: `${op.nodeId}.name`,
+            message: `Node name must be a non-empty string`,
+          });
+          continue;
+        }
+        currentRoot = updateNode(currentRoot, op.nodeId, (node) => ({
+          ...node,
+          name: op.newName,
+        }));
+        changes.push({
+          op: "rename",
+          target: op.nodeId,
+          summary: `Renamed "${op.nodeId}" to "${op.newName}"`,
+        });
+        break;
+      }
+    }
+  }
+
+  if (errors.length > 0) {
+    return { ok: false, errors };
+  }
+
+  const candidate: RigDocument = {
+    ...rig,
+    root: currentRoot,
+  };
+
+  const validated = validateRig(candidate);
+  if (!validated.ok) {
+    return { ok: false, errors: validated.errors };
+  }
+
+  return {
+    ok: true,
+    document: validated.data,
+    changes,
+  };
+}
+
+export function applyPosePatches(
+  pose: PoseDocument,
+  ops: PosePatchOp[],
+): PatchResult<PoseDocument> {
+  const errors: PatchError[] = [];
+  const changes: PatchChange[] = [];
+  const nextNodes: Record<string, PartialTransform2D> = {};
+
+  for (const [k, v] of Object.entries(pose.nodes)) {
+    nextNodes[k] = { ...v };
+  }
+
+  for (const op of ops) {
+    switch (op.kind) {
+      case "set-transform": {
+        if (
+          op.patch.opacity !== undefined &&
+          (op.patch.opacity < 0 || op.patch.opacity > 1)
+        ) {
+          errors.push({
+            path: `nodes.${op.nodeId}.opacity`,
+            message: `Opacity must be between 0 and 1 (got ${op.patch.opacity})`,
+          });
+          continue;
+        }
+        const existed = Object.prototype.hasOwnProperty.call(
+          nextNodes,
+          op.nodeId,
+        );
+        nextNodes[op.nodeId] = {
+          ...(nextNodes[op.nodeId] ?? {}),
+          ...op.patch,
+        };
+        changes.push({
+          op: "set-transform",
+          target: op.nodeId,
+          summary: `${existed ? "Updated" : "Added"} pose override for "${op.nodeId}" (${formatKV(op.patch as Record<string, unknown>)})`,
+        });
+        break;
+      }
+
+      case "remove-node": {
+        if (!Object.prototype.hasOwnProperty.call(nextNodes, op.nodeId)) {
+          errors.push({
+            path: `nodes.${op.nodeId}`,
+            message: `Node "${op.nodeId}" is not present in pose`,
+          });
+          continue;
+        }
+        delete nextNodes[op.nodeId];
+        changes.push({
+          op: "remove-node",
+          target: op.nodeId,
+          summary: `Removed pose override for "${op.nodeId}"`,
+        });
+        break;
+      }
+    }
+  }
+
+  if (errors.length > 0) {
+    return { ok: false, errors };
+  }
+
+  const candidate = prunePoseDocument({
+    ...pose,
+    nodes: nextNodes,
+  });
+
+  const validated = validatePose(candidate);
+  if (!validated.ok) {
+    return { ok: false, errors: validated.errors };
+  }
+
+  return {
+    ok: true,
+    document: validated.data,
+    changes,
+  };
+}
+
+export function applyAnimationPatches(
+  anim: AnimationDocument,
+  ops: AnimationPatchOp[],
+): PatchResult<AnimationDocument> {
+  const errors: PatchError[] = [];
+  const changes: PatchChange[] = [];
+
+  let duration = anim.duration;
+  let fps = anim.fps;
+  let loop = anim.loop;
+  const tracks = anim.tracks.map((t) => ({
+    ...t,
+    keyframes: t.keyframes.map((kf) => ({ ...kf })),
+  }));
+
+  for (const op of ops) {
+    switch (op.kind) {
+      case "set-keyframe": {
+        if (!Number.isFinite(op.time) || op.time < 0) {
+          errors.push({
+            path: `${op.nodeId}.${op.property}@${op.time}`,
+            message: `Keyframe time must be >= 0 (got ${op.time})`,
+          });
+          continue;
+        }
+        if (!Number.isFinite(op.value)) {
+          errors.push({
+            path: `${op.nodeId}.${op.property}@${op.time}`,
+            message: `Keyframe value must be a finite number`,
+          });
+          continue;
+        }
+        if (op.property === "opacity" && (op.value < 0 || op.value > 1)) {
+          errors.push({
+            path: `${op.nodeId}.${op.property}@${op.time}`,
+            message: `Opacity keyframe value must be between 0 and 1 (got ${op.value})`,
+          });
+          continue;
+        }
+
+        let track = tracks.find(
+          (t) => t.nodeId === op.nodeId && t.property === op.property,
+        );
+        if (!track) {
+          track = {
+            nodeId: op.nodeId,
+            property: op.property,
+            keyframes: [],
+          };
+          tracks.push(track);
+        }
+
+        const existingIdx = track.keyframes.findIndex(
+          (kf) => Math.abs(kf.time - op.time) <= KEYFRAME_TIME_EPSILON,
+        );
+        if (existingIdx >= 0) {
+          const prev = track.keyframes[existingIdx];
+          track.keyframes[existingIdx] = {
+            ...prev,
+            time: op.time,
+            value: op.value,
+            ...(op.easing !== undefined ? { easing: op.easing } : {}),
+          };
+        } else {
+          track.keyframes.push({
+            time: op.time,
+            value: op.value,
+            ...(op.easing !== undefined ? { easing: op.easing } : {}),
+          });
+        }
+
+        changes.push({
+          op: "set-keyframe",
+          target: `${op.nodeId}.${op.property}@${op.time}`,
+          summary: `${existingIdx >= 0 ? "Updated" : "Added"} keyframe ${op.nodeId}.${op.property} at t=${op.time}s -> ${op.value}${op.easing ? ` (${op.easing})` : ""}`,
+        });
+        break;
+      }
+
+      case "delete-keyframe": {
+        const track = tracks.find(
+          (t) => t.nodeId === op.nodeId && t.property === op.property,
+        );
+        const kfIdx = track
+          ? track.keyframes.findIndex(
+              (kf) => Math.abs(kf.time - op.time) <= KEYFRAME_TIME_EPSILON,
+            )
+          : -1;
+
+        if (!track || kfIdx < 0) {
+          errors.push({
+            path: `${op.nodeId}.${op.property}@${op.time}`,
+            message: `Keyframe not found at ${op.nodeId}.${op.property}@${op.time}`,
+          });
+          continue;
+        }
+
+        track.keyframes.splice(kfIdx, 1);
+        changes.push({
+          op: "delete-keyframe",
+          target: `${op.nodeId}.${op.property}@${op.time}`,
+          summary: `Deleted keyframe ${op.nodeId}.${op.property} at t=${op.time}s`,
+        });
+        break;
+      }
+
+      case "set-meta": {
+        if (op.duration !== undefined) {
+          if (!Number.isFinite(op.duration) || op.duration <= 0) {
+            errors.push({
+              path: "duration",
+              message: `Animation duration must be positive (got ${op.duration})`,
+            });
+            continue;
+          }
+          duration = op.duration;
+        }
+        if (op.fps !== undefined) {
+          if (!Number.isFinite(op.fps) || op.fps <= 0) {
+            errors.push({
+              path: "fps",
+              message: `Animation fps must be positive (got ${op.fps})`,
+            });
+            continue;
+          }
+          fps = op.fps;
+        }
+        if (op.loop !== undefined) {
+          loop = op.loop;
+        }
+        changes.push({
+          op: "set-meta",
+          target: "meta",
+          summary: `Updated animation metadata (${formatKV({ duration: op.duration, fps: op.fps, loop: op.loop })})`,
+        });
+        break;
+      }
+    }
+  }
+
+  if (errors.length > 0) {
+    return { ok: false, errors };
+  }
+
+  const candidate = pruneAnimationDocument({
+    ...anim,
+    duration,
+    fps,
+    loop,
+    tracks,
+  });
+
+  const validated = validateAnimation(candidate);
+  if (!validated.ok) {
+    return { ok: false, errors: validated.errors };
+  }
+
+  return {
+    ok: true,
+    document: validated.data,
+    changes,
+  };
+}

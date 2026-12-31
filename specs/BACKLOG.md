@@ -2,18 +2,16 @@
 
 Queued feature specs for future iterations. Pull any item into `/speckit-specify` when ready to design and build it.
 
-## Active / Next Up
+## Completed Specs
 
-- **`001-core-rig-editor`** *(Drafted — see [spec.md](./001-core-rig-editor/spec.md))*
+- **`001-core-rig-editor`** *(Completed — see [spec.md](./001-core-rig-editor/spec.md))*
   Lean v1: modular `rig.vstudio.json` + `*.pose.json` + `*.anim.json` schemas, hierarchical groups with joint pivots, local web editor with disk sync, direct canvas manipulation, keyframe timeline, starter mascot folder, and SVG export.
+- **`002-agent-cli-render`** *(Completed — see [spec.md](./002-agent-cli-render/spec.md))*
+  Agent CLI (`vstudio`) with `validate`, `inspect`, `render` (headless PNG/SVG frames, labeled contact sheets, world-space pivot overlays), and atomic semantic `patch` operations.
 
 ---
 
 ## Queued Specs (Prioritized)
-
-### 002 — Agent CLI & Visual Feedback Loop
-- CLI (`vstudio`) to validate rig, pose, and animation files against schemas, inspect rig hierarchies/clips, and apply semantic patches (e.g., update a keyframe, recolor a group, adjust a pivot).
-- Headless frame/contact-sheet renderer (export specific timestamps or a filmstrip PNG) so an agent can visually inspect its own character art and animation poses and self-correct.
 
 ### 003 — Character Swap Slots (Drawing Substitutions)
 - Named variant slots inside a group (e.g., `eyes`: `neutral | happy | blink | surprised`; `mouth`: `A | E | O | M | smile | frown`; `hand`: `open | fist | point`; turnaround views).

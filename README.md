@@ -42,6 +42,34 @@ All three file formats use `"schemaVersion": "1.0"`, UTF-8 JSON with 2-space ind
 - **Pose (`poses/*.pose.json`)**: References `"rig": "../rig.vstudio.json"` and maps semantic `nodeId`s under `nodes` to sparse absolute local transform overrides; omitted properties inherit from the rig rest pose.
 - **Animation (`animations/*.anim.json`)**: References `"rig": "../rig.vstudio.json"` with `duration`, `fps`, `loop`, and `tracks` (`nodeId`, `property`, `keyframes`). Each keyframe has `{ time, value, easing }` where `easing` is `"linear" | "easeIn" | "easeOut" | "easeInOut" | "step"`. Editing a pose or animation file never mutates `rig.vstudio.json`, and external edits on disk hot-reload live in the studio.
 
+## Agent CLI (`vstudio`)
+
+Vector Studio includes a zero-browser Node CLI (`vstudio`) for autonomous agent validation, compact rig inspection, headless PNG/SVG rendering, and atomic semantic patching:
+
+```bash
+npm run build:cli
+
+# 1. Validate schemas, duplicate IDs, relative rig refs, and orphaned nodeIds
+node ./bin/vstudio.mjs validate characters/ --strict --json
+
+# 2. Compact semantic inspection (no raw SVG path dumps by default)
+node ./bin/vstudio.mjs inspect characters/monkeysee
+node ./bin/vstudio.mjs inspect characters/monkeysee --node right_upper_arm --json
+
+# 3. Headless PNG/SVG frame & labeled contact-sheet rendering (with world-space pivots)
+node ./bin/vstudio.mjs render characters/starter-mascot/rig.vstudio.json --out tmp/pip.png
+node ./bin/vstudio.mjs render characters/starter-mascot/animations/wave.anim.json \
+  --frames 6 --contact-sheet --cols 3 --show-pivots --out tmp/wave-sheet.png
+
+# 4. Atomic, schema-validated semantic patches (--dry-run supported)
+node ./bin/vstudio.mjs patch characters/starter-mascot/rig.vstudio.json \
+  --set-pivot right_upper_arm x=335,y=252 --compensate --dry-run --json
+node ./bin/vstudio.mjs patch characters/starter-mascot/animations/wave.anim.json \
+  --set-keyframe node=right_upper_arm,prop=rotation,time=0.5,value=-135,easing=easeInOut
+```
+
+All subcommands support `--json` (strictly one valid JSON object on `stdout`) and deterministic exit codes (`0` = valid/ok, `1` = domain/schema error, `2` = usage/I/O error).
+
 ## Keyboard Shortcuts
 
 | Shortcut | Action |
@@ -59,5 +87,7 @@ All three file formats use `"schemaVersion": "1.0"`, UTF-8 JSON with 2-space ind
 This repository uses [GitHub Spec Kit](https://github.com/github/spec-kit) with the Antigravity (`agy`) integration:
 
 - **Constitution**: [`.specify/memory/constitution.md`](.specify/memory/constitution.md) — core architectural principles.
-- **Feature Backlog**: [`specs/BACKLOG.md`](specs/BACKLOG.md) — queued future specs (agent CLI & render loop, swap slots/expressions, bezier editing, onion skinning, IK, exports, Antigravity plugin/skill).
-- **Current Spec**: [`specs/001-core-rig-editor/spec.md`](specs/001-core-rig-editor/spec.md) — Lean v1 Core Rig & Keyframe Editor (see also [`data-model.md`](specs/001-core-rig-editor/data-model.md), [`plan.md`](specs/001-core-rig-editor/plan.md), and [`tasks.md`](specs/001-core-rig-editor/tasks.md)).
+- **Feature Backlog**: [`specs/BACKLOG.md`](specs/BACKLOG.md) — completed and queued specs (swap slots/expressions, bezier editing, onion skinning, IK, exports, Antigravity plugin/skill).
+- **Completed Specs**:
+  - [`specs/001-core-rig-editor/spec.md`](specs/001-core-rig-editor/spec.md) — Lean v1 Core Rig & Keyframe Editor.
+  - [`specs/002-agent-cli-render/spec.md`](specs/002-agent-cli-render/spec.md) — Agent CLI & Visual Feedback Loop (`vstudio`).

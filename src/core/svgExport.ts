@@ -1,6 +1,24 @@
 import { evaluateScene, type EvaluateSceneOptions } from "./evaluate";
-import { formatSvgNumber, matrixToSvg } from "./math";
-import type { EvaluatedNode, RigDocument, RigNode, ShapeNode } from "./types";
+import { applyMatrixToPoint, formatSvgNumber, matrixToSvg } from "./math";
+import type {
+  EvaluatedNode,
+  EvaluationResult,
+  RigDocument,
+  RigNode,
+  ShapeNode,
+} from "./types";
+
+export interface SvgExportOptions extends EvaluateSceneOptions {
+  background?: string;
+  showPivots?: boolean;
+  pivotLabels?: boolean;
+}
+
+export type ExportFrameOptions = SvgExportOptions;
+
+export interface PivotOverlayOptions {
+  showLabels?: boolean;
+}
 
 function escapeXmlAttr(value: string): string {
   return value
@@ -8,6 +26,17 @@ function escapeXmlAttr(value: string): string {
     .replace(/"/g, "&quot;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
+}
+
+function escapeXmlText(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
 }
 
 function buildStyleAttrs(node: ShapeNode): string {
@@ -114,29 +143,155 @@ function renderNode(
 }
 
 /**
+ * Renders world-space pivot crosshair markers for every visible group node
+ * in `<g id="__vstudio_pivots__">`.
+ */
+export function renderWorldPivotOverlay(
+  rig: RigDocument,
+  evaluated: EvaluationResult,
+  options?: PivotOverlayOptions,
+): string {
+  const showLabels = options?.showLabels ?? true;
+  const minDim = Math.min(rig.canvas.width, rig.canvas.height);
+  const r = clamp(minDim * 0.01, 4, 8);
+  const arm = r * 1.8;
+  const dotR = r * 0.65;
+
+  const markerLines: string[] = [];
+
+  for (const entry of evaluated.drawOrder) {
+    if (entry.node.type !== "group" || !entry.effectiveVisible) {
+      continue;
+    }
+
+    const worldPivot = applyMatrixToPoint(entry.worldMatrix, entry.node.pivot);
+    const px = formatSvgNumber(worldPivot.x);
+    const py = formatSvgNumber(worldPivot.y);
+    const x1 = formatSvgNumber(worldPivot.x - arm);
+    const x2 = formatSvgNumber(worldPivot.x + arm);
+    const y1 = formatSvgNumber(worldPivot.y - arm);
+    const y2 = formatSvgNumber(worldPivot.y + arm);
+
+    const isRoot = entry.node.id === rig.root.id;
+    const accent = isRoot ? "#f59e0b" : "#ff2e97";
+
+    markerLines.push(
+      `    <g data-pivot-node="${escapeXmlAttr(entry.node.id)}" data-pivot-x="${px}" data-pivot-y="${py}">`,
+    );
+    // Dark halo underneath for contrast on any artwork
+    markerLines.push(
+      `      <line x1="${x1}" y1="${py}" x2="${x2}" y2="${py}" stroke="#0f172a" stroke-width="3.5" stroke-linecap="round" />`,
+    );
+    markerLines.push(
+      `      <line x1="${px}" y1="${y1}" x2="${px}" y2="${y2}" stroke="#0f172a" stroke-width="3.5" stroke-linecap="round" />`,
+    );
+    // Crisp accent crosshair
+    markerLines.push(
+      `      <line x1="${x1}" y1="${py}" x2="${x2}" y2="${py}" stroke="${accent}" stroke-width="1.75" stroke-linecap="round" />`,
+    );
+    markerLines.push(
+      `      <line x1="${px}" y1="${y1}" x2="${px}" y2="${y2}" stroke="${accent}" stroke-width="1.75" stroke-linecap="round" />`,
+    );
+    // Center dot
+    markerLines.push(
+      `      <circle cx="${px}" cy="${py}" r="${formatSvgNumber(dotR)}" fill="#ffffff" stroke="${accent}" stroke-width="1.75" />`,
+    );
+
+    if (showLabels) {
+      const label = entry.node.id;
+      const pillHeight = 16;
+      const pillWidth = Math.max(24, label.length * 6.8 + 10);
+      const pillX = worldPivot.x + r + 4;
+      const pillY = worldPivot.y - r - pillHeight / 2;
+      const textX = pillX + 5;
+      const textY = pillY + 11.5;
+
+      markerLines.push(
+        `      <rect x="${formatSvgNumber(pillX)}" y="${formatSvgNumber(pillY)}" width="${formatSvgNumber(pillWidth)}" height="${formatSvgNumber(pillHeight)}" rx="3" fill="#0f172a" fill-opacity="0.82" />`,
+      );
+      markerLines.push(
+        `      <text x="${formatSvgNumber(textX)}" y="${formatSvgNumber(textY)}" font-family="DejaVu Sans Mono, Liberation Mono, Menlo, Consolas, monospace" font-size="11" fill="#f8fafc">${escapeXmlText(label)}</text>`,
+      );
+    }
+
+    markerLines.push("    </g>");
+  }
+
+  if (markerLines.length === 0) {
+    return `  <g id="__vstudio_pivots__" />`;
+  }
+
+  return [
+    `  <g id="__vstudio_pivots__">`,
+    ...markerLines,
+    "  </g>",
+  ].join("\n");
+}
+
+/**
+ * Renders the inner SVG markup of a single frame (background rect, evaluated
+ * scene tree, and optional world-space pivot overlay) without the outer `<svg>` wrapper.
+ * Used both by `exportFrameToSvg` and nested `<svg>` tiles in contact sheets.
+ */
+export function renderFrameInnerSvg(
+  rig: RigDocument,
+  options?: SvgExportOptions,
+): string {
+  const evaluated = evaluateScene(rig, options);
+  const { width, height } = rig.canvas;
+  const effectiveBackground =
+    options?.background !== undefined
+      ? options.background
+      : rig.canvas.background;
+
+  const lines: string[] = [];
+
+  if (
+    effectiveBackground &&
+    effectiveBackground !== "none" &&
+    effectiveBackground !== "transparent"
+  ) {
+    lines.push(
+      `  <rect width="${formatSvgNumber(width)}" height="${formatSvgNumber(height)}" fill="${escapeXmlAttr(effectiveBackground)}" />`,
+    );
+  }
+
+  const rootSvg = renderNode(rig.root, evaluated.nodes, 1);
+  if (rootSvg) {
+    lines.push(rootSvg);
+  }
+
+  if (options?.showPivots) {
+    lines.push(
+      renderWorldPivotOverlay(rig, evaluated, {
+        showLabels: options.pivotLabels ?? true,
+      }),
+    );
+  }
+
+  return lines.join("\n");
+}
+
+/** Alias for `renderFrameInnerSvg`. */
+export const exportFrameInnerSvg = renderFrameInnerSvg;
+
+/**
  * Exports a single evaluated frame (rest pose, saved pose, or animation timestamp)
  * as a clean, standalone `.svg` string matching the canvas 1:1.
  */
 export function exportFrameToSvg(
   rig: RigDocument,
-  options?: EvaluateSceneOptions,
+  options?: SvgExportOptions,
 ): string {
-  const { nodes } = evaluateScene(rig, options);
-  const { width, height, background } = rig.canvas;
+  const { width, height } = rig.canvas;
+  const inner = renderFrameInnerSvg(rig, options);
 
   const lines: string[] = [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${formatSvgNumber(width)} ${formatSvgNumber(height)}" width="${formatSvgNumber(width)}" height="${formatSvgNumber(height)}">`,
   ];
 
-  if (background && background !== "none" && background !== "transparent") {
-    lines.push(
-      `  <rect width="${formatSvgNumber(width)}" height="${formatSvgNumber(height)}" fill="${escapeXmlAttr(background)}" />`,
-    );
-  }
-
-  const rootSvg = renderNode(rig.root, nodes, 1);
-  if (rootSvg) {
-    lines.push(rootSvg);
+  if (inner.length > 0) {
+    lines.push(inner);
   }
 
   lines.push("</svg>");

@@ -1,0 +1,404 @@
+import { findNodeById, findParentOf } from "./tree";
+import type {
+  AnimationDocument,
+  PartialTransform2D,
+  PoseDocument,
+  RigDocument,
+  RigNode,
+  ShapeGeometry,
+  Transform2D,
+  TransformProperty,
+} from "./types";
+
+export interface CompactTransform {
+  x?: number;
+  y?: number;
+  rotation?: number;
+  scaleX?: number;
+  scaleY?: number;
+  opacity?: number;
+}
+
+export interface NodeTreeSummary {
+  id: string;
+  name: string;
+  type: "group" | "shape";
+  visible: boolean;
+  pivot: { x: number; y: number };
+  transform?: CompactTransform;
+  shapeKind?: ShapeGeometry["kind"];
+  geometry?: GeometrySummary;
+  childCount?: number;
+  children?: NodeTreeSummary[];
+}
+
+export interface GeometrySummary {
+  kind: ShapeGeometry["kind"];
+  summary: string;
+  raw?: Record<string, unknown>;
+}
+
+export interface RigInspectionSummary {
+  file: string;
+  name: string;
+  schemaVersion: "1.0";
+  canvas: { width: number; height: number; background: string };
+  stats: {
+    totalNodes: number;
+    groups: number;
+    shapes: number;
+  };
+  tree: NodeTreeSummary;
+}
+
+export interface NodeInspectionDetail {
+  id: string;
+  name: string;
+  type: "group" | "shape";
+  parentId: string | null;
+  childIds: string[];
+  visible: boolean;
+  pivot: { x: number; y: number };
+  transform: {
+    x: number;
+    y: number;
+    rotation: number;
+    scaleX: number;
+    scaleY: number;
+    opacity: number;
+  };
+  style?: {
+    fill: string;
+    stroke: string;
+    strokeWidth: number;
+    strokeLinecap?: string;
+    strokeLinejoin?: string;
+  };
+  geometry?: GeometrySummary;
+}
+
+export interface PoseInspectionSummary {
+  file: string;
+  name: string;
+  schemaVersion: "1.0";
+  rig: string;
+  rigResolved: boolean;
+  rigError?: string;
+  nodeCount: number;
+  nodes: Array<{
+    nodeId: string;
+    overrides: CompactTransform;
+  }>;
+}
+
+export interface AnimationInspectionSummary {
+  file: string;
+  name: string;
+  schemaVersion: "1.0";
+  rig: string;
+  rigResolved: boolean;
+  rigError?: string;
+  duration: number;
+  fps: number;
+  loop: boolean;
+  trackCount: number;
+  trackedNodes: string[];
+  tracks: Array<{
+    nodeId: string;
+    property: TransformProperty;
+    keyframeCount: number;
+    timeRange: [number, number] | null;
+    valueRange: [number, number] | null;
+  }>;
+}
+
+export interface InspectOptions {
+  fullGeometry?: boolean;
+}
+
+export function compactTransform(
+  transform: Transform2D,
+): CompactTransform | undefined {
+  const out: CompactTransform = {};
+  let hasAny = false;
+
+  if (transform.x !== 0) {
+    out.x = transform.x;
+    hasAny = true;
+  }
+  if (transform.y !== 0) {
+    out.y = transform.y;
+    hasAny = true;
+  }
+  if (transform.rotation !== 0) {
+    out.rotation = transform.rotation;
+    hasAny = true;
+  }
+  if (transform.scaleX !== 1) {
+    out.scaleX = transform.scaleX;
+    hasAny = true;
+  }
+  if (transform.scaleY !== 1) {
+    out.scaleY = transform.scaleY;
+    hasAny = true;
+  }
+  if (transform.opacity !== 1) {
+    out.opacity = transform.opacity;
+    hasAny = true;
+  }
+
+  return hasAny ? out : undefined;
+}
+
+export function compactPartialTransform(
+  partial: PartialTransform2D,
+): CompactTransform {
+  const out: CompactTransform = {};
+  if (partial.x !== undefined) out.x = partial.x;
+  if (partial.y !== undefined) out.y = partial.y;
+  if (partial.rotation !== undefined) out.rotation = partial.rotation;
+  if (partial.scaleX !== undefined) out.scaleX = partial.scaleX;
+  if (partial.scaleY !== undefined) out.scaleY = partial.scaleY;
+  if (partial.opacity !== undefined) out.opacity = partial.opacity;
+  return out;
+}
+
+export function summarizeGeometry(
+  geometry: ShapeGeometry,
+  fullGeometry = false,
+): GeometrySummary {
+  let summary: string;
+
+  switch (geometry.kind) {
+    case "path": {
+      const commands = geometry.d.match(/[MmZzLlHhVvCcSsQqTtAa]/g)?.length ?? 0;
+      summary = `path (${geometry.d.length} chars, ${commands} commands)`;
+      break;
+    }
+    case "rect": {
+      const extras: string[] = [];
+      if (geometry.rx !== undefined) extras.push(`rx=${geometry.rx}`);
+      if (geometry.ry !== undefined) extras.push(`ry=${geometry.ry}`);
+      const suffix = extras.length > 0 ? `, ${extras.join(", ")}` : "";
+      summary = `rect (x=${geometry.x}, y=${geometry.y}, width=${geometry.width}, height=${geometry.height}${suffix})`;
+      break;
+    }
+    case "circle":
+      summary = `circle (cx=${geometry.cx}, cy=${geometry.cy}, r=${geometry.r})`;
+      break;
+    case "ellipse":
+      summary = `ellipse (cx=${geometry.cx}, cy=${geometry.cy}, rx=${geometry.rx}, ry=${geometry.ry})`;
+      break;
+    case "polygon": {
+      const trimmed = geometry.points.trim();
+      const pointCount = trimmed
+        ? trimmed.split(/\s+/).filter(Boolean).length
+        : 0;
+      summary = `polygon (${pointCount} points, ${geometry.points.length} chars)`;
+      break;
+    }
+    case "line":
+      summary = `line (${geometry.x1},${geometry.y1} -> ${geometry.x2},${geometry.y2})`;
+      break;
+  }
+
+  return {
+    kind: geometry.kind,
+    summary,
+    ...(fullGeometry
+      ? { raw: { ...(geometry as unknown as Record<string, unknown>) } }
+      : {}),
+  };
+}
+
+export function inspectRig(
+  rig: RigDocument,
+  file: string,
+  options?: InspectOptions,
+): RigInspectionSummary {
+  const fullGeometry = Boolean(options?.fullGeometry);
+  let totalNodes = 0;
+  let groups = 0;
+  let shapes = 0;
+
+  const visit = (node: RigNode): NodeTreeSummary => {
+    totalNodes += 1;
+    const compact = compactTransform(node.transform);
+
+    if (node.type === "group") {
+      groups += 1;
+      const children = node.children.map(visit);
+      return {
+        id: node.id,
+        name: node.name,
+        type: "group",
+        visible: node.visible,
+        pivot: { x: node.pivot.x, y: node.pivot.y },
+        ...(compact ? { transform: compact } : {}),
+        childCount: children.length,
+        children,
+      };
+    }
+
+    shapes += 1;
+    return {
+      id: node.id,
+      name: node.name,
+      type: "shape",
+      visible: node.visible,
+      pivot: { x: node.pivot.x, y: node.pivot.y },
+      ...(compact ? { transform: compact } : {}),
+      shapeKind: node.geometry.kind,
+      ...(fullGeometry
+        ? { geometry: summarizeGeometry(node.geometry, true) }
+        : {}),
+    };
+  };
+
+  const tree = visit(rig.root);
+
+  return {
+    file,
+    name: rig.name,
+    schemaVersion: rig.schemaVersion,
+    canvas: {
+      width: rig.canvas.width,
+      height: rig.canvas.height,
+      background: rig.canvas.background,
+    },
+    stats: {
+      totalNodes,
+      groups,
+      shapes,
+    },
+    tree,
+  };
+}
+
+export function inspectNode(
+  rig: RigDocument,
+  nodeId: string,
+  options?: InspectOptions,
+): NodeInspectionDetail | null {
+  const node = findNodeById(rig.root, nodeId);
+  if (!node) {
+    return null;
+  }
+
+  const parent = findParentOf(rig.root, nodeId);
+  const base: NodeInspectionDetail = {
+    id: node.id,
+    name: node.name,
+    type: node.type,
+    parentId: parent ? parent.id : null,
+    childIds: node.type === "group" ? node.children.map((c) => c.id) : [],
+    visible: node.visible,
+    pivot: { x: node.pivot.x, y: node.pivot.y },
+    transform: {
+      x: node.transform.x,
+      y: node.transform.y,
+      rotation: node.transform.rotation,
+      scaleX: node.transform.scaleX,
+      scaleY: node.transform.scaleY,
+      opacity: node.transform.opacity,
+    },
+  };
+
+  if (node.type === "shape") {
+    base.style = {
+      fill: node.style.fill,
+      stroke: node.style.stroke,
+      strokeWidth: node.style.strokeWidth,
+      ...(node.style.strokeLinecap !== undefined
+        ? { strokeLinecap: node.style.strokeLinecap }
+        : {}),
+      ...(node.style.strokeLinejoin !== undefined
+        ? { strokeLinejoin: node.style.strokeLinejoin }
+        : {}),
+    };
+    base.geometry = summarizeGeometry(
+      node.geometry,
+      Boolean(options?.fullGeometry),
+    );
+  }
+
+  return base;
+}
+
+export function inspectPose(
+  pose: PoseDocument,
+  file: string,
+  rigStatus: { rigResolved: boolean; rigError?: string },
+): PoseInspectionSummary {
+  const nodes = Object.entries(pose.nodes).map(([nodeId, overrides]) => ({
+    nodeId,
+    overrides: compactPartialTransform(overrides),
+  }));
+
+  return {
+    file,
+    name: pose.name,
+    schemaVersion: pose.schemaVersion,
+    rig: pose.rig,
+    rigResolved: rigStatus.rigResolved,
+    ...(rigStatus.rigError !== undefined ? { rigError: rigStatus.rigError } : {}),
+    nodeCount: nodes.length,
+    nodes,
+  };
+}
+
+export function inspectAnimation(
+  anim: AnimationDocument,
+  file: string,
+  rigStatus: { rigResolved: boolean; rigError?: string },
+): AnimationInspectionSummary {
+  const trackedSet = new Set<string>();
+  const trackedNodes: string[] = [];
+
+  const tracks = anim.tracks.map((track) => {
+    if (!trackedSet.has(track.nodeId)) {
+      trackedSet.add(track.nodeId);
+      trackedNodes.push(track.nodeId);
+    }
+
+    let timeRange: [number, number] | null = null;
+    let valueRange: [number, number] | null = null;
+    if (track.keyframes.length > 0) {
+      let minT = Infinity;
+      let maxT = -Infinity;
+      let minV = Infinity;
+      let maxV = -Infinity;
+      for (const kf of track.keyframes) {
+        if (kf.time < minT) minT = kf.time;
+        if (kf.time > maxT) maxT = kf.time;
+        if (kf.value < minV) minV = kf.value;
+        if (kf.value > maxV) maxV = kf.value;
+      }
+      timeRange = [minT, maxT];
+      valueRange = [minV, maxV];
+    }
+
+    return {
+      nodeId: track.nodeId,
+      property: track.property,
+      keyframeCount: track.keyframes.length,
+      timeRange,
+      valueRange,
+    };
+  });
+
+  return {
+    file,
+    name: anim.name,
+    schemaVersion: anim.schemaVersion,
+    rig: anim.rig,
+    rigResolved: rigStatus.rigResolved,
+    ...(rigStatus.rigError !== undefined ? { rigError: rigStatus.rigError } : {}),
+    duration: anim.duration,
+    fps: anim.fps,
+    loop: anim.loop,
+    trackCount: tracks.length,
+    trackedNodes,
+    tracks,
+  };
+}

@@ -7,7 +7,10 @@ import {
   parsePoseJson,
   parseRigJson,
 } from "../../src/core/schema";
-import { exportFrameToSvg } from "../../src/core/svgExport";
+import {
+  exportFrameToSvg,
+  renderFrameInnerSvg,
+} from "../../src/core/svgExport";
 import {
   DEFAULT_TRANSFORM,
   type AnimationDocument,
@@ -170,6 +173,90 @@ describe("standalone SVG export", () => {
     };
     const animSvg = exportFrameToSvg(rig, { animation, time: 0.5 });
     expect(animSvg).toContain('id="arm" transform="matrix(1 0 0 1 20 0)"');
+  });
+
+  it("supports background overrides including transparent and custom colors", () => {
+    const rig = makeFullRig();
+
+    const transparentSvg = exportFrameToSvg(rig, { background: "transparent" });
+    expect(transparentSvg).not.toContain('fill="#0f172a"');
+    expect(transparentSvg).not.toContain('<rect width="500" height="400"');
+
+    const whiteSvg = exportFrameToSvg(rig, { background: "#ffffff" });
+    expect(whiteSvg).toContain('<rect width="500" height="400" fill="#ffffff" />');
+  });
+
+  it("renders inner frame SVG without outer <svg> wrapper via renderFrameInnerSvg", () => {
+    const rig = makeFullRig();
+    const inner = renderFrameInnerSvg(rig);
+    expect(inner).not.toContain("<svg");
+    expect(inner).not.toContain("</svg>");
+    expect(inner).toContain('<rect width="500" height="400" fill="#0f172a" />');
+    expect(inner).toContain('<g id="root"');
+  });
+
+  it("renders world-space pivot overlays above artwork with distinct root styling and optional labels", () => {
+    const rig = makeFullRig();
+    // Add a hidden group to ensure hidden groups are excluded from pivot overlay
+    rig.root.children.push({
+      id: "hidden_group",
+      name: "Hidden Group",
+      type: "group",
+      visible: false,
+      pivot: { x: 10, y: 10 },
+      transform: { ...DEFAULT_TRANSFORM },
+      children: [],
+    });
+
+    // Translate root by (20, -10) so world-space pivots shift accordingly
+    const pose: PoseDocument = {
+      schemaVersion: "1.0",
+      type: "pose",
+      name: "Shifted",
+      rig: "../rig.vstudio.json",
+      nodes: {
+        root: { x: 20, y: -10 },
+        arm: { x: 5, y: 15 },
+      },
+    };
+
+    const withLabels = exportFrameToSvg(rig, {
+      pose,
+      showPivots: true,
+      pivotLabels: true,
+    });
+
+    // Pivot overlay appears after root group
+    const rootEndIdx = withLabels.indexOf("</g>\n  <g id=\"__vstudio_pivots__\">");
+    expect(rootEndIdx).toBeGreaterThan(-1);
+
+    // Root world pivot: (250 + 20, 200 - 10) = (270, 190) with amber #f59e0b
+    expect(withLabels).toContain(
+      'data-pivot-node="root" data-pivot-x="270" data-pivot-y="190"',
+    );
+    expect(withLabels).toContain('stroke="#f59e0b"');
+
+    // Arm world pivot: (100 + 5 + 20, 100 + 15 - 10) = (125, 105) with magenta #ff2e97
+    expect(withLabels).toContain(
+      'data-pivot-node="arm" data-pivot-x="125" data-pivot-y="105"',
+    );
+    expect(withLabels).toContain('stroke="#ff2e97"');
+
+    // Hidden group excluded
+    expect(withLabels).not.toContain('data-pivot-node="hidden_group"');
+
+    // Labels present when pivotLabels is true
+    expect(withLabels).toContain(">root</text>");
+    expect(withLabels).toContain(">arm</text>");
+
+    // Labels omitted when pivotLabels is false
+    const withoutLabels = exportFrameToSvg(rig, {
+      pose,
+      showPivots: true,
+      pivotLabels: false,
+    });
+    expect(withoutLabels).toContain('id="__vstudio_pivots__"');
+    expect(withoutLabels).not.toContain("<text ");
   });
 });
 

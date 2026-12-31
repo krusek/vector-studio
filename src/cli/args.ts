@@ -1,0 +1,759 @@
+import { parseArgs as nodeParseArgs } from "node:util";
+import { CliError, EXIT_USAGE_ERROR, type SubcommandName } from "./types";
+
+export interface ValidateArgs {
+  command: "validate";
+  target: string;
+  strict: boolean;
+  json: boolean;
+  help: boolean;
+}
+
+export interface InspectArgs {
+  command: "inspect";
+  target: string;
+  node?: string;
+  fullGeometry: boolean;
+  json: boolean;
+  help: boolean;
+}
+
+export interface RenderArgs {
+  command: "render";
+  target: string;
+  out: string;
+  format?: "png" | "svg";
+  scale?: number;
+  width?: number;
+  background?: string;
+  time?: number;
+  times?: number[];
+  frames?: number;
+  contactSheet: boolean;
+  cols?: number;
+  tileWidth?: number;
+  showPivots: boolean;
+  pivotLabels?: boolean;
+  json: boolean;
+  help: boolean;
+}
+
+export type RawPatchOp =
+  | { kind: "set-transform"; nodeId: string; pairs: Record<string, string> }
+  | {
+      kind: "set-pivot";
+      nodeId: string;
+      pairs: Record<string, string>;
+      compensate: boolean;
+    }
+  | { kind: "set-style"; nodeId: string; pairs: Record<string, string> }
+  | { kind: "set-visible"; nodeId: string; value: boolean }
+  | { kind: "rename"; nodeId: string; newName: string }
+  | { kind: "remove-node"; nodeId: string }
+  | { kind: "set-keyframe"; pairs: Record<string, string> }
+  | { kind: "delete-keyframe"; pairs: Record<string, string> }
+  | { kind: "set-meta"; pairs: Record<string, string> };
+
+export interface PatchArgs {
+  command: "patch";
+  file: string;
+  ops: RawPatchOp[];
+  dryRun: boolean;
+  strict: boolean;
+  json: boolean;
+  help: boolean;
+}
+
+export interface HelpArgs {
+  command: "help";
+  subcommand?: SubcommandName;
+}
+
+export interface VersionArgs {
+  command: "version";
+}
+
+export type ParsedCliArgs =
+  | ValidateArgs
+  | InspectArgs
+  | RenderArgs
+  | PatchArgs
+  | HelpArgs
+  | VersionArgs;
+
+const SUBCOMMANDS = new Set<SubcommandName>([
+  "validate",
+  "inspect",
+  "render",
+  "patch",
+]);
+
+export function parseKeyValuePairs(
+  raw: string,
+  flagName: string,
+): Record<string, string> {
+  if (!raw || raw.trim().length === 0) {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      `Expected comma-separated key=value pairs for ${flagName}.`,
+    );
+  }
+  const result: Record<string, string> = {};
+  const parts = raw.split(",");
+  for (const part of parts) {
+    const trimmed = part.trim();
+    if (!trimmed) {
+      throw new CliError(
+        EXIT_USAGE_ERROR,
+        `Empty key=value entry in ${flagName}: "${raw}".`,
+      );
+    }
+    const eqIndex = trimmed.indexOf("=");
+    if (eqIndex <= 0 || eqIndex === trimmed.length - 1) {
+      throw new CliError(
+        EXIT_USAGE_ERROR,
+        `Invalid key=value pair "${trimmed}" for ${flagName}. Expected key=value.`,
+      );
+    }
+    const key = trimmed.slice(0, eqIndex).trim();
+    const value = trimmed.slice(eqIndex + 1).trim();
+    if (!key || !value) {
+      throw new CliError(
+        EXIT_USAGE_ERROR,
+        `Invalid key=value pair "${trimmed}" for ${flagName}. Expected non-empty key and value.`,
+      );
+    }
+    result[key] = value;
+  }
+  return result;
+}
+
+export function parseFiniteNumber(raw: string, label: string): number {
+  const num = Number(raw);
+  if (raw.trim() === "" || !Number.isFinite(num)) {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      `Invalid number "${raw}" for ${label}.`,
+    );
+  }
+  return num;
+}
+
+export function parsePositiveNumber(raw: string, label: string): number {
+  const num = parseFiniteNumber(raw, label);
+  if (num <= 0) {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      `${label} must be a positive number (got ${raw}).`,
+    );
+  }
+  return num;
+}
+
+export function parseNonNegativeNumber(raw: string, label: string): number {
+  const num = parseFiniteNumber(raw, label);
+  if (num < 0) {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      `${label} must be >= 0 (got ${raw}).`,
+    );
+  }
+  return num;
+}
+
+export function parsePositiveInteger(raw: string, label: string): number {
+  const num = parseFiniteNumber(raw, label);
+  if (!Number.isInteger(num) || num <= 0) {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      `${label} must be a positive integer (got ${raw}).`,
+    );
+  }
+  return num;
+}
+
+export function parseBooleanLiteral(raw: string, label: string): boolean {
+  if (raw === "true") return true;
+  if (raw === "false") return false;
+  throw new CliError(
+    EXIT_USAGE_ERROR,
+    `${label} must be "true" or "false" (got "${raw}").`,
+  );
+}
+
+function wrapParseArgs<T extends NonNullable<Parameters<typeof nodeParseArgs>[0]>>(
+  config: T,
+  usageHint: string,
+): ReturnType<typeof nodeParseArgs<T>> {
+  try {
+    return nodeParseArgs(config);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new CliError(EXIT_USAGE_ERROR, message, usageHint);
+  }
+}
+
+export function parseValidateArgs(argv: string[]): ValidateArgs {
+  const usage = "Usage: vstudio validate <target> [--strict] [--json]";
+  const { values, positionals } = wrapParseArgs(
+    {
+      args: argv,
+      allowPositionals: true,
+      strict: true,
+      options: {
+        strict: { type: "boolean", default: false },
+        json: { type: "boolean", default: false },
+        help: { type: "boolean", short: "h", default: false },
+      },
+    },
+    usage,
+  );
+
+  if (values.help) {
+    return {
+      command: "validate",
+      target: "",
+      strict: false,
+      json: Boolean(values.json),
+      help: true,
+    };
+  }
+
+  if (positionals.length === 0) {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      "Missing required <target> path for validate.",
+      usage,
+    );
+  }
+  if (positionals.length > 1) {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      `Unexpected extra argument "${positionals[1]}" for validate.`,
+      usage,
+    );
+  }
+
+  return {
+    command: "validate",
+    target: positionals[0],
+    strict: Boolean(values.strict),
+    json: Boolean(values.json),
+    help: false,
+  };
+}
+
+export function parseInspectArgs(argv: string[]): InspectArgs {
+  const usage =
+    "Usage: vstudio inspect <target> [--node <id>] [--full-geometry] [--json]";
+  const { values, positionals } = wrapParseArgs(
+    {
+      args: argv,
+      allowPositionals: true,
+      strict: true,
+      options: {
+        node: { type: "string" },
+        "full-geometry": { type: "boolean", default: false },
+        json: { type: "boolean", default: false },
+        help: { type: "boolean", short: "h", default: false },
+      },
+    },
+    usage,
+  );
+
+  if (values.help) {
+    return {
+      command: "inspect",
+      target: "",
+      fullGeometry: false,
+      json: Boolean(values.json),
+      help: true,
+    };
+  }
+
+  if (positionals.length === 0) {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      "Missing required <target> path for inspect.",
+      usage,
+    );
+  }
+  if (positionals.length > 1) {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      `Unexpected extra argument "${positionals[1]}" for inspect.`,
+      usage,
+    );
+  }
+
+  const node = typeof values.node === "string" ? values.node : undefined;
+  if (node !== undefined && node.trim().length === 0) {
+    throw new CliError(EXIT_USAGE_ERROR, "--node requires a non-empty node ID.", usage);
+  }
+
+  return {
+    command: "inspect",
+    target: positionals[0],
+    node,
+    fullGeometry: Boolean(values["full-geometry"]),
+    json: Boolean(values.json),
+    help: false,
+  };
+}
+
+export function parseRenderArgs(argv: string[]): RenderArgs {
+  const usage =
+    "Usage: vstudio render <target> --out <path> [--format png|svg] [--scale <n> | --width <px>] [--background <color>] [--time <s...> | --times <s1,s2,...> | --frames <N>] [--contact-sheet] [--cols <N>] [--tile-width <px>] [--show-pivots] [--pivot-labels | --no-pivot-labels] [--json]";
+  const { values, positionals } = wrapParseArgs(
+    {
+      args: argv,
+      allowPositionals: true,
+      strict: true,
+      options: {
+        out: { type: "string", short: "o" },
+        format: { type: "string" },
+        scale: { type: "string" },
+        width: { type: "string" },
+        background: { type: "string" },
+        time: { type: "string" },
+        times: { type: "string" },
+        frames: { type: "string" },
+        "contact-sheet": { type: "boolean", default: false },
+        cols: { type: "string" },
+        "tile-width": { type: "string" },
+        "show-pivots": { type: "boolean", default: false },
+        "pivot-labels": { type: "boolean", default: false },
+        "no-pivot-labels": { type: "boolean", default: false },
+        json: { type: "boolean", default: false },
+        help: { type: "boolean", short: "h", default: false },
+      },
+    },
+    usage,
+  );
+
+  if (values.help) {
+    return {
+      command: "render",
+      target: "",
+      out: "",
+      contactSheet: false,
+      showPivots: false,
+      json: Boolean(values.json),
+      help: true,
+    };
+  }
+
+  if (positionals.length === 0) {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      "Missing required <target> file for render.",
+      usage,
+    );
+  }
+  if (positionals.length > 1) {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      `Unexpected extra argument "${positionals[1]}" for render.`,
+      usage,
+    );
+  }
+
+  const out = typeof values.out === "string" ? values.out.trim() : "";
+  if (!out) {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      "Missing required --out <path> option for render.",
+      usage,
+    );
+  }
+
+  let format: "png" | "svg" | undefined;
+  if (typeof values.format === "string") {
+    const f = values.format.toLowerCase();
+    if (f !== "png" && f !== "svg") {
+      throw new CliError(
+        EXIT_USAGE_ERROR,
+        `Invalid --format "${values.format}". Expected "png" or "svg".`,
+        usage,
+      );
+    }
+    format = f;
+  }
+
+  const scale =
+    typeof values.scale === "string"
+      ? parsePositiveNumber(values.scale, "--scale")
+      : undefined;
+  const width =
+    typeof values.width === "string"
+      ? parsePositiveInteger(values.width, "--width")
+      : undefined;
+
+  if (scale !== undefined && width !== undefined) {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      "--scale and --width are mutually exclusive.",
+      usage,
+    );
+  }
+
+  const contactSheet = Boolean(values["contact-sheet"]);
+  const effectiveFormat =
+    format ?? (out.toLowerCase().endsWith(".svg") ? "svg" : "png");
+
+  if (contactSheet && effectiveFormat === "svg") {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      "--contact-sheet cannot be combined with --format svg.",
+      usage,
+    );
+  }
+
+  if ((scale !== undefined || width !== undefined) && contactSheet) {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      "--scale and --width cannot be combined with --contact-sheet (use --tile-width instead).",
+      usage,
+    );
+  }
+
+  if ((scale !== undefined || width !== undefined) && effectiveFormat === "svg") {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      "--scale and --width cannot be combined with --format svg.",
+      usage,
+    );
+  }
+
+  const cols =
+    typeof values.cols === "string"
+      ? parsePositiveInteger(values.cols, "--cols")
+      : undefined;
+  const tileWidth =
+    typeof values["tile-width"] === "string"
+      ? parsePositiveInteger(values["tile-width"], "--tile-width")
+      : undefined;
+
+  if ((cols !== undefined || tileWidth !== undefined) && !contactSheet) {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      "--cols and --tile-width are only valid with --contact-sheet.",
+      usage,
+    );
+  }
+
+  const time =
+    typeof values.time === "string"
+      ? parseNonNegativeNumber(values.time, "--time")
+      : undefined;
+
+  let times: number[] | undefined;
+  if (typeof values.times === "string") {
+    const parts = values.times.split(",").map((s) => s.trim());
+    if (parts.length === 0 || parts.some((p) => p.length === 0)) {
+      throw new CliError(
+        EXIT_USAGE_ERROR,
+        `Invalid --times list "${values.times}". Expected comma-separated non-negative numbers.`,
+        usage,
+      );
+    }
+    times = parts.map((p) => parseNonNegativeNumber(p, "--times"));
+  }
+
+  const frames =
+    typeof values.frames === "string"
+      ? parsePositiveInteger(values.frames, "--frames")
+      : undefined;
+
+  const samplingFlags = [
+    time !== undefined ? "--time" : null,
+    times !== undefined ? "--times" : null,
+    frames !== undefined ? "--frames" : null,
+  ].filter(Boolean);
+  if (samplingFlags.length > 1) {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      `${samplingFlags.join(" and ")} are mutually exclusive.`,
+      usage,
+    );
+  }
+
+  const pivotLabelsTrue = Boolean(values["pivot-labels"]);
+  const pivotLabelsFalse = Boolean(values["no-pivot-labels"]);
+  if (pivotLabelsTrue && pivotLabelsFalse) {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      "--pivot-labels and --no-pivot-labels are mutually exclusive.",
+      usage,
+    );
+  }
+
+  return {
+    command: "render",
+    target: positionals[0],
+    out,
+    format,
+    scale,
+    width,
+    background:
+      typeof values.background === "string" ? values.background : undefined,
+    time,
+    times,
+    frames,
+    contactSheet,
+    cols,
+    tileWidth,
+    showPivots: Boolean(values["show-pivots"]),
+    pivotLabels: pivotLabelsTrue ? true : pivotLabelsFalse ? false : undefined,
+    json: Boolean(values.json),
+    help: false,
+  };
+}
+
+export function parsePatchArgs(argv: string[]): PatchArgs {
+  const usage =
+    "Usage: vstudio patch <file> [--dry-run] [--strict] [--json] <patch-ops...>";
+
+  let file: string | undefined;
+  let dryRun = false;
+  let strict = false;
+  let json = false;
+  let help = false;
+  const ops: RawPatchOp[] = [];
+  let globalCompensate = false;
+  let lastPivotOpIndex = -1;
+
+  const requireArg = (flag: string, idx: number, argLabel: string): string => {
+    if (idx >= argv.length) {
+      throw new CliError(
+        EXIT_USAGE_ERROR,
+        `Missing ${argLabel} argument for ${flag}.`,
+        usage,
+      );
+    }
+    return argv[idx];
+  };
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i];
+
+    if (token === "--help" || token === "-h") {
+      help = true;
+      continue;
+    }
+    if (token === "--dry-run") {
+      dryRun = true;
+      continue;
+    }
+    if (token === "--strict") {
+      strict = true;
+      continue;
+    }
+    if (token === "--json") {
+      json = true;
+      continue;
+    }
+    if (token === "--compensate") {
+      if (lastPivotOpIndex >= 0) {
+        const op = ops[lastPivotOpIndex];
+        if (op.kind === "set-pivot") {
+          op.compensate = true;
+        }
+      } else {
+        globalCompensate = true;
+      }
+      continue;
+    }
+    if (token === "--set-transform") {
+      const nodeId = requireArg(token, ++i, "<nodeId>");
+      const kv = requireArg(token, ++i, "<k=v,...>");
+      ops.push({
+        kind: "set-transform",
+        nodeId,
+        pairs: parseKeyValuePairs(kv, token),
+      });
+      continue;
+    }
+    if (token === "--set-pivot") {
+      const nodeId = requireArg(token, ++i, "<nodeId>");
+      const kv = requireArg(token, ++i, "<x=X,y=Y>");
+      lastPivotOpIndex = ops.length;
+      ops.push({
+        kind: "set-pivot",
+        nodeId,
+        pairs: parseKeyValuePairs(kv, token),
+        compensate: globalCompensate,
+      });
+      continue;
+    }
+    if (token === "--set-style") {
+      const nodeId = requireArg(token, ++i, "<nodeId>");
+      const kv = requireArg(token, ++i, "<k=v,...>");
+      ops.push({
+        kind: "set-style",
+        nodeId,
+        pairs: parseKeyValuePairs(kv, token),
+      });
+      continue;
+    }
+    if (token === "--set-visible") {
+      const nodeId = requireArg(token, ++i, "<nodeId>");
+      const rawBool = requireArg(token, ++i, "<true|false>");
+      ops.push({
+        kind: "set-visible",
+        nodeId,
+        value: parseBooleanLiteral(rawBool, "--set-visible"),
+      });
+      continue;
+    }
+    if (token === "--rename") {
+      const nodeId = requireArg(token, ++i, "<nodeId>");
+      const newName = requireArg(token, ++i, "<newName>");
+      ops.push({ kind: "rename", nodeId, newName });
+      continue;
+    }
+    if (token === "--remove-node") {
+      const nodeId = requireArg(token, ++i, "<nodeId>");
+      ops.push({ kind: "remove-node", nodeId });
+      continue;
+    }
+    if (token === "--set-keyframe") {
+      const kv = requireArg(
+        token,
+        ++i,
+        "<node=...,prop=...,time=...,value=...>",
+      );
+      ops.push({
+        kind: "set-keyframe",
+        pairs: parseKeyValuePairs(kv, token),
+      });
+      continue;
+    }
+    if (token === "--delete-keyframe") {
+      const kv = requireArg(token, ++i, "<node=...,prop=...,time=...>");
+      ops.push({
+        kind: "delete-keyframe",
+        pairs: parseKeyValuePairs(kv, token),
+      });
+      continue;
+    }
+    if (token === "--set-meta") {
+      const kv = requireArg(token, ++i, "<k=v,...>");
+      ops.push({
+        kind: "set-meta",
+        pairs: parseKeyValuePairs(kv, token),
+      });
+      continue;
+    }
+    if (token.startsWith("-")) {
+      throw new CliError(
+        EXIT_USAGE_ERROR,
+        `Unknown option "${token}" for patch.`,
+        usage,
+      );
+    }
+
+    if (file === undefined) {
+      file = token;
+    } else {
+      throw new CliError(
+        EXIT_USAGE_ERROR,
+        `Unexpected extra positional argument "${token}" for patch.`,
+        usage,
+      );
+    }
+  }
+
+  if (help) {
+    return {
+      command: "patch",
+      file: "",
+      ops: [],
+      dryRun: false,
+      strict: false,
+      json,
+      help: true,
+    };
+  }
+
+  if (!file) {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      "Missing required <file> path for patch.",
+      usage,
+    );
+  }
+
+  const hasPivotOp = ops.some((op) => op.kind === "set-pivot");
+  if (globalCompensate && !hasPivotOp) {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      "--compensate requires at least one --set-pivot operation.",
+      usage,
+    );
+  }
+
+  if (ops.length === 0) {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      "At least one patch operation flag is required.",
+      usage,
+    );
+  }
+
+  return {
+    command: "patch",
+    file,
+    ops,
+    dryRun,
+    strict,
+    json,
+    help: false,
+  };
+}
+
+export function parseCliArgs(argv: string[]): ParsedCliArgs {
+  if (argv.length === 0) {
+    return { command: "help" };
+  }
+
+  const first = argv[0];
+  if (first === "--help" || first === "-h" || first === "help") {
+    const maybeSub = argv[1];
+    if (maybeSub && SUBCOMMANDS.has(maybeSub as SubcommandName)) {
+      return { command: "help", subcommand: maybeSub as SubcommandName };
+    }
+    return { command: "help" };
+  }
+
+  if (first === "--version" || first === "-v") {
+    return { command: "version" };
+  }
+
+  // Allow global --json placed before subcommand (e.g. `vstudio --json validate ...`)
+  let subcommandToken = first;
+  let rest = argv.slice(1);
+  if (first === "--json" && argv.length > 1) {
+    subcommandToken = argv[1];
+    rest = ["--json", ...argv.slice(2)];
+  }
+
+  if (!SUBCOMMANDS.has(subcommandToken as SubcommandName)) {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      `Unknown command "${subcommandToken}". Expected one of: validate, inspect, render, patch.`,
+      "Run `vstudio --help` for usage.",
+    );
+  }
+
+  switch (subcommandToken as SubcommandName) {
+    case "validate":
+      return parseValidateArgs(rest);
+    case "inspect":
+      return parseInspectArgs(rest);
+    case "render":
+      return parseRenderArgs(rest);
+    case "patch":
+      return parsePatchArgs(rest);
+  }
+}

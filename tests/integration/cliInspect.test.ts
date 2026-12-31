@@ -1,0 +1,164 @@
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { afterEach, describe, expect, it } from "vitest";
+import type {
+  InspectCharacterJsonOutput,
+  InspectErrorJsonOutput,
+  InspectNodeJsonOutput,
+  InspectPoseJsonOutput,
+} from "../../src/cli/commands/inspect";
+
+const execFileAsync = promisify(execFile);
+const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
+const BIN_PATH = path.join(REPO_ROOT, "bin/vstudio.mjs");
+
+async function runBin(
+  args: string[],
+  cwd = REPO_ROOT,
+): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  try {
+    const { stdout, stderr } = await execFileAsync("node", [BIN_PATH, ...args], {
+      cwd,
+    });
+    return { exitCode: 0, stdout, stderr };
+  } catch (err) {
+    const e = err as { code?: number; stdout?: string; stderr?: string };
+    return {
+      exitCode: typeof e.code === "number" ? e.code : 1,
+      stdout: e.stdout ?? "",
+      stderr: e.stderr ?? "",
+    };
+  }
+}
+
+const tempDirs: string[] = [];
+
+async function makeTempDir(): Promise<string> {
+  const dir = await mkdtemp(path.join(tmpdir(), "vstudio-inspect-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+describe("vstudio inspect (integration)", () => {
+  it("inspects characters/monkeysee compactly (<= 10% raw rig size, no raw path dumps)", async () => {
+    const rawRig = await readFile(
+      path.join(REPO_ROOT, "characters/monkeysee/rig.vstudio.json"),
+      "utf8",
+    );
+
+    const human = await runBin(["inspect", "characters/monkeysee"]);
+    expect(human.exitCode).toBe(0);
+    expect(human.stdout.length).toBeLessThanOrEqual(rawRig.length * 0.1);
+
+    const jsonRes = await runBin(["inspect", "characters/monkeysee", "--json"]);
+    expect(jsonRes.exitCode).toBe(0);
+    expect(jsonRes.stderr).toBe("");
+    const parsed = JSON.parse(jsonRes.stdout) as InspectCharacterJsonOutput;
+    expect(parsed.command).toBe("inspect");
+    expect(parsed.ok).toBe(true);
+    expect(parsed.targetKind).toBe("character");
+    expect(parsed.rig.stats.totalNodes).toBeGreaterThan(10);
+    expect(JSON.stringify(parsed)).not.toContain('"d":');
+    expect(JSON.stringify(parsed).length).toBeLessThanOrEqual(
+      rawRig.length * 0.25,
+    );
+  });
+
+  it("inspects characters/starter-mascot and supports --node and --full-geometry", async () => {
+    const charRes = await runBin([
+      "inspect",
+      "characters/starter-mascot",
+      "--json",
+    ]);
+    expect(charRes.exitCode).toBe(0);
+    const charOut = JSON.parse(charRes.stdout) as InspectCharacterJsonOutput;
+    expect(charOut.poses.length).toBeGreaterThan(0);
+    expect(charOut.animations.length).toBeGreaterThan(0);
+
+    const nodeRes = await runBin([
+      "inspect",
+      "characters/starter-mascot",
+      "--node",
+      "root",
+      "--json",
+    ]);
+    expect(nodeRes.exitCode).toBe(0);
+    expect(nodeRes.stderr).toBe("");
+    const nodeOut = JSON.parse(nodeRes.stdout) as InspectNodeJsonOutput;
+    expect(nodeOut.targetKind).toBe("node");
+    expect(nodeOut.node.id).toBe("root");
+    expect(nodeOut.node.parentId).toBeNull();
+  });
+
+  it("exits 1 with InspectErrorJsonOutput when --node does not exist", async () => {
+    const res = await runBin([
+      "inspect",
+      "characters/starter-mascot",
+      "--node",
+      "missing_limb",
+      "--json",
+    ]);
+    expect(res.exitCode).toBe(1);
+    expect(res.stderr).toBe("");
+    const parsed = JSON.parse(res.stdout) as InspectErrorJsonOutput;
+    expect(parsed.ok).toBe(false);
+    expect(parsed.error).toContain("missing_limb");
+  });
+
+  it("inspects standalone pose with broken rig reference and exits 0 with rigResolved: false", async () => {
+    const dir = await makeTempDir();
+    const posePath = path.join(dir, "orphan.pose.json");
+    await writeFile(
+      posePath,
+      JSON.stringify({
+        schemaVersion: "1.0",
+        type: "pose",
+        name: "Detached",
+        rig: "./missing.vstudio.json",
+        nodes: { arm: { rotation: 15 } },
+      }),
+    );
+
+    const res = await runBin(["inspect", posePath, "--json"]);
+    expect(res.exitCode).toBe(0);
+    expect(res.stderr).toBe("");
+    const parsed = JSON.parse(res.stdout) as InspectPoseJsonOutput;
+    expect(parsed.ok).toBe(true);
+    expect(parsed.targetKind).toBe("pose");
+    expect(parsed.pose.rigResolved).toBe(false);
+    expect(parsed.pose.rigError).toBeTruthy();
+  });
+
+  it("exits 2 on --node/--full-geometry against pose/animation or non-character directories", async () => {
+    const poseMismatch = await runBin([
+      "inspect",
+      "characters/starter-mascot/poses/wave-high.pose.json",
+      "--node",
+      "root",
+      "--json",
+    ]);
+    expect(poseMismatch.exitCode).toBe(2);
+    expect(poseMismatch.stdout).toBe("");
+    expect(poseMismatch.stderr).toMatch(/only supported on rig/);
+
+    const workspaceRes = await runBin(["inspect", "characters/", "--json"]);
+    expect(workspaceRes.exitCode).toBe(2);
+    expect(workspaceRes.stdout).toBe("");
+    expect(workspaceRes.stderr).toMatch(/character folders/i);
+
+    const emptyDir = await makeTempDir();
+    const emptyRes = await runBin(["inspect", emptyDir, "--json"]);
+    expect(emptyRes.exitCode).toBe(2);
+    expect(emptyRes.stdout).toBe("");
+  });
+});
