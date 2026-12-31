@@ -208,7 +208,7 @@ export function useStudioStore() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [mode, setModeState] = useState<EditorMode>("animation");
-  const [tool, setToolState] = useState<CanvasTool>("move");
+  const [tool, setToolState] = useState<CanvasTool>("rotate");
   const [showAllPivots, setShowAllPivots] = useState<boolean>(false);
 
   const [rigPath, setRigPath] = useState<string | null>(null);
@@ -525,10 +525,13 @@ export function useStudioStore() {
       if (preferredAnim) {
         await loadAnimationFile(preferredAnim, charSummary.rigPath);
         setModeState("animation");
+        setToolState("rotate");
       } else if (preferredPose) {
         setModeState("pose");
+        setToolState("rotate");
       } else {
         setModeState("rig");
+        setToolState("move");
       }
     },
     [loadAnimationFile, loadPoseFile, loadRigFile],
@@ -653,8 +656,10 @@ export function useStudioStore() {
       if (nextMode !== "animation") {
         setIsPlaying(false);
       }
-      if (nextMode !== "rig") {
-        setToolState((t) => (t === "pivot" ? "move" : t));
+      if (nextMode === "pose" || nextMode === "animation") {
+        setToolState("rotate");
+      } else if (nextMode === "rig") {
+        setToolState((t) => (t === "rotate" ? "move" : t));
       }
       const s = stateRef.current;
       const char = s.characters.find((c) => c.id === s.activeCharacterId);
@@ -686,9 +691,14 @@ export function useStudioStore() {
 
   const selectPose = useCallback(
     async (posePath: string) => {
+      const prevMode = stateRef.current.mode;
       setModeState("pose");
       setIsPlaying(false);
-      setToolState((t) => (t === "pivot" ? "move" : t));
+      if (prevMode === "rig") {
+        setToolState("rotate");
+      } else {
+        setToolState((t) => (t === "pivot" ? "rotate" : t));
+      }
       await loadPoseFile(posePath, stateRef.current.rigPath);
     },
     [loadPoseFile],
@@ -696,8 +706,13 @@ export function useStudioStore() {
 
   const selectAnimation = useCallback(
     async (animPath: string) => {
+      const prevMode = stateRef.current.mode;
       setModeState("animation");
-      setToolState((t) => (t === "pivot" ? "move" : t));
+      if (prevMode === "rig") {
+        setToolState("rotate");
+      } else {
+        setToolState((t) => (t === "pivot" ? "rotate" : t));
+      }
       await loadAnimationFile(animPath, stateRef.current.rigPath);
     },
     [loadAnimationFile],
@@ -727,6 +742,7 @@ export function useStudioStore() {
         setActivePose(doc);
         setPoseDirty(false);
         setModeState("pose");
+        setToolState("rotate");
         setIsPlaying(false);
         setBrokenRigError(null);
         showToast(`Created ${relPath}`);
@@ -770,6 +786,7 @@ export function useStudioStore() {
         setIsPlaying(false);
         setSelectedKeyframe(null);
         setModeState("animation");
+        setToolState("rotate");
         setBrokenRigError(null);
         showToast(`Created ${relPath}`);
         return true;

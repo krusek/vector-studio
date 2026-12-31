@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type WheelEvent as ReactWheelEvent,
@@ -24,6 +25,7 @@ import {
   invertMatrix,
   matrixToSvg,
 } from "../../core/math";
+import { findParentOf } from "../../core/tree";
 import type {
   EvaluatedNode,
   EvaluationResult,
@@ -39,6 +41,36 @@ import type {
   EditorMode,
   ViewportState,
 } from "../state/useStudioStore";
+
+export const DRAG_THRESHOLD_PX = 3;
+
+/**
+ * Resolves which rig node should be targeted when clicking/dragging a rendered
+ * shape on the canvas:
+ * - Resolves to the owning limb/part group (`parent.id`) when `parent` is not
+ *   `rig.root`, so clicking any part of a limb manipulates the connected group.
+ * - Resolves to `shapeId` if the shape is a direct child of `rig.root` (e.g.
+ *   `ground_shadow`).
+ * - In `rig` mode only, preserves an already-selected leaf `shapeId` (selected
+ *   via double-click on canvas or via the Rig Tree) so individual artwork
+ *   shapes remain directly editable.
+ */
+export function resolveCanvasTargetNodeId(
+  rig: RigDocument | null,
+  shapeId: string,
+  mode: EditorMode,
+  selectedNodeId: string | null,
+): string {
+  if (!rig) return shapeId;
+  if (mode === "rig" && selectedNodeId === shapeId) {
+    return shapeId;
+  }
+  const parent = findParentOf(rig.root, shapeId);
+  if (parent && parent.id !== rig.root.id) {
+    return parent.id;
+  }
+  return shapeId;
+}
 
 export interface CanvasViewportProps {
   rig: RigDocument | null;
@@ -83,14 +115,21 @@ type DragSession =
       startParentPt: Point2D;
       startX: number;
       startY: number;
+      startClientX: number;
+      startClientY: number;
+      hasMoved: boolean;
     }
   | {
       kind: "rotate";
       nodeId: string;
       worldPivot: Point2D;
+      startClientX: number;
+      startClientY: number;
+      startDistFromPivot: number;
       lastAngleDeg: number;
       accumulatedDeg: number;
       startRotation: number;
+      hasMoved: boolean;
     }
   | {
       kind: "scale";
@@ -109,6 +148,8 @@ type DragSession =
 function renderShapePrimitive(
   node: ShapeNode,
   onPointerDown: (e: ReactPointerEvent<SVGElement>) => void,
+  onDoubleClick: (e: ReactMouseEvent<SVGElement>) => void,
+  cursor: string,
 ) {
   const g = node.geometry;
   const commonProps = {
@@ -118,7 +159,8 @@ function renderShapePrimitive(
     strokeLinecap: node.style.strokeLinecap,
     strokeLinejoin: node.style.strokeLinejoin,
     onPointerDown,
-    style: { cursor: "pointer" },
+    onDoubleClick,
+    style: { cursor },
   };
 
   switch (g.kind) {
@@ -312,10 +354,28 @@ export function CanvasViewport({
     return applyMatrixToPoint(selectedEval.worldMatrix, selectedEval.node.pivot);
   }, [selectedEval]);
 
+  const capturePointer = (pointerId: number) => {
+    try {
+      svgRef.current?.setPointerCapture(pointerId);
+    } catch {
+      // Ignore synthetic or already-released pointer IDs
+    }
+  };
+
+  const releasePointer = (pointerId: number) => {
+    try {
+      if (svgRef.current?.hasPointerCapture(pointerId)) {
+        svgRef.current.releasePointerCapture(pointerId);
+      }
+    } catch {
+      // Ignore if pointer capture is already released
+    }
+  };
+
   const startPan = (e: ReactPointerEvent<SVGElement>) => {
     e.stopPropagation();
     userAdjustedViewportRef.current = true;
-    svgRef.current?.setPointerCapture(e.pointerId);
+    capturePointer(e.pointerId);
     dragRef.current = {
       kind: "pan",
       startClientX: e.clientX,
@@ -328,6 +388,7 @@ export function CanvasViewport({
   const startMoveDrag = (
     nodeId: string,
     e: ReactPointerEvent<SVGElement>,
+    immediate = true,
   ) => {
     if (!evaluation) return;
     const evNode = evaluation.nodes.get(nodeId);
@@ -339,8 +400,10 @@ export function CanvasViewport({
     const startWorld = clientToWorld(e.clientX, e.clientY);
     const startParentPt = applyMatrixToPoint(invParentWorld, startWorld);
 
-    onPushUndoSnapshot();
-    svgRef.current?.setPointerCapture(e.pointerId);
+    if (immediate) {
+      onPushUndoSnapshot();
+      capturePointer(e.pointerId);
+    }
     dragRef.current = {
       kind: "move",
       nodeId,
@@ -348,32 +411,54 @@ export function CanvasViewport({
       startParentPt,
       startX: evNode.localTransform.x,
       startY: evNode.localTransform.y,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      hasMoved: immediate,
+    };
+  };
+
+  const startRotateDragForNode = (
+    nodeId: string,
+    e: ReactPointerEvent<SVGElement>,
+    immediate: boolean,
+  ) => {
+    if (!evaluation) return;
+    const evNode = evaluation.nodes.get(nodeId);
+    if (!evNode) return;
+    const worldPivot = applyMatrixToPoint(evNode.worldMatrix, evNode.node.pivot);
+    const startWorld = clientToWorld(e.clientX, e.clientY);
+    const startDistFromPivot = Math.hypot(
+      startWorld.x - worldPivot.x,
+      startWorld.y - worldPivot.y,
+    );
+    const angleDeg =
+      (Math.atan2(startWorld.y - worldPivot.y, startWorld.x - worldPivot.x) *
+        180) /
+      Math.PI;
+
+    if (immediate) {
+      onPushUndoSnapshot();
+      capturePointer(e.pointerId);
+      setLiveAngleReadout(evNode.localTransform.rotation);
+    }
+    dragRef.current = {
+      kind: "rotate",
+      nodeId: evNode.id,
+      worldPivot,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startDistFromPivot,
+      lastAngleDeg: angleDeg,
+      accumulatedDeg: 0,
+      startRotation: evNode.localTransform.rotation,
+      hasMoved: immediate,
     };
   };
 
   const startRotateDrag = (e: ReactPointerEvent<SVGElement>) => {
     if (!selectedEval || !selectedWorldPivot) return;
     e.stopPropagation();
-    const startWorld = clientToWorld(e.clientX, e.clientY);
-    const angleDeg =
-      (Math.atan2(
-        startWorld.y - selectedWorldPivot.y,
-        startWorld.x - selectedWorldPivot.x,
-      ) *
-        180) /
-      Math.PI;
-
-    onPushUndoSnapshot();
-    svgRef.current?.setPointerCapture(e.pointerId);
-    setLiveAngleReadout(selectedEval.localTransform.rotation);
-    dragRef.current = {
-      kind: "rotate",
-      nodeId: selectedEval.id,
-      worldPivot: selectedWorldPivot,
-      lastAngleDeg: angleDeg,
-      accumulatedDeg: 0,
-      startRotation: selectedEval.localTransform.rotation,
-    };
+    startRotateDragForNode(selectedEval.id, e, true);
   };
 
   const startScaleDrag = (e: ReactPointerEvent<SVGElement>) => {
@@ -389,7 +474,7 @@ export function CanvasViewport({
     );
 
     onPushUndoSnapshot();
-    svgRef.current?.setPointerCapture(e.pointerId);
+    capturePointer(e.pointerId);
     dragRef.current = {
       kind: "scale",
       nodeId: selectedEval.id,
@@ -406,7 +491,7 @@ export function CanvasViewport({
     const invNodeWorld = invertMatrix(selectedEval.worldMatrix);
     if (!invNodeWorld) return;
     onPushUndoSnapshot();
-    svgRef.current?.setPointerCapture(e.pointerId);
+    capturePointer(e.pointerId);
     dragRef.current = {
       kind: "pivot",
       nodeId: selectedEval.id,
@@ -425,7 +510,7 @@ export function CanvasViewport({
   };
 
   const handleShapePointerDown = (
-    nodeId: string,
+    shapeId: string,
     e: ReactPointerEvent<SVGElement>,
   ) => {
     if (e.button === 1 || spacePressed) {
@@ -434,16 +519,45 @@ export function CanvasViewport({
     }
     if (e.button !== 0) return;
     e.stopPropagation();
-    onSelectNode(nodeId);
+
+    const targetNodeId = resolveCanvasTargetNodeId(
+      rig,
+      shapeId,
+      mode,
+      selectedNodeId,
+    );
+    onSelectNode(targetNodeId);
 
     if (tool === "move") {
-      startMoveDrag(nodeId, e);
+      startMoveDrag(targetNodeId, e, false);
+    } else if (tool === "rotate") {
+      startRotateDragForNode(targetNodeId, e, false);
     }
+  };
+
+  const handleShapeDoubleClick = (
+    shapeId: string,
+    e: ReactMouseEvent<SVGElement>,
+  ) => {
+    if (mode !== "rig") return;
+    e.stopPropagation();
+    onSelectNode(shapeId);
   };
 
   const handlePointerMove = (e: ReactPointerEvent<SVGSVGElement>) => {
     const session = dragRef.current;
     if (!session) return;
+
+    // Guard against stale uncaptured mouse sessions if button was released outside SVG
+    if (
+      e.pointerType === "mouse" &&
+      e.buttons === 0 &&
+      (session.kind === "move" || session.kind === "rotate") &&
+      !session.hasMoved
+    ) {
+      dragRef.current = null;
+      return;
+    }
 
     if (session.kind === "pan") {
       const dx = e.clientX - session.startClientX;
@@ -459,6 +573,20 @@ export function CanvasViewport({
     const curWorld = clientToWorld(e.clientX, e.clientY);
 
     if (session.kind === "move") {
+      if (!session.hasMoved) {
+        if (
+          Math.hypot(
+            e.clientX - session.startClientX,
+            e.clientY - session.startClientY,
+          ) < DRAG_THRESHOLD_PX
+        ) {
+          return;
+        }
+        session.hasMoved = true;
+        onPushUndoSnapshot();
+        capturePointer(e.pointerId);
+      }
+
       const curParent = applyMatrixToPoint(session.invParentWorld, curWorld);
       const dx = curParent.x - session.startParentPt.x;
       const dy = curParent.y - session.startParentPt.y;
@@ -481,6 +609,25 @@ export function CanvasViewport({
         ) *
           180) /
         Math.PI;
+
+      if (!session.hasMoved) {
+        if (
+          Math.hypot(
+            e.clientX - session.startClientX,
+            e.clientY - session.startClientY,
+          ) < DRAG_THRESHOLD_PX
+        ) {
+          return;
+        }
+        session.hasMoved = true;
+        onPushUndoSnapshot();
+        capturePointer(e.pointerId);
+        // Avoid an initial angular jump if the user clicked directly on top of the pivot
+        if (session.startDistFromPivot < 4) {
+          session.lastAngleDeg = angleDeg;
+        }
+      }
+
       let delta = angleDeg - session.lastAngleDeg;
       if (delta > 180) delta -= 360;
       if (delta < -180) delta += 360;
@@ -530,11 +677,11 @@ export function CanvasViewport({
     if (dragRef.current) {
       dragRef.current = null;
       setLiveAngleReadout(null);
-      if (svgRef.current?.hasPointerCapture(e.pointerId)) {
-        svgRef.current.releasePointerCapture(e.pointerId);
-      }
+      releasePointer(e.pointerId);
     }
   };
+
+  const shapeCursor = tool === "rotate" ? "grab" : "pointer";
 
   const renderRigNode = (node: RigNode): ReactNode => {
     if (!evaluation) return null;
@@ -555,17 +702,24 @@ export function CanvasViewport({
           opacity={opacityAttr}
           className={isSelected ? "canvas-node-selected" : undefined}
         >
-          {renderShapePrimitive(node, (e) => handleShapePointerDown(node.id, e))}
+          {renderShapePrimitive(
+            node,
+            (e) => handleShapePointerDown(node.id, e),
+            (e) => handleShapeDoubleClick(node.id, e),
+            shapeCursor,
+          )}
         </g>
       );
     }
 
+    const isSelected = node.id === selectedNodeId;
     return (
       <g
         key={node.id}
         data-node-id={node.id}
         transform={transformAttr}
         opacity={opacityAttr}
+        className={isSelected ? "canvas-node-selected" : undefined}
       >
         {node.children.map((child) => renderRigNode(child))}
       </g>
