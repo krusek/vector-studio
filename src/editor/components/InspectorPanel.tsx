@@ -1,4 +1,22 @@
-import { Diamond, Eye, EyeOff, Lock, RotateCcw, Scissors } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  Diamond,
+  Eye,
+  EyeOff,
+  Lock,
+  RotateCcw,
+  Scissors,
+  Spline,
+  Trash2,
+} from "lucide-react";
+import {
+  deleteAnchor,
+  moveAnchor,
+  parseSvgPath,
+  serializeSvgPath,
+  setAnchorHandleMode,
+  toggleSubpathClosed,
+} from "../../core/path";
 import { findNodeById, listValidClipTargets } from "../../core/tree";
 import type {
   AnimationDocument,
@@ -12,19 +30,27 @@ import type {
   Style,
   TransformProperty,
 } from "../../core/types";
-import type { EditorMode } from "../state/useStudioStore";
+import type {
+  CanvasTool,
+  EditorMode,
+  PathEditSelection,
+} from "../state/useStudioStore";
 
 export interface InspectorPanelProps {
   rig: RigDocument | null;
   rigPath: string | null;
   mode: EditorMode;
+  tool: CanvasTool;
   activePose: PoseDocument | null;
   activePosePath: string | null;
   activeAnimation: AnimationDocument | null;
   activeAnimPath: string | null;
   currentTime: number;
   selectedNodeId: string | null;
+  pathSelection: PathEditSelection | null;
   evaluation: EvaluationResult | null;
+  onSetTool: (tool: CanvasTool) => void;
+  onSelectPathAnchor: (sel: PathEditSelection | null) => void;
   onRenameNode: (nodeId: string, name: string) => void;
   onToggleVisibility: (nodeId: string) => void;
   onToggleNodeSlot: (nodeId: string, enabled: boolean) => void;
@@ -34,6 +60,12 @@ export interface InspectorPanelProps {
   onUpdateNodeClipBy: (nodeId: string, shapeId: string | undefined) => void;
   onMovePivot: (nodeId: string, pivot: Point2D) => void;
   onUpdateStyle: (nodeId: string, patch: Partial<Style>) => void;
+  onUpdateShapePathD: (
+    nodeId: string,
+    d: string,
+    recordUndo?: boolean,
+  ) => void;
+  onConvertToPath: (nodeId?: string) => void;
   onUpsertKeyframe: (
     nodeId: string,
     property: TransformProperty,
@@ -61,13 +93,17 @@ export function InspectorPanel({
   rig,
   rigPath,
   mode,
+  tool,
   activePose,
   activePosePath,
   activeAnimation,
   activeAnimPath,
   currentTime,
   selectedNodeId,
+  pathSelection,
   evaluation,
+  onSetTool,
+  onSelectPathAnchor,
   onRenameNode,
   onToggleVisibility,
   onToggleNodeSlot,
@@ -77,6 +113,8 @@ export function InspectorPanel({
   onUpdateNodeClipBy,
   onMovePivot,
   onUpdateStyle,
+  onUpdateShapePathD,
+  onConvertToPath,
   onUpsertKeyframe,
   onUpsertVariantKeyframe,
 }: InspectorPanelProps) {
@@ -88,6 +126,39 @@ export function InspectorPanel({
       : null;
 
   const isRigMode = mode === "rig";
+  const nodePathD =
+    node?.type === "shape" && node.geometry.kind === "path"
+      ? node.geometry.d
+      : null;
+
+  const [pathDraftD, setPathDraftD] = useState<string>(nodePathD ?? "");
+  const [pathDraftError, setPathDraftError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPathDraftD(nodePathD ?? "");
+    setPathDraftError(null);
+  }, [selectedNodeId, nodePathD]);
+
+  const parsedSelectedPath = useMemo(() => {
+    if (nodePathD === null) return null;
+    return parseSvgPath(nodePathD);
+  }, [nodePathD]);
+
+  const applyPathDraft = () => {
+    if (!node || node.type !== "shape" || node.geometry.kind !== "path") return;
+    const trimmed = pathDraftD.trim();
+    if (trimmed === node.geometry.d) {
+      setPathDraftError(null);
+      return;
+    }
+    const parsed = parseSvgPath(trimmed);
+    if (!parsed.ok) {
+      setPathDraftError(parsed.error);
+      return;
+    }
+    setPathDraftError(null);
+    onUpdateShapePathD(node.id, trimmed, true);
+  };
 
   const targetBadge =
     mode === "rig"
@@ -253,6 +324,272 @@ export function InspectorPanel({
               </span>
             </div>
           </section>
+
+          {/* Shape / Path Geometry Section (Rig mode, Shapes only) */}
+          {node.type === "shape" && isRigMode && (
+            <section className="inspector-section">
+              <div className="section-title">
+                <span>
+                  {node.geometry.kind === "path" ? "Bezier Path" : "Shape Geometry"}
+                </span>
+                <span className="section-hint section-hint--rig">Edits Rig</span>
+              </div>
+
+              {node.geometry.kind !== "path" ? (
+                <button
+                  type="button"
+                  className="btn btn--sm path-action-btn"
+                  onClick={() => onConvertToPath(node.id)}
+                  title="Convert primitive shape to an editable cubic bezier path"
+                >
+                  <Spline size={13} />
+                  <span>Convert to Path</span>
+                </button>
+              ) : (
+                <>
+                  <div className="path-action-row">
+                    <button
+                      type="button"
+                      className={`btn btn--sm path-action-btn ${tool === "edit-path" ? "is-active" : ""}`}
+                      onClick={() =>
+                        onSetTool(tool === "edit-path" ? "move" : "edit-path")
+                      }
+                      title="Toggle on-canvas Bezier anchor & handle editing (A)"
+                    >
+                      <Spline size={13} />
+                      <span>
+                        {tool === "edit-path" ? "Done Editing (A)" : "Edit Path (A)"}
+                      </span>
+                    </button>
+                  </div>
+
+                  {/* Selected Anchor Controls (active in Edit Path mode) */}
+                  {tool === "edit-path" &&
+                    parsedSelectedPath?.ok &&
+                    pathSelection &&
+                    pathSelection.nodeId === node.id &&
+                    (() => {
+                      const subpath =
+                        parsedSelectedPath.path.subpaths[
+                          pathSelection.subpathIndex
+                        ];
+                      const anchor =
+                        subpath?.anchors[pathSelection.anchorIndex];
+                      if (!subpath || !anchor) return null;
+
+                      const canDeleteAnchor = !(
+                        parsedSelectedPath.path.subpaths.length === 1 &&
+                        subpath.anchors.length <= 2
+                      );
+
+                      return (
+                        <div className="anchor-controls-card">
+                          <div className="anchor-controls-card__header">
+                            <span>
+                              Anchor #{pathSelection.anchorIndex + 1}
+                              {parsedSelectedPath.path.subpaths.length > 1
+                                ? ` (Subpath ${pathSelection.subpathIndex + 1})`
+                                : ""}
+                            </span>
+                            <span className="meta-pill">{anchor.handleMode}</span>
+                          </div>
+
+                          <div className="inspector-grid-2">
+                            <div className="inspector-field">
+                              <label
+                                className="inspector-field__label"
+                                htmlFor="anchor-x"
+                              >
+                                Anchor X
+                              </label>
+                              <input
+                                id="anchor-x"
+                                type="number"
+                                className="studio-input"
+                                step={1}
+                                value={Number(anchor.x.toFixed(2))}
+                                onChange={(e) => {
+                                  const v = Number(e.target.value);
+                                  if (!Number.isFinite(v)) return;
+                                  const next = moveAnchor(
+                                    parsedSelectedPath.path,
+                                    pathSelection.subpathIndex,
+                                    pathSelection.anchorIndex,
+                                    { x: v, y: anchor.y },
+                                  );
+                                  onUpdateShapePathD(
+                                    node.id,
+                                    serializeSvgPath(next),
+                                    true,
+                                  );
+                                }}
+                              />
+                            </div>
+                            <div className="inspector-field">
+                              <label
+                                className="inspector-field__label"
+                                htmlFor="anchor-y"
+                              >
+                                Anchor Y
+                              </label>
+                              <input
+                                id="anchor-y"
+                                type="number"
+                                className="studio-input"
+                                step={1}
+                                value={Number(anchor.y.toFixed(2))}
+                                onChange={(e) => {
+                                  const v = Number(e.target.value);
+                                  if (!Number.isFinite(v)) return;
+                                  const next = moveAnchor(
+                                    parsedSelectedPath.path,
+                                    pathSelection.subpathIndex,
+                                    pathSelection.anchorIndex,
+                                    { x: anchor.x, y: v },
+                                  );
+                                  onUpdateShapePathD(
+                                    node.id,
+                                    serializeSvgPath(next),
+                                    true,
+                                  );
+                                }}
+                              />
+                            </div>
+                          </div>
+
+                          <div className="path-toggle-group" role="group" aria-label="Handle mode">
+                            <button
+                              type="button"
+                              className={`path-toggle-btn ${anchor.handleMode === "smooth" ? "is-active" : ""}`}
+                              onClick={() => {
+                                const next = setAnchorHandleMode(
+                                  parsedSelectedPath.path,
+                                  pathSelection.subpathIndex,
+                                  pathSelection.anchorIndex,
+                                  "smooth",
+                                );
+                                onUpdateShapePathD(
+                                  node.id,
+                                  serializeSvgPath(next),
+                                  true,
+                                );
+                              }}
+                            >
+                              Smooth
+                            </button>
+                            <button
+                              type="button"
+                              className={`path-toggle-btn ${anchor.handleMode === "corner" ? "is-active" : ""}`}
+                              onClick={() => {
+                                const next = setAnchorHandleMode(
+                                  parsedSelectedPath.path,
+                                  pathSelection.subpathIndex,
+                                  pathSelection.anchorIndex,
+                                  "corner",
+                                );
+                                onUpdateShapePathD(
+                                  node.id,
+                                  serializeSvgPath(next),
+                                  true,
+                                );
+                              }}
+                            >
+                              Corner
+                            </button>
+                          </div>
+
+                          <div className="path-action-row">
+                            <button
+                              type="button"
+                              className="btn btn--xs path-sub-btn"
+                              onClick={() => {
+                                const next = toggleSubpathClosed(
+                                  parsedSelectedPath.path,
+                                  pathSelection.subpathIndex,
+                                );
+                                onUpdateShapePathD(
+                                  node.id,
+                                  serializeSvgPath(next),
+                                  true,
+                                );
+                              }}
+                            >
+                              {subpath.closed ? "Closed → Open" : "Open → Closed"}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn--xs path-delete-btn"
+                              disabled={!canDeleteAnchor}
+                              onClick={() => {
+                                const next = deleteAnchor(
+                                  parsedSelectedPath.path,
+                                  pathSelection.subpathIndex,
+                                  pathSelection.anchorIndex,
+                                );
+                                if (next !== parsedSelectedPath.path) {
+                                  onUpdateShapePathD(
+                                    node.id,
+                                    serializeSvgPath(next),
+                                    true,
+                                  );
+                                  onSelectPathAnchor(null);
+                                }
+                              }}
+                              title={
+                                canDeleteAnchor
+                                  ? "Delete selected anchor (Delete)"
+                                  : "Cannot delete anchor: path must keep at least 2 anchors"
+                              }
+                            >
+                              <Trash2 size={11} />
+                              <span>Delete</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                  {/* Raw SVG path `d` editor */}
+                  <div className="inspector-field">
+                    <div className="inspector-field__header">
+                      <label
+                        className="inspector-field__label"
+                        htmlFor="path-d-input"
+                      >
+                        SVG Path Data (d)
+                      </label>
+                      {pathDraftD.trim() !== node.geometry.d && (
+                        <button
+                          type="button"
+                          className="slot-key-btn"
+                          onClick={applyPathDraft}
+                        >
+                          Apply
+                        </button>
+                      )}
+                    </div>
+                    <textarea
+                      id="path-d-input"
+                      className="studio-input path-d-textarea"
+                      rows={3}
+                      value={pathDraftD}
+                      onChange={(e) => {
+                        setPathDraftD(e.target.value);
+                        if (pathDraftError) setPathDraftError(null);
+                      }}
+                      onBlur={applyPathDraft}
+                      spellCheck={false}
+                    />
+                    {pathDraftError && (
+                      <div className="path-d-error" role="alert">
+                        {pathDraftError}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </section>
+          )}
 
           {/* Swap Slot Section (Groups only) */}
           {node.type === "group" && (isRigMode || node.slot === true) && (

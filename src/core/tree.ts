@@ -6,13 +6,16 @@ import {
   invertMatrix,
   multiplyMatrices,
 } from "./math";
+import { computePathBounds, formatPathNumber, parseSvgPath } from "./path";
 import {
   DEFAULT_TRANSFORM,
   type GroupNode,
   type Matrix2D,
   type Point2D,
   type RigNode,
+  type ShapeGeometry,
   type ShapeNode,
+  type Style,
 } from "./types";
 
 export function findNodeById(root: RigNode, id: string): RigNode | null {
@@ -748,3 +751,282 @@ export function reorderNode(
     return { ...parentNode, children: nextChildren };
   });
 }
+
+export type ShapeKind = ShapeGeometry["kind"];
+
+export interface AddNodeOptions {
+  /** Optional insertion index inside `parent.children` (clamped; defaults to append). */
+  index?: number;
+  /**
+   * When true and `parent` is a `slot: true` GroupNode, also switches
+   * `parent.activeVariant` to `node.id` even if the slot was already non-empty.
+   * Used by the web UI; CLI omits/sets false so existing activeVariant is preserved
+   * unless the slot was empty.
+   */
+  activateInSlot?: boolean;
+}
+
+export interface AddNodeResult {
+  root: GroupNode;
+  ok: boolean;
+  reason?: string;
+}
+
+export interface CreateDefaultShapeOptions {
+  id: string;
+  name?: string;
+  /** Local-space center point for default geometry placement (defaults to { x: 0, y: 0 }). */
+  center?: Point2D;
+  /** Optional explicit geometry override (if provided, pivot defaults to geometry center). */
+  geometry?: ShapeGeometry;
+  /** Optional explicit pivot override (defaults to geometry center). */
+  pivot?: Point2D;
+  /** Optional style overrides merged over kind-appropriate defaults. */
+  style?: Partial<Style>;
+}
+
+/**
+ * Appends (or inserts at `options.index`) `node` under `parentGroupId`.
+ * - Rejects missing or non-group `parentGroupId`.
+ * - Rejects duplicate node IDs anywhere in `root` (including descendants of `node`).
+ * - Automatically sets `activeVariant = node.id` if `parent` is an empty swap slot
+ *   (`slot === true && children.length === 0`) or if `options?.activateInSlot` is true.
+ */
+export function addNode(
+  root: GroupNode,
+  parentGroupId: string,
+  node: RigNode,
+  options?: AddNodeOptions,
+): AddNodeResult {
+  const parent = findNodeById(root, parentGroupId);
+  if (!parent) {
+    return {
+      root,
+      ok: false,
+      reason: `Parent group "${parentGroupId}" not found.`,
+    };
+  }
+  if (parent.type !== "group") {
+    return {
+      root,
+      ok: false,
+      reason: `Target parent "${parentGroupId}" is not a group (got "${parent.type}").`,
+    };
+  }
+
+  const existingIds = collectNodeIds(root);
+  const incomingIds = collectNodeIds(node);
+  for (const id of incomingIds) {
+    if (existingIds.has(id)) {
+      return {
+        root,
+        ok: false,
+        reason: `Duplicate node ID "${id}" already exists in rig.`,
+      };
+    }
+  }
+
+  const nextRoot = updateNode(root, parentGroupId, (parentNode) => {
+    if (parentNode.type !== "group") {
+      return parentNode;
+    }
+    const wasEmpty = parentNode.children.length === 0;
+    const nextChildren = [...parentNode.children];
+    const insertAt =
+      options?.index === undefined
+        ? nextChildren.length
+        : Math.max(0, Math.min(options.index, nextChildren.length));
+    nextChildren.splice(insertAt, 0, node);
+
+    if (parentNode.slot === true && (wasEmpty || options?.activateInSlot === true)) {
+      return {
+        ...parentNode,
+        children: nextChildren,
+        activeVariant: node.id,
+      };
+    }
+    return { ...parentNode, children: nextChildren };
+  });
+
+  return { root: nextRoot, ok: true };
+}
+
+const DEFAULT_FILLED_STYLE: Style = {
+  fill: "#4f86f7",
+  stroke: "#1d2b4f",
+  strokeWidth: 3,
+  strokeLinecap: "round",
+  strokeLinejoin: "round",
+};
+
+const DEFAULT_STROKED_STYLE: Style = {
+  fill: "none",
+  stroke: "#1d2b4f",
+  strokeWidth: 4,
+  strokeLinecap: "round",
+  strokeLinejoin: "round",
+};
+
+const DEFAULT_SHAPE_LABELS: Record<ShapeKind, string> = {
+  rect: "Rectangle",
+  circle: "Circle",
+  ellipse: "Ellipse",
+  polygon: "Polygon",
+  line: "Line",
+  path: "Path",
+};
+
+function computeGeometryCenter(
+  geometry: ShapeGeometry,
+  fallback: Point2D,
+): Point2D {
+  switch (geometry.kind) {
+    case "rect":
+      return {
+        x: geometry.x + geometry.width / 2,
+        y: geometry.y + geometry.height / 2,
+      };
+    case "circle":
+      return { x: geometry.cx, y: geometry.cy };
+    case "ellipse":
+      return { x: geometry.cx, y: geometry.cy };
+    case "line":
+      return {
+        x: (geometry.x1 + geometry.x2) / 2,
+        y: (geometry.y1 + geometry.y2) / 2,
+      };
+    case "polygon": {
+      const nums = geometry.points
+        .trim()
+        .split(/[\s,]+/)
+        .filter((s) => s.length > 0)
+        .map(Number)
+        .filter((n) => Number.isFinite(n));
+      if (nums.length < 2) {
+        return { ...fallback };
+      }
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (let i = 0; i + 1 < nums.length; i += 2) {
+        const x = nums[i];
+        const y = nums[i + 1];
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+      return { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
+    }
+    case "path": {
+      const parsed = parseSvgPath(geometry.d);
+      if (parsed.ok) {
+        const bounds = computePathBounds(parsed.path);
+        if (bounds) {
+          return { x: bounds.centerX, y: bounds.centerY };
+        }
+      }
+      return { ...fallback };
+    }
+  }
+}
+
+function buildDefaultGeometry(kind: ShapeKind, center: Point2D): ShapeGeometry {
+  const cx = center.x;
+  const cy = center.y;
+  const f = formatPathNumber;
+
+  switch (kind) {
+    case "rect":
+      return {
+        kind: "rect",
+        x: cx - 50,
+        y: cy - 35,
+        width: 100,
+        height: 70,
+        rx: 8,
+      };
+    case "circle":
+      return {
+        kind: "circle",
+        cx,
+        cy,
+        r: 40,
+      };
+    case "ellipse":
+      return {
+        kind: "ellipse",
+        cx,
+        cy,
+        rx: 50,
+        ry: 35,
+      };
+    case "polygon": {
+      const r = 45;
+      const dx = r * Math.cos(Math.PI / 6);
+      const dy = r * Math.sin(Math.PI / 6);
+      const points = `${f(cx)},${f(cy - r)} ${f(cx + dx)},${f(cy + dy)} ${f(cx - dx)},${f(cy + dy)}`;
+      return { kind: "polygon", points };
+    }
+    case "line":
+      return {
+        kind: "line",
+        x1: cx - 50,
+        y1: cy,
+        x2: cx + 50,
+        y2: cy,
+      };
+    case "path":
+      return {
+        kind: "path",
+        d: `M ${f(cx - 45)} ${f(cy + 20)} C ${f(cx - 45)} ${f(cy - 30)} ${f(cx + 45)} ${f(cy - 30)} ${f(cx + 45)} ${f(cy + 20)}`,
+      };
+  }
+}
+
+/**
+ * Creates a clean, schema-valid `ShapeNode` for any `ShapeKind` with centered
+ * pivot, identity rest transform, and sensible default stroke/fill styling.
+ */
+export function createDefaultShapeNode(
+  kind: ShapeKind,
+  options: CreateDefaultShapeOptions,
+): ShapeNode {
+  const center: Point2D = {
+    x: options.center?.x ?? 0,
+    y: options.center?.y ?? 0,
+  };
+  const geometry = options.geometry ?? buildDefaultGeometry(kind, center);
+  const defaultPivot = options.geometry
+    ? computeGeometryCenter(options.geometry, center)
+    : { x: center.x, y: center.y };
+  const pivot: Point2D = options.pivot
+    ? { x: options.pivot.x, y: options.pivot.y }
+    : {
+        x: Number(defaultPivot.x.toFixed(4)),
+        y: Number(defaultPivot.y.toFixed(4)),
+      };
+
+  const baseStyle =
+    kind === "line" || kind === "path"
+      ? DEFAULT_STROKED_STYLE
+      : DEFAULT_FILLED_STYLE;
+
+  const style: Style = {
+    ...baseStyle,
+    ...(options.style ?? {}),
+  };
+
+  return {
+    id: options.id,
+    name: options.name?.trim() || DEFAULT_SHAPE_LABELS[kind],
+    type: "shape",
+    visible: true,
+    pivot,
+    transform: { ...DEFAULT_TRANSFORM },
+    geometry,
+    style,
+  };
+}
+

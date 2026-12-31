@@ -1,6 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { evaluateScene } from "../../core/evaluate";
 import {
+  IDENTITY_MATRIX,
+  applyMatrixToPoint,
+  invertMatrix,
+} from "../../core/math";
+import {
+  computePathBounds,
+  primitiveToPathGeometry,
+  serializeSvgPath,
+  type BezierAnchor,
+  type BezierSubpath,
+} from "../../core/path";
+import {
   parseAnimationJson,
   parsePoseJson,
   parseRigJson,
@@ -12,8 +24,12 @@ import {
 } from "../../core/serialize";
 import { exportFrameToSvg } from "../../core/svgExport";
 import {
+  addNode,
+  createDefaultShapeNode,
+  deleteNode,
   findNodeById,
   findParentOf,
+  generateUniqueId,
   groupNodes,
   moveNodePivot,
   reorderNode,
@@ -23,6 +39,7 @@ import {
   setNodeClipBy,
   ungroupNode,
   updateNode,
+  type ShapeKind,
 } from "../../core/tree";
 import type {
   AnimationDocument,
@@ -51,7 +68,32 @@ import {
 } from "../api";
 
 export type EditorMode = "rig" | "pose" | "animation";
-export type CanvasTool = "move" | "rotate" | "scale" | "pivot";
+export type CanvasTool =
+  | "move"
+  | "rotate"
+  | "scale"
+  | "pivot"
+  | "edit-path"
+  | "pen";
+
+/**
+ * Transient UI-only selection while `tool === "edit-path"` (never persisted to disk).
+ */
+export interface PathEditSelection {
+  nodeId: string;
+  subpathIndex: number;
+  anchorIndex: number;
+}
+
+/**
+ * Transient UI-only draft state while `tool === "pen"` (never persisted to disk).
+ */
+export interface PenDraftState {
+  parentGroupId: string;
+  anchors: BezierAnchor[];
+  previewPoint: Point2D | null;
+  hoveringStart: boolean;
+}
 
 export interface ViewportState {
   panX: number;
@@ -301,6 +343,9 @@ export function useStudioStore() {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedKeyframe, setSelectedKeyframe] =
     useState<SelectedKeyframe | null>(null);
+  const [pathSelection, setPathSelection] =
+    useState<PathEditSelection | null>(null);
+  const [penDraft, setPenDraft] = useState<PenDraftState | null>(null);
 
   const [currentTime, setCurrentTimeState] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
@@ -328,6 +373,13 @@ export function useStudioStore() {
   const lastSavedHashesRef = useRef<Map<string, string>>(new Map());
   const toastTimerRef = useRef<number | null>(null);
 
+  // Clear path anchor selection whenever the selected node changes
+  useEffect(() => {
+    setPathSelection((curr) =>
+      curr && curr.nodeId !== selectedNodeId ? null : curr,
+    );
+  }, [selectedNodeId]);
+
   // Refs for latest state inside SSE handler and callbacks
   const stateRef = useRef({
     rig,
@@ -341,6 +393,9 @@ export function useStudioStore() {
     animDirty,
     selectedNodeId,
     mode,
+    tool,
+    pathSelection,
+    penDraft,
     currentTime,
     activeCharacterId,
     characters,
@@ -358,6 +413,9 @@ export function useStudioStore() {
     animDirty,
     selectedNodeId,
     mode,
+    tool,
+    pathSelection,
+    penDraft,
     currentTime,
     activeCharacterId,
     characters,
@@ -409,6 +467,7 @@ export function useStudioStore() {
       setPoseDirty(last.poseDirty);
       setAnimDirty(last.animDirty);
       setSelectedNodeId(last.selectedNodeId);
+      setPenDraft(null);
       return prev.slice(0, -1);
     });
   }, [captureSnapshot]);
@@ -426,6 +485,7 @@ export function useStudioStore() {
       setPoseDirty(nextSnap.poseDirty);
       setAnimDirty(nextSnap.animDirty);
       setSelectedNodeId(nextSnap.selectedNodeId);
+      setPenDraft(null);
       return prev.slice(0, -1);
     });
   }, [captureSnapshot]);
@@ -566,6 +626,8 @@ export function useStudioStore() {
       setDismissedWarnings(new Set());
       setIsPlaying(false);
       setSelectedKeyframe(null);
+      setPathSelection(null);
+      setPenDraft(null);
       setActivePose(null);
       setActivePosePath(null);
       setPoseDirty(false);
@@ -732,6 +794,8 @@ export function useStudioStore() {
       }
       if (nextMode === "pose" || nextMode === "animation") {
         setToolState("rotate");
+        setPathSelection(null);
+        setPenDraft(null);
       } else if (nextMode === "rig") {
         setToolState((t) => (t === "rotate" ? "move" : t));
       }
@@ -753,8 +817,17 @@ export function useStudioStore() {
   );
 
   const setTool = useCallback((nextTool: CanvasTool) => {
-    if (nextTool === "pivot" && stateRef.current.mode !== "rig") {
+    if (
+      (nextTool === "pivot" || nextTool === "edit-path" || nextTool === "pen") &&
+      stateRef.current.mode !== "rig"
+    ) {
       return;
+    }
+    if (nextTool !== "edit-path") {
+      setPathSelection(null);
+    }
+    if (nextTool !== "pen") {
+      setPenDraft(null);
     }
     setToolState(nextTool);
   }, []);
@@ -768,10 +841,14 @@ export function useStudioStore() {
       const prevMode = stateRef.current.mode;
       setModeState("pose");
       setIsPlaying(false);
+      setPathSelection(null);
+      setPenDraft(null);
       if (prevMode === "rig") {
         setToolState("rotate");
       } else {
-        setToolState((t) => (t === "pivot" ? "rotate" : t));
+        setToolState((t) =>
+          t === "pivot" || t === "edit-path" || t === "pen" ? "rotate" : t,
+        );
       }
       await loadPoseFile(posePath, stateRef.current.rigPath);
     },
@@ -782,10 +859,14 @@ export function useStudioStore() {
     async (animPath: string) => {
       const prevMode = stateRef.current.mode;
       setModeState("animation");
+      setPathSelection(null);
+      setPenDraft(null);
       if (prevMode === "rig") {
         setToolState("rotate");
       } else {
-        setToolState((t) => (t === "pivot" ? "rotate" : t));
+        setToolState((t) =>
+          t === "pivot" || t === "edit-path" || t === "pen" ? "rotate" : t,
+        );
       }
       await loadAnimationFile(animPath, stateRef.current.rigPath);
     },
@@ -817,6 +898,8 @@ export function useStudioStore() {
         setPoseDirty(false);
         setModeState("pose");
         setToolState("rotate");
+        setPathSelection(null);
+        setPenDraft(null);
         setIsPlaying(false);
         setBrokenRigError(null);
         showToast(`Created ${relPath}`);
@@ -861,6 +944,8 @@ export function useStudioStore() {
         setSelectedKeyframe(null);
         setModeState("animation");
         setToolState("rotate");
+        setPathSelection(null);
+        setPenDraft(null);
         setBrokenRigError(null);
         showToast(`Created ${relPath}`);
         return true;
@@ -1628,6 +1713,266 @@ export function useStudioStore() {
     return evaluateScene(rig);
   }, [rig, mode, activePose, activeAnimation, currentTime]);
 
+  // Rig-mode Bezier path & shape authoring actions
+  const resolveTargetParentId = useCallback(
+    (rigDoc: RigDocument, explicitParentId?: string): string => {
+      if (explicitParentId) {
+        const explicitNode = findNodeById(rigDoc.root, explicitParentId);
+        if (explicitNode && explicitNode.type === "group") {
+          return explicitNode.id;
+        }
+      }
+      const selId = stateRef.current.selectedNodeId;
+      if (selId) {
+        const selNode = findNodeById(rigDoc.root, selId);
+        if (selNode) {
+          if (selNode.type === "group") {
+            return selNode.id;
+          }
+          const parent = findParentOf(rigDoc.root, selId);
+          if (parent) {
+            return parent.id;
+          }
+        }
+      }
+      return rigDoc.root.id;
+    },
+    [],
+  );
+
+  const updateShapePathD = useCallback(
+    (nodeId: string, d: string, recordUndo = true) => {
+      const s = stateRef.current;
+      if (!s.rig || s.mode !== "rig") return;
+      if (recordUndo) {
+        pushUndoSnapshot();
+      }
+      setRig((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          root: updateNode(prev.root, nodeId, (node) => {
+            if (node.type !== "shape" || node.geometry.kind !== "path") {
+              return node;
+            }
+            return {
+              ...node,
+              geometry: {
+                ...node.geometry,
+                d,
+              },
+            };
+          }),
+        };
+      });
+      setRigDirty(true);
+    },
+    [pushUndoSnapshot],
+  );
+
+  const convertSelectedToPath = useCallback(
+    (nodeId?: string) => {
+      const s = stateRef.current;
+      if (!s.rig || s.mode !== "rig") return;
+      const targetId = nodeId ?? s.selectedNodeId;
+      if (!targetId) return;
+      const target = findNodeById(s.rig.root, targetId);
+      if (!target || target.type !== "shape") return;
+
+      if (target.geometry.kind === "path") {
+        setSelectedNodeId(targetId);
+        setToolState("edit-path");
+        return;
+      }
+
+      const nextGeometry = primitiveToPathGeometry(target.geometry);
+      pushUndoSnapshot();
+      setRig((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          root: updateNode(prev.root, targetId, (node) =>
+            node.type === "shape"
+              ? { ...node, geometry: nextGeometry }
+              : node,
+          ),
+        };
+      });
+      setRigDirty(true);
+      setSelectedNodeId(targetId);
+      setPathSelection(null);
+      setPenDraft(null);
+      setToolState("edit-path");
+      showToast(`Converted ${target.name} to Path`);
+    },
+    [pushUndoSnapshot, showToast],
+  );
+
+  const addPrimitiveShape = useCallback(
+    (kind: ShapeKind, parentGroupId?: string): string | null => {
+      const s = stateRef.current;
+      if (!s.rig || s.mode !== "rig") return null;
+
+      const resolvedParentId = resolveTargetParentId(s.rig, parentGroupId);
+      const parentWorld =
+        evaluation?.nodes.get(resolvedParentId)?.worldMatrix ?? IDENTITY_MATRIX;
+      const invParentWorld = invertMatrix(parentWorld);
+      const canvasCenter: Point2D = {
+        x: s.rig.canvas.width / 2,
+        y: s.rig.canvas.height / 2,
+      };
+      const localCenter = invParentWorld
+        ? applyMatrixToPoint(invParentWorld, canvasCenter)
+        : { x: 0, y: 0 };
+
+      const newId = generateUniqueId(s.rig.root, `shape_${kind}`);
+      const shape = createDefaultShapeNode(kind, {
+        id: newId,
+        center: {
+          x: roundNumber(localCenter.x, 2),
+          y: roundNumber(localCenter.y, 2),
+        },
+      });
+
+      const res = addNode(s.rig.root, resolvedParentId, shape, {
+        activateInSlot: true,
+      });
+      if (!res.ok) {
+        if (res.reason) showToast(res.reason);
+        return null;
+      }
+
+      pushUndoSnapshot();
+      setRig({ ...s.rig, root: res.root });
+      setRigDirty(true);
+      setSelectedNodeId(newId);
+      setPathSelection(null);
+      setPenDraft(null);
+      if (kind === "path") {
+        setToolState("edit-path");
+      } else if (s.tool === "pen" || s.tool === "edit-path") {
+        setToolState("move");
+      }
+      showToast(`Added ${shape.name} (${newId})`);
+      return newId;
+    },
+    [evaluation, pushUndoSnapshot, resolveTargetParentId, showToast],
+  );
+
+  const deleteNodeById = useCallback(
+    (nodeId: string) => {
+      const s = stateRef.current;
+      if (!s.rig || s.mode !== "rig") return;
+      if (nodeId === s.rig.root.id) {
+        showToast("Cannot delete root group.");
+        return;
+      }
+      const target = findNodeById(s.rig.root, nodeId);
+      if (!target) return;
+      const parent = findParentOf(s.rig.root, nodeId);
+      const nextRoot = deleteNode(s.rig.root, nodeId);
+      if (nextRoot === s.rig.root) return;
+
+      pushUndoSnapshot();
+      setRig({ ...s.rig, root: nextRoot });
+      setRigDirty(true);
+      if (
+        s.selectedNodeId === nodeId ||
+        (s.selectedNodeId && !findNodeById(nextRoot, s.selectedNodeId))
+      ) {
+        setSelectedNodeId(parent?.id ?? nextRoot.id);
+      }
+      setPathSelection((curr) =>
+        curr && !findNodeById(nextRoot, curr.nodeId) ? null : curr,
+      );
+      showToast(`Deleted ${target.name}`);
+    },
+    [pushUndoSnapshot, showToast],
+  );
+
+  const commitPenPath = useCallback(
+    (closed: boolean): string | null => {
+      const s = stateRef.current;
+      if (!s.rig || s.mode !== "rig") return null;
+      const draft = s.penDraft;
+      if (!draft || draft.anchors.length < 2) {
+        setPenDraft(null);
+        return null;
+      }
+
+      const subpath: BezierSubpath = {
+        anchors: draft.anchors,
+        closed,
+      };
+      const editablePath = { subpaths: [subpath] };
+      const d = serializeSvgPath(editablePath);
+      const bounds = computePathBounds(editablePath);
+      const pivot: Point2D = bounds
+        ? {
+            x: roundNumber(bounds.centerX, 2),
+            y: roundNumber(bounds.centerY, 2),
+          }
+        : {
+            x: roundNumber(draft.anchors[0].x, 2),
+            y: roundNumber(draft.anchors[0].y, 2),
+          };
+
+      const parentNode = findNodeById(s.rig.root, draft.parentGroupId);
+      const parentId =
+        parentNode && parentNode.type === "group"
+          ? parentNode.id
+          : s.rig.root.id;
+
+      const newId = generateUniqueId(s.rig.root, "shape_path");
+      const style: Partial<Style> = closed
+        ? {
+            fill: "#4f86f7",
+            stroke: "#1d2b4f",
+            strokeWidth: 3,
+            strokeLinecap: "round",
+            strokeLinejoin: "round",
+          }
+        : {
+            fill: "none",
+            stroke: "#1d2b4f",
+            strokeWidth: 4,
+            strokeLinecap: "round",
+            strokeLinejoin: "round",
+          };
+
+      const shape = createDefaultShapeNode("path", {
+        id: newId,
+        name: "Path",
+        geometry: { kind: "path", d },
+        pivot,
+        style,
+      });
+
+      const res = addNode(s.rig.root, parentId, shape, {
+        activateInSlot: true,
+      });
+      if (!res.ok) {
+        if (res.reason) showToast(res.reason);
+        return null;
+      }
+
+      pushUndoSnapshot();
+      setRig({ ...s.rig, root: res.root });
+      setRigDirty(true);
+      setPenDraft(null);
+      setSelectedNodeId(newId);
+      setPathSelection(null);
+      setToolState("edit-path");
+      showToast(`Created ${shape.name} (${newId})`);
+      return newId;
+    },
+    [pushUndoSnapshot, showToast],
+  );
+
+  const cancelPenDraft = useCallback(() => {
+    setPenDraft(null);
+  }, []);
+
   const addKeyframeForSelectedNode = useCallback(() => {
     const s = stateRef.current;
     if (
@@ -1837,6 +2182,10 @@ export function useStudioStore() {
     setSelectedNodeId,
     selectedKeyframe,
     setSelectedKeyframe,
+    pathSelection,
+    setPathSelection,
+    penDraft,
+    setPenDraft,
     evaluation,
 
     // Viewport
@@ -1871,6 +2220,12 @@ export function useStudioStore() {
     reparentSelectedNode,
     reparentNodeById,
     reorderSelectedNode,
+    updateShapePathD,
+    convertSelectedToPath,
+    addPrimitiveShape,
+    deleteNodeById,
+    commitPenPath,
+    cancelPenDraft,
     upsertKeyframe,
     upsertVariantKeyframe,
     addKeyframeForSelectedNode,

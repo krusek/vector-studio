@@ -4,18 +4,25 @@ import {
   useMemo,
   useRef,
   useState,
+  type Dispatch,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  type SetStateAction,
   type WheelEvent as ReactWheelEvent,
 } from "react";
 import {
+  Check,
   Crosshair,
   Maximize2,
   Move,
+  PenTool,
+  Plus,
   RotateCw,
   Scale,
+  Spline,
   Target,
+  X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
@@ -25,8 +32,20 @@ import {
   invertMatrix,
   matrixToSvg,
 } from "../../core/math";
+import {
+  findClosestPointOnPath,
+  formatPathNumber,
+  insertAnchorOnSegment,
+  moveAnchor,
+  moveHandle,
+  parseSvgPath,
+  serializeSvgPath,
+  setAnchorHandleMode,
+  type BezierAnchor,
+  type EditablePath,
+} from "../../core/path";
 import { buildClipPathId } from "../../core/svgExport";
-import { findParentOf } from "../../core/tree";
+import { findNodeById, findParentOf, type ShapeKind } from "../../core/tree";
 import type {
   EvaluatedNode,
   EvaluationResult,
@@ -40,10 +59,21 @@ import type {
 import type {
   CanvasTool,
   EditorMode,
+  PathEditSelection,
+  PenDraftState,
   ViewportState,
 } from "../state/useStudioStore";
 
 export const DRAG_THRESHOLD_PX = 3;
+
+const SHAPE_KIND_ITEMS: Array<{ kind: ShapeKind; label: string }> = [
+  { kind: "rect", label: "Rect" },
+  { kind: "ellipse", label: "Ellipse" },
+  { kind: "circle", label: "Circle" },
+  { kind: "polygon", label: "Polygon" },
+  { kind: "line", label: "Line" },
+  { kind: "path", label: "Path" },
+];
 
 /**
  * Resolves which rig node should be targeted when clicking/dragging a rendered
@@ -80,10 +110,14 @@ export interface CanvasViewportProps {
   tool: CanvasTool;
   showAllPivots: boolean;
   selectedNodeId: string | null;
+  pathSelection: PathEditSelection | null;
+  penDraft: PenDraftState | null;
   viewport: ViewportState;
   onSetTool: (tool: CanvasTool) => void;
   onToggleShowAllPivots: () => void;
   onSelectNode: (id: string | null) => void;
+  onSelectPathAnchor: (sel: PathEditSelection | null) => void;
+  onSetPenDraft: Dispatch<SetStateAction<PenDraftState | null>>;
   onSetViewport: (vp: ViewportState) => void;
   onResetViewport: () => void;
   onPushUndoSnapshot: () => void;
@@ -97,6 +131,14 @@ export interface CanvasViewportProps {
     pivot: Point2D,
     options?: { recordUndo?: boolean },
   ) => void;
+  onUpdateShapePathD: (
+    nodeId: string,
+    d: string,
+    recordUndo?: boolean,
+  ) => void;
+  onAddPrimitiveShape: (kind: ShapeKind) => void;
+  onCommitPenPath: (closed: boolean) => void;
+  onCancelPenDraft: () => void;
   isMobile?: boolean;
   fitKey?: string | null;
 }
@@ -144,6 +186,39 @@ type DragSession =
       kind: "pivot";
       nodeId: string;
       invNodeWorld: Matrix2D;
+    }
+  | {
+      kind: "edit-anchor";
+      nodeId: string;
+      subpathIndex: number;
+      anchorIndex: number;
+      invWorld: Matrix2D;
+      initialPath: EditablePath;
+      startLocalPt: Point2D;
+      startAnchorPos: Point2D;
+      startClientX: number;
+      startClientY: number;
+      undoPushed: boolean;
+    }
+  | {
+      kind: "edit-handle";
+      nodeId: string;
+      subpathIndex: number;
+      anchorIndex: number;
+      which: "in" | "out";
+      invWorld: Matrix2D;
+      initialPath: EditablePath;
+      startClientX: number;
+      startClientY: number;
+      undoPushed: boolean;
+    }
+  | {
+      kind: "pen-drag";
+      anchorIndex: number;
+      invParentWorld: Matrix2D;
+      anchorLocalPt: Point2D;
+      startClientX: number;
+      startClientY: number;
     };
 
 function renderShapePrimitive(
@@ -247,26 +322,57 @@ export function CanvasViewport({
   tool,
   showAllPivots,
   selectedNodeId,
+  pathSelection,
+  penDraft,
   viewport,
   onSetTool,
   onToggleShowAllPivots,
   onSelectNode,
+  onSelectPathAnchor,
+  onSetPenDraft,
   onSetViewport,
   onResetViewport,
   onPushUndoSnapshot,
   onUpdateTransform,
   onMovePivot,
+  onUpdateShapePathD,
+  onAddPrimitiveShape,
+  onCommitPenPath,
+  onCancelPenDraft,
   isMobile = false,
   fitKey,
 }: CanvasViewportProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const shapeMenuRef = useRef<HTMLDivElement | null>(null);
   const [stageSize, setStageSize] = useState({ width: 800, height: 600 });
   const [stageMeasured, setStageMeasured] = useState(false);
   const [spacePressed, setSpacePressed] = useState(false);
+  const [shapeMenuOpen, setShapeMenuOpen] = useState(false);
   const [liveAngleReadout, setLiveAngleReadout] = useState<number | null>(null);
   const dragRef = useRef<DragSession | null>(null);
   const userAdjustedViewportRef = useRef(false);
+
+  useEffect(() => {
+    if (!shapeMenuOpen) return;
+    const onDocPointerDown = (ev: PointerEvent) => {
+      if (
+        shapeMenuRef.current &&
+        ev.target instanceof Node &&
+        !shapeMenuRef.current.contains(ev.target)
+      ) {
+        setShapeMenuOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onDocPointerDown);
+    return () => window.removeEventListener("pointerdown", onDocPointerDown);
+  }, [shapeMenuOpen]);
+
+  useEffect(() => {
+    if (mode !== "rig") {
+      setShapeMenuOpen(false);
+    }
+  }, [mode]);
 
   useEffect(() => {
     userAdjustedViewportRef.current = false;
@@ -546,13 +652,258 @@ export function CanvasViewport({
     };
   };
 
+  // Edit Path mode derived state
+  const editPathState = useMemo(() => {
+    if (mode !== "rig" || tool !== "edit-path" || !selectedEval) {
+      return null;
+    }
+    if (
+      selectedEval.node.type !== "shape" ||
+      selectedEval.node.geometry.kind !== "path"
+    ) {
+      return null;
+    }
+    const parsed = parseSvgPath(selectedEval.node.geometry.d);
+    const invWorld = invertMatrix(selectedEval.worldMatrix);
+    return {
+      node: selectedEval.node,
+      worldMatrix: selectedEval.worldMatrix,
+      invWorld,
+      parsed,
+    };
+  }, [mode, tool, selectedEval]);
+
+  // Pen mode parent group & transform resolution
+  const penTargetState = useMemo(() => {
+    if (mode !== "rig" || tool !== "pen" || !rig) {
+      return null;
+    }
+    let parentGroupId = rig.root.id;
+    if (penDraft) {
+      const existing = findNodeById(rig.root, penDraft.parentGroupId);
+      if (existing && existing.type === "group") {
+        parentGroupId = existing.id;
+      }
+    } else if (selectedNodeId) {
+      const selNode = findNodeById(rig.root, selectedNodeId);
+      if (selNode) {
+        if (selNode.type === "group") {
+          parentGroupId = selNode.id;
+        } else {
+          parentGroupId = findParentOf(rig.root, selectedNodeId)?.id ?? rig.root.id;
+        }
+      }
+    }
+    const parentWorld =
+      evaluation?.nodes.get(parentGroupId)?.worldMatrix ?? IDENTITY_MATRIX;
+    const invParentWorld = invertMatrix(parentWorld);
+    return {
+      parentGroupId,
+      parentWorld,
+      invParentWorld,
+    };
+  }, [mode, tool, rig, penDraft, selectedNodeId, evaluation]);
+
+  const handlePenCanvasPointerDown = (e: ReactPointerEvent<SVGElement>) => {
+    if (mode !== "rig" || tool !== "pen" || !penTargetState) return;
+    if (!penTargetState.invParentWorld) return;
+    e.stopPropagation();
+
+    const worldPt = clientToWorld(e.clientX, e.clientY);
+    const localPt = applyMatrixToPoint(penTargetState.invParentWorld, worldPt);
+
+    if (penDraft && penDraft.anchors.length >= 2) {
+      const firstWorld = applyMatrixToPoint(
+        penTargetState.parentWorld,
+        penDraft.anchors[0],
+      );
+      const closeDistWorld = Math.hypot(
+        worldPt.x - firstWorld.x,
+        worldPt.y - firstWorld.y,
+      );
+      if (closeDistWorld <= 10 / viewport.zoom) {
+        onCommitPenPath(true);
+        return;
+      }
+    }
+
+    const newAnchor: BezierAnchor = {
+      x: localPt.x,
+      y: localPt.y,
+      handleMode: "corner",
+    };
+
+    const nextIndex = penDraft ? penDraft.anchors.length : 0;
+    onSetPenDraft((prev) => {
+      if (!prev) {
+        return {
+          parentGroupId: penTargetState.parentGroupId,
+          anchors: [newAnchor],
+          previewPoint: localPt,
+          hoveringStart: false,
+        };
+      }
+      return {
+        ...prev,
+        anchors: [...prev.anchors, newAnchor],
+        previewPoint: localPt,
+        hoveringStart: false,
+      };
+    });
+
+    capturePointer(e.pointerId);
+    dragRef.current = {
+      kind: "pen-drag",
+      anchorIndex: nextIndex,
+      invParentWorld: penTargetState.invParentWorld,
+      anchorLocalPt: localPt,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+    };
+  };
+
+  const handlePathSegmentPointerDown = (e: ReactPointerEvent<SVGPathElement>) => {
+    if (e.button === 1 || spacePressed) {
+      startPan(e);
+      return;
+    }
+    if (e.button !== 0 || !editPathState || !editPathState.parsed.ok) return;
+    if (!editPathState.invWorld) return;
+    e.stopPropagation();
+
+    const worldPt = clientToWorld(e.clientX, e.clientY);
+    const localPt = applyMatrixToPoint(editPathState.invWorld, worldPt);
+    const hit = findClosestPointOnPath(editPathState.parsed.path, localPt);
+    if (!hit) return;
+
+    const inserted = insertAnchorOnSegment(
+      editPathState.parsed.path,
+      hit.subpathIndex,
+      hit.segmentIndex,
+      hit.t,
+    );
+    if (inserted.insertedAnchorIndex < 0) return;
+
+    onUpdateShapePathD(
+      editPathState.node.id,
+      serializeSvgPath(inserted.path),
+      true,
+    );
+    onSelectPathAnchor({
+      nodeId: editPathState.node.id,
+      subpathIndex: hit.subpathIndex,
+      anchorIndex: inserted.insertedAnchorIndex,
+    });
+  };
+
+  const handleAnchorPointerDown = (
+    subpathIndex: number,
+    anchorIndex: number,
+    e: ReactPointerEvent<SVGElement>,
+  ) => {
+    if (e.button === 1 || spacePressed) {
+      startPan(e);
+      return;
+    }
+    if (e.button !== 0 || !editPathState || !editPathState.parsed.ok) return;
+    e.stopPropagation();
+
+    onSelectPathAnchor({
+      nodeId: editPathState.node.id,
+      subpathIndex,
+      anchorIndex,
+    });
+
+    if (!editPathState.invWorld) return;
+    const anchor =
+      editPathState.parsed.path.subpaths[subpathIndex]?.anchors[anchorIndex];
+    if (!anchor) return;
+
+    const startWorld = clientToWorld(e.clientX, e.clientY);
+    const startLocalPt = applyMatrixToPoint(editPathState.invWorld, startWorld);
+    capturePointer(e.pointerId);
+    dragRef.current = {
+      kind: "edit-anchor",
+      nodeId: editPathState.node.id,
+      subpathIndex,
+      anchorIndex,
+      invWorld: editPathState.invWorld,
+      initialPath: editPathState.parsed.path,
+      startLocalPt,
+      startAnchorPos: { x: anchor.x, y: anchor.y },
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      undoPushed: false,
+    };
+  };
+
+  const handleAnchorDoubleClick = (
+    subpathIndex: number,
+    anchorIndex: number,
+    e: ReactMouseEvent<SVGElement>,
+  ) => {
+    if (!editPathState || !editPathState.parsed.ok) return;
+    e.stopPropagation();
+    const anchor =
+      editPathState.parsed.path.subpaths[subpathIndex]?.anchors[anchorIndex];
+    if (!anchor) return;
+    const nextMode = anchor.handleMode === "smooth" ? "corner" : "smooth";
+    const nextPath = setAnchorHandleMode(
+      editPathState.parsed.path,
+      subpathIndex,
+      anchorIndex,
+      nextMode,
+    );
+    onUpdateShapePathD(editPathState.node.id, serializeSvgPath(nextPath), true);
+  };
+
+  const handleHandlePointerDown = (
+    subpathIndex: number,
+    anchorIndex: number,
+    which: "in" | "out",
+    e: ReactPointerEvent<SVGElement>,
+  ) => {
+    if (e.button === 1 || spacePressed) {
+      startPan(e);
+      return;
+    }
+    if (e.button !== 0 || !editPathState || !editPathState.parsed.ok) return;
+    e.stopPropagation();
+
+    onSelectPathAnchor({
+      nodeId: editPathState.node.id,
+      subpathIndex,
+      anchorIndex,
+    });
+
+    if (!editPathState.invWorld) return;
+    capturePointer(e.pointerId);
+    dragRef.current = {
+      kind: "edit-handle",
+      nodeId: editPathState.node.id,
+      subpathIndex,
+      anchorIndex,
+      which,
+      invWorld: editPathState.invWorld,
+      initialPath: editPathState.parsed.path,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      undoPushed: false,
+    };
+  };
+
   const handleBackgroundPointerDown = (e: ReactPointerEvent<SVGSVGElement>) => {
     if (e.button === 1 || spacePressed) {
       startPan(e);
       return;
     }
+    if (e.button === 0 && mode === "rig" && tool === "pen") {
+      handlePenCanvasPointerDown(e);
+      return;
+    }
     if (e.button === 0 && e.target === svgRef.current) {
       onSelectNode(null);
+      onSelectPathAnchor(null);
     }
   };
 
@@ -565,7 +916,21 @@ export function CanvasViewport({
       return;
     }
     if (e.button !== 0) return;
+
+    if (mode === "rig" && tool === "pen") {
+      handlePenCanvasPointerDown(e);
+      return;
+    }
+
     e.stopPropagation();
+
+    if (mode === "rig" && tool === "edit-path") {
+      onSelectNode(shapeId);
+      if (shapeId !== selectedNodeId) {
+        onSelectPathAnchor(null);
+      }
+      return;
+    }
 
     const targetNodeId = resolveCanvasTargetNodeId(
       rig,
@@ -587,13 +952,56 @@ export function CanvasViewport({
     e: ReactMouseEvent<SVGElement>,
   ) => {
     if (mode !== "rig") return;
+    if (tool === "pen") return;
     e.stopPropagation();
     onSelectNode(shapeId);
+    if (rig) {
+      const node = findNodeById(rig.root, shapeId);
+      if (node && node.type === "shape" && node.geometry.kind === "path") {
+        onSetTool("edit-path");
+      }
+    }
   };
 
   const handlePointerMove = (e: ReactPointerEvent<SVGSVGElement>) => {
     const session = dragRef.current;
-    if (!session) return;
+
+    if (!session) {
+      // Live rubber-band preview when hovering with the Pen tool
+      if (
+        mode === "rig" &&
+        tool === "pen" &&
+        penDraft &&
+        penTargetState &&
+        penTargetState.invParentWorld
+      ) {
+        const curWorld = clientToWorld(e.clientX, e.clientY);
+        const curLocal = applyMatrixToPoint(
+          penTargetState.invParentWorld,
+          curWorld,
+        );
+        let hoveringStart = false;
+        if (penDraft.anchors.length >= 2) {
+          const firstWorld = applyMatrixToPoint(
+            penTargetState.parentWorld,
+            penDraft.anchors[0],
+          );
+          hoveringStart =
+            Math.hypot(curWorld.x - firstWorld.x, curWorld.y - firstWorld.y) <=
+            10 / viewport.zoom;
+        }
+        onSetPenDraft((prev) =>
+          prev
+            ? {
+                ...prev,
+                previewPoint: curLocal,
+                hoveringStart,
+              }
+            : prev,
+        );
+      }
+      return;
+    }
 
     // Guard against stale uncaptured mouse sessions if button was released outside SVG
     if (
@@ -618,6 +1026,121 @@ export function CanvasViewport({
     }
 
     const curWorld = clientToWorld(e.clientX, e.clientY);
+
+    if (session.kind === "edit-anchor") {
+      if (!session.undoPushed) {
+        if (
+          Math.hypot(
+            e.clientX - session.startClientX,
+            e.clientY - session.startClientY,
+          ) < DRAG_THRESHOLD_PX
+        ) {
+          return;
+        }
+        session.undoPushed = true;
+        onPushUndoSnapshot();
+      }
+      const curLocal = applyMatrixToPoint(session.invWorld, curWorld);
+      let dx = curLocal.x - session.startLocalPt.x;
+      let dy = curLocal.y - session.startLocalPt.y;
+      if (e.shiftKey) {
+        const len = Math.hypot(dx, dy);
+        if (len > 1e-6) {
+          const snappedAngle =
+            Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+          dx = Math.cos(snappedAngle) * len;
+          dy = Math.sin(snappedAngle) * len;
+        }
+      }
+      const nextPos: Point2D = {
+        x: session.startAnchorPos.x + dx,
+        y: session.startAnchorPos.y + dy,
+      };
+      const nextPath = moveAnchor(
+        session.initialPath,
+        session.subpathIndex,
+        session.anchorIndex,
+        nextPos,
+      );
+      onUpdateShapePathD(session.nodeId, serializeSvgPath(nextPath), false);
+      return;
+    }
+
+    if (session.kind === "edit-handle") {
+      if (!session.undoPushed) {
+        if (
+          Math.hypot(
+            e.clientX - session.startClientX,
+            e.clientY - session.startClientY,
+          ) < DRAG_THRESHOLD_PX
+        ) {
+          return;
+        }
+        session.undoPushed = true;
+        onPushUndoSnapshot();
+      }
+      const curLocal = applyMatrixToPoint(session.invWorld, curWorld);
+      const nextPath = moveHandle(
+        session.initialPath,
+        session.subpathIndex,
+        session.anchorIndex,
+        session.which,
+        curLocal,
+        {
+          breakSmooth: e.altKey,
+          snapAngleDeg: e.shiftKey ? 15 : undefined,
+        },
+      );
+      onUpdateShapePathD(session.nodeId, serializeSvgPath(nextPath), false);
+      return;
+    }
+
+    if (session.kind === "pen-drag") {
+      if (
+        Math.hypot(
+          e.clientX - session.startClientX,
+          e.clientY - session.startClientY,
+        ) < DRAG_THRESHOLD_PX
+      ) {
+        return;
+      }
+      const curLocal = applyMatrixToPoint(session.invParentWorld, curWorld);
+      let dx = curLocal.x - session.anchorLocalPt.x;
+      let dy = curLocal.y - session.anchorLocalPt.y;
+      if (e.shiftKey) {
+        const len = Math.hypot(dx, dy);
+        if (len > 1e-6) {
+          const stepRad = (15 * Math.PI) / 180;
+          const snappedAngle = Math.round(Math.atan2(dy, dx) / stepRad) * stepRad;
+          dx = Math.cos(snappedAngle) * len;
+          dy = Math.sin(snappedAngle) * len;
+        }
+      }
+      const outHandle: Point2D = {
+        x: session.anchorLocalPt.x + dx,
+        y: session.anchorLocalPt.y + dy,
+      };
+      const inHandle: Point2D = {
+        x: session.anchorLocalPt.x - dx,
+        y: session.anchorLocalPt.y - dy,
+      };
+      onSetPenDraft((prev) => {
+        if (!prev || !prev.anchors[session.anchorIndex]) return prev;
+        const nextAnchors = prev.anchors.slice();
+        nextAnchors[session.anchorIndex] = {
+          ...nextAnchors[session.anchorIndex],
+          inHandle,
+          outHandle,
+          handleMode: "smooth",
+        };
+        return {
+          ...prev,
+          anchors: nextAnchors,
+          previewPoint: outHandle,
+        };
+      });
+      return;
+    }
 
     if (session.kind === "move") {
       if (!session.hasMoved) {
@@ -728,7 +1251,12 @@ export function CanvasViewport({
     }
   };
 
-  const shapeCursor = tool === "rotate" ? "grab" : "pointer";
+  const shapeCursor =
+    tool === "pen"
+      ? "crosshair"
+      : tool === "rotate"
+        ? "grab"
+        : "pointer";
 
   const clipDefs = useMemo(() => {
     if (!evaluation) return [];
@@ -885,6 +1413,74 @@ export function CanvasViewport({
 
         <button
           type="button"
+          className={`tool-btn tool-btn--path ${tool === "edit-path" ? "is-active" : ""}`}
+          onClick={() => onSetTool("edit-path")}
+          disabled={mode !== "rig"}
+          title={
+            mode === "rig"
+              ? "Edit Path tool (A) — drag bezier anchors & handles, click curve to insert"
+              : "Edit Path is available in Rig mode"
+          }
+          aria-label="Edit Path tool"
+        >
+          <Spline size={15} />
+          <span className="tool-btn__key">A</span>
+        </button>
+
+        <button
+          type="button"
+          className={`tool-btn tool-btn--pen ${tool === "pen" ? "is-active" : ""}`}
+          onClick={() => onSetTool("pen")}
+          disabled={mode !== "rig"}
+          title={
+            mode === "rig"
+              ? "Pen tool (N) — click for corners, drag for smooth curves"
+              : "Pen tool is available in Rig mode"
+          }
+          aria-label="Pen tool"
+        >
+          <PenTool size={15} />
+          <span className="tool-btn__key">N</span>
+        </button>
+
+        {mode === "rig" && (
+          <div className="shape-popover-wrap" ref={shapeMenuRef}>
+            <button
+              type="button"
+              className={`tool-btn tool-btn--add-shape ${shapeMenuOpen ? "is-active" : ""}`}
+              onClick={() => setShapeMenuOpen((open) => !open)}
+              title="Add a primitive shape to the selected group"
+              aria-label="Add shape"
+              aria-expanded={shapeMenuOpen}
+            >
+              <Plus size={14} />
+              <span className="tool-btn__label">Shape</span>
+            </button>
+            {shapeMenuOpen && (
+              <div className="shape-popover" role="menu" aria-label="Add Shape">
+                {SHAPE_KIND_ITEMS.map((item) => (
+                  <button
+                    key={item.kind}
+                    type="button"
+                    role="menuitem"
+                    className="shape-popover__item"
+                    onClick={() => {
+                      onAddPrimitiveShape(item.kind);
+                      setShapeMenuOpen(false);
+                    }}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="tool-divider" />
+
+        <button
+          type="button"
           className={`tool-btn ${showAllPivots ? "is-active-amber" : ""}`}
           onClick={onToggleShowAllPivots}
           title="Toggle all joint pivot markers"
@@ -893,6 +1489,73 @@ export function CanvasViewport({
           <Target size={15} />
         </button>
       </div>
+
+      {/* Non-blocking Path / Transform Hint Banners */}
+      {editPathState && !editPathState.parsed.ok && (
+        <div
+          className="canvas-hint-banner canvas-hint-banner--error"
+          role="alert"
+        >
+          Invalid SVG path data: {editPathState.parsed.error}
+        </div>
+      )}
+      {editPathState && editPathState.parsed.ok && !editPathState.invWorld && (
+        <div
+          className="canvas-hint-banner canvas-hint-banner--warn"
+          role="status"
+        >
+          Path anchors cannot be dragged while this node or an ancestor has zero scale.
+        </div>
+      )}
+      {penTargetState && !penTargetState.invParentWorld && (
+        <div
+          className="canvas-hint-banner canvas-hint-banner--warn"
+          role="status"
+        >
+          Cannot draw with Pen inside a group with zero scale.
+        </div>
+      )}
+
+      {/* Floating Pen HUD Bar */}
+      {mode === "rig" && tool === "pen" && (
+        <div className="pen-hud-bar" role="region" aria-label="Pen Tool Controls">
+          <span className="pen-hud-bar__status">
+            {penDraft && penDraft.anchors.length > 0
+              ? `${penDraft.anchors.length} anchor${penDraft.anchors.length === 1 ? "" : "s"}`
+              : "Click for corner · Drag for curve"}
+          </span>
+          <div className="pen-hud-bar__actions">
+            <button
+              type="button"
+              className="btn btn--xs btn--primary"
+              disabled={!penDraft || penDraft.anchors.length < 2}
+              onClick={() => onCommitPenPath(false)}
+              title="Finish open path (Enter)"
+            >
+              <Check size={12} />
+              <span>Finish Open</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn--xs"
+              disabled={!penDraft || penDraft.anchors.length < 2}
+              onClick={() => onCommitPenPath(true)}
+              title="Close and commit path"
+            >
+              <span>Close Path</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn--xs btn--ghost"
+              onClick={onCancelPenDraft}
+              title="Discard draft (Esc)"
+            >
+              <X size={12} />
+              <span>Cancel</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Floating Zoom Controls */}
       <div className="canvas-floating-zoom">
@@ -951,7 +1614,7 @@ export function CanvasViewport({
 
       <svg
         ref={svgRef}
-        className={`canvas-svg ${spacePressed ? "is-panning" : ""}`}
+        className={`canvas-svg ${spacePressed ? "is-panning" : ""} ${mode === "rig" && tool === "pen" ? "is-pen-mode" : ""}`}
         onWheel={handleWheel}
         onPointerDown={handleBackgroundPointerDown}
         onPointerMove={handlePointerMove}
@@ -1021,8 +1684,11 @@ export function CanvasViewport({
               onPointerDown={(e) => {
                 if (e.button === 1 || spacePressed) {
                   startPan(e);
+                } else if (e.button === 0 && mode === "rig" && tool === "pen") {
+                  handlePenCanvasPointerDown(e);
                 } else if (e.button === 0) {
                   onSelectNode(null);
+                  onSelectPathAnchor(null);
                 }
               }}
             />
@@ -1070,8 +1736,11 @@ export function CanvasViewport({
               })}
 
             {/* Selected Node Gizmos */}
-            {selectedEval && selectedWorldPivot && (
-              <g className="canvas-gizmo">
+            {selectedEval &&
+              selectedWorldPivot &&
+              tool !== "edit-path" &&
+              tool !== "pen" && (
+                <g className="canvas-gizmo">
                 {/* Move Gizmo */}
                 {tool === "move" && (
                   <g
@@ -1245,6 +1914,309 @@ export function CanvasViewport({
                 </g>
               </g>
             )}
+
+            {/* Edit Path Bezier Overlay (Rig mode + Edit Path tool) */}
+            {editPathState && editPathState.parsed.ok && (
+              <g className="path-edit-overlay">
+                {/* Highlighted path outline & segment insertion hit-target */}
+                <g transform={matrixToSvg(editPathState.worldMatrix)}>
+                  <path
+                    d={editPathState.node.geometry.kind === "path" ? editPathState.node.geometry.d : ""}
+                    fill="none"
+                    stroke="#38bdf8"
+                    strokeWidth={1.6}
+                    vectorEffect="non-scaling-stroke"
+                    pointerEvents="none"
+                    className="path-edit-outline"
+                  />
+                  {editPathState.invWorld && (
+                    <path
+                      d={editPathState.node.geometry.kind === "path" ? editPathState.node.geometry.d : ""}
+                      fill="none"
+                      stroke="transparent"
+                      strokeWidth={12}
+                      vectorEffect="non-scaling-stroke"
+                      style={{ cursor: "copy" }}
+                      onPointerDown={handlePathSegmentPointerDown}
+                    />
+                  )}
+                </g>
+
+                {/* World-space tangent handles & anchor points */}
+                {editPathState.parsed.path.subpaths.map((subpath, sIdx) =>
+                  subpath.anchors.map((anchor, aIdx) => {
+                    const aw = applyMatrixToPoint(editPathState.worldMatrix, anchor);
+                    const inW = anchor.inHandle
+                      ? applyMatrixToPoint(
+                          editPathState.worldMatrix,
+                          anchor.inHandle,
+                        )
+                      : null;
+                    const outW = anchor.outHandle
+                      ? applyMatrixToPoint(
+                          editPathState.worldMatrix,
+                          anchor.outHandle,
+                        )
+                      : null;
+                    const isAnchorSelected =
+                      pathSelection?.nodeId === editPathState.node.id &&
+                      pathSelection.subpathIndex === sIdx &&
+                      pathSelection.anchorIndex === aIdx;
+                    const anchorSize = (isAnchorSelected ? 5.2 : 4.2) * invZoom;
+                    const knobR = 3.6 * invZoom;
+                    const canDrag = Boolean(editPathState.invWorld);
+
+                    return (
+                      <g key={`ep-${sIdx}-${aIdx}`}>
+                        {/* Tangent lines */}
+                        {inW && (
+                          <line
+                            x1={aw.x}
+                            y1={aw.y}
+                            x2={inW.x}
+                            y2={inW.y}
+                            className="path-handle-line"
+                            strokeWidth={1.1 * invZoom}
+                            pointerEvents="none"
+                          />
+                        )}
+                        {outW && (
+                          <line
+                            x1={aw.x}
+                            y1={aw.y}
+                            x2={outW.x}
+                            y2={outW.y}
+                            className="path-handle-line"
+                            strokeWidth={1.1 * invZoom}
+                            pointerEvents="none"
+                          />
+                        )}
+
+                        {/* Handle knobs */}
+                        {inW && (
+                          <circle
+                            cx={inW.x}
+                            cy={inW.y}
+                            r={knobR}
+                            className={`path-handle-knob ${isAnchorSelected ? "is-selected" : ""}`}
+                            strokeWidth={1.4 * invZoom}
+                            style={{ cursor: canDrag ? "pointer" : "not-allowed" }}
+                            onPointerDown={(e) =>
+                              handleHandlePointerDown(sIdx, aIdx, "in", e)
+                            }
+                          />
+                        )}
+                        {outW && (
+                          <circle
+                            cx={outW.x}
+                            cy={outW.y}
+                            r={knobR}
+                            className={`path-handle-knob ${isAnchorSelected ? "is-selected" : ""}`}
+                            strokeWidth={1.4 * invZoom}
+                            style={{ cursor: canDrag ? "pointer" : "not-allowed" }}
+                            onPointerDown={(e) =>
+                              handleHandlePointerDown(sIdx, aIdx, "out", e)
+                            }
+                          />
+                        )}
+
+                        {/* Anchor marker: circle for smooth, square for corner */}
+                        {anchor.handleMode === "smooth" ? (
+                          <circle
+                            cx={aw.x}
+                            cy={aw.y}
+                            r={anchorSize}
+                            className={`path-anchor path-anchor--smooth ${isAnchorSelected ? "is-selected" : ""}`}
+                            strokeWidth={1.6 * invZoom}
+                            style={{ cursor: canDrag ? "move" : "pointer" }}
+                            onPointerDown={(e) =>
+                              handleAnchorPointerDown(sIdx, aIdx, e)
+                            }
+                            onDoubleClick={(e) =>
+                              handleAnchorDoubleClick(sIdx, aIdx, e)
+                            }
+                          />
+                        ) : (
+                          <rect
+                            x={aw.x - anchorSize}
+                            y={aw.y - anchorSize}
+                            width={anchorSize * 2}
+                            height={anchorSize * 2}
+                            className={`path-anchor path-anchor--corner ${isAnchorSelected ? "is-selected" : ""}`}
+                            strokeWidth={1.6 * invZoom}
+                            style={{ cursor: canDrag ? "move" : "pointer" }}
+                            onPointerDown={(e) =>
+                              handleAnchorPointerDown(sIdx, aIdx, e)
+                            }
+                            onDoubleClick={(e) =>
+                              handleAnchorDoubleClick(sIdx, aIdx, e)
+                            }
+                          />
+                        )}
+                      </g>
+                    );
+                  }),
+                )}
+              </g>
+            )}
+
+            {/* Pen Draft Overlay (Rig mode + Pen tool) */}
+            {mode === "rig" &&
+              tool === "pen" &&
+              penDraft &&
+              penDraft.anchors.length > 0 &&
+              penTargetState && (() => {
+                const anchors = penDraft.anchors;
+                const committedD =
+                  anchors.length >= 2
+                    ? serializeSvgPath({
+                        subpaths: [{ anchors, closed: false }],
+                      })
+                    : "";
+                const lastAnchor = anchors[anchors.length - 1];
+                const firstAnchor = anchors[0];
+                const targetPt = penDraft.hoveringStart
+                  ? { x: firstAnchor.x, y: firstAnchor.y }
+                  : penDraft.previewPoint;
+                let rubberD = "";
+                if (targetPt) {
+                  const f = formatPathNumber;
+                  const c1 = lastAnchor.outHandle;
+                  const c2 = penDraft.hoveringStart
+                    ? firstAnchor.inHandle
+                    : undefined;
+                  if (c1 || c2) {
+                    const p1 = c1 ?? { x: lastAnchor.x, y: lastAnchor.y };
+                    const p2 = c2 ?? targetPt;
+                    rubberD = `M ${f(lastAnchor.x)} ${f(lastAnchor.y)} C ${f(p1.x)} ${f(p1.y)} ${f(p2.x)} ${f(p2.y)} ${f(targetPt.x)} ${f(targetPt.y)}`;
+                  } else {
+                    rubberD = `M ${f(lastAnchor.x)} ${f(lastAnchor.y)} L ${f(targetPt.x)} ${f(targetPt.y)}`;
+                  }
+                }
+                const firstW = applyMatrixToPoint(
+                  penTargetState.parentWorld,
+                  firstAnchor,
+                );
+                return (
+                  <g className="pen-draft-overlay" pointerEvents="none">
+                    <g transform={matrixToSvg(penTargetState.parentWorld)}>
+                      {committedD && (
+                        <path
+                          d={committedD}
+                          fill="none"
+                          stroke="#38bdf8"
+                          strokeWidth={2}
+                          vectorEffect="non-scaling-stroke"
+                        />
+                      )}
+                      {rubberD && (
+                        <path
+                          d={rubberD}
+                          fill="none"
+                          className="pen-rubber-band"
+                          strokeWidth={1.5}
+                          strokeDasharray="5 4"
+                          vectorEffect="non-scaling-stroke"
+                        />
+                      )}
+                    </g>
+
+                    {/* Close-path ring highlight on anchor 0 */}
+                    {penDraft.hoveringStart && (
+                      <circle
+                        cx={firstW.x}
+                        cy={firstW.y}
+                        r={9 * invZoom}
+                        className="pen-close-ring"
+                        strokeWidth={1.8 * invZoom}
+                      />
+                    )}
+
+                    {/* Draft anchors & handles */}
+                    {anchors.map((anchor, idx) => {
+                      const aw = applyMatrixToPoint(
+                        penTargetState.parentWorld,
+                        anchor,
+                      );
+                      const inW = anchor.inHandle
+                        ? applyMatrixToPoint(
+                            penTargetState.parentWorld,
+                            anchor.inHandle,
+                          )
+                        : null;
+                      const outW = anchor.outHandle
+                        ? applyMatrixToPoint(
+                            penTargetState.parentWorld,
+                            anchor.outHandle,
+                          )
+                        : null;
+                      const size = 4.2 * invZoom;
+                      const knobR = 3.2 * invZoom;
+                      const isLast = idx === anchors.length - 1;
+                      return (
+                        <g key={`pen-a-${idx}`}>
+                          {inW && (
+                            <>
+                              <line
+                                x1={aw.x}
+                                y1={aw.y}
+                                x2={inW.x}
+                                y2={inW.y}
+                                className="path-handle-line"
+                                strokeWidth={1 * invZoom}
+                              />
+                              <circle
+                                cx={inW.x}
+                                cy={inW.y}
+                                r={knobR}
+                                className="path-handle-knob"
+                                strokeWidth={1.3 * invZoom}
+                              />
+                            </>
+                          )}
+                          {outW && (
+                            <>
+                              <line
+                                x1={aw.x}
+                                y1={aw.y}
+                                x2={outW.x}
+                                y2={outW.y}
+                                className="path-handle-line"
+                                strokeWidth={1 * invZoom}
+                              />
+                              <circle
+                                cx={outW.x}
+                                cy={outW.y}
+                                r={knobR}
+                                className="path-handle-knob"
+                                strokeWidth={1.3 * invZoom}
+                              />
+                            </>
+                          )}
+                          {anchor.handleMode === "smooth" ? (
+                            <circle
+                              cx={aw.x}
+                              cy={aw.y}
+                              r={size}
+                              className={`path-anchor path-anchor--smooth ${isLast ? "is-selected" : ""}`}
+                              strokeWidth={1.5 * invZoom}
+                            />
+                          ) : (
+                            <rect
+                              x={aw.x - size}
+                              y={aw.y - size}
+                              width={size * 2}
+                              height={size * 2}
+                              className={`path-anchor path-anchor--corner ${isLast ? "is-selected" : ""}`}
+                              strokeWidth={1.5 * invZoom}
+                            />
+                          )}
+                        </g>
+                      );
+                    })}
+                  </g>
+                );
+              })()}
           </g>
         )}
       </svg>

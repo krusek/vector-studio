@@ -12,14 +12,12 @@ Queued feature specs for future iterations. Pull any item into `/speckit-specify
   Drawing substitutions on any `GroupNode` (`slot: true`, `activeVariant`), Pose `variant` overrides, discrete step/hold `"property": "variant"` animation tracks, full `vstudio` CLI support (`validate`/`inspect`/`patch --set-variant`/`render`), mode-aware web editor controls, and expressive `eyes` + `mouth` slots on Pip the Bot and MonkeySee.
 - **`004-z-nudging-and-clipping`** *(Completed — see [spec.md](./004-z-nudging-and-clipping/spec.md))*
   Dynamic sibling-scoped draw order (`zIndex` across rigs, poses, and animations with stable sorting), vector shape clipping/cutters (`clipBy` via SVG `<defs><clipPath>` with per-tile contact-sheet ID scoping), full `vstudio` CLI support (`--set-clip`, `zIndex`, `INVALID_CLIP_TARGET`/`CLIP_CYCLE`/`DEGENERATE_CLIP_SHAPE`/`INACTIVE_CLIP_TARGET`), mode-aware web editor UI, and upgraded MonkeySee demos (sclera-clipped glancing pupils and dynamic tail Z-nudging).
+- **`005-bezier-path-authoring`** *(Completed — see [spec.md](./005-bezier-path-authoring/spec.md))*
+  Pure SVG 1.1 path parser/cubic bezier engine (`src/core/path.ts`) with W3C Appendix F.6 arc conversion, de Casteljau subdivision, primitive-to-path conversion, and deterministic 2-decimal serialization; Rig-mode **Edit Path (`A`)**, **Pen (`N`)**, **+ Shape**, and **Convert to Path** tools in the web editor; and full `vstudio patch` CLI parity (`--set-path`, `--convert-to-path`, `--add-shape`, `--delete-node`).
 
 ---
 
 ## Queued Specs (Prioritized)
-
-### 005 — Bezier Path & Shape Authoring Tools
-- Direct anchor-point and bezier handle editing on the canvas (add/move/delete vertices, smooth vs. corner handles).
-- Pen tool and primitive shape creation/conversion directly inside the UI.
 
 ### 006 — Onion Skinning & Pose Helpers
 - Configurable onion skinning (previous/next keyframes tinted on canvas) for smoother manual pose tweaking.

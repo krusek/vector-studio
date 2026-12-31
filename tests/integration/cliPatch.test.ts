@@ -420,4 +420,160 @@ describe("vstudio patch (integration)", () => {
     ]);
     expect(animZ.exitCode).toBe(0);
   });
+
+  it("supports --add-shape, --convert-to-path, --set-path, and --delete-node with dry-run, chaining, and exit codes 0/1/2", async () => {
+    const dir = await makeTempCopyOfMascot();
+    const rigPath = path.join(dir, "rig.vstudio.json");
+    const posePath = path.join(dir, "poses", "wave-high.pose.json");
+    const animPath = path.join(dir, "animations", "wave.anim.json");
+
+    // Dry-run chained add-shape + convert-to-path + set-path + set-style
+    const dryRes = await runBin([
+      "patch",
+      rigPath,
+      "--add-shape",
+      "head:rect:crest:x=-20,y=-60,width=40,height=20,rx=4,name=Crest",
+      "--convert-to-path",
+      "crest",
+      "--set-path",
+      "crest=M -20 -60 C -10 -80 10 -80 20 -60 L 20 -40 L -20 -40 Z",
+      "--set-style",
+      "crest",
+      "fill=#f59e0b",
+      "--dry-run",
+      "--json",
+    ]);
+    expect(dryRes.exitCode).toBe(0);
+    const dryJson = JSON.parse(dryRes.stdout) as PatchJsonOutput;
+    expect(dryJson.ok).toBe(true);
+    expect(dryJson.dryRun).toBe(true);
+    expect(dryJson.written).toBe(false);
+    expect(dryJson.changes).toHaveLength(4);
+
+    // Apply for real
+    const applyRes = await runBin([
+      "patch",
+      rigPath,
+      "--add-shape",
+      "head:rect:crest:x=-20,y=-60,width=40,height=20,rx=4,name=Crest",
+      "--convert-to-path",
+      "crest",
+      "--set-path",
+      "crest=M -20 -60 C -10 -80 10 -80 20 -60 L 20 -40 L -20 -40 Z",
+      "--set-style",
+      "crest",
+      "fill=#f59e0b",
+      "--json",
+    ]);
+    expect(applyRes.exitCode).toBe(0);
+    const applyJson = JSON.parse(applyRes.stdout) as PatchJsonOutput;
+    expect(applyJson.ok).toBe(true);
+    expect(applyJson.written).toBe(true);
+
+    // Inspect confirms crest exists as a path with updated d
+    const inspectCrest = await runBin([
+      "inspect",
+      rigPath,
+      "--node",
+      "crest",
+      "--full-geometry",
+      "--json",
+    ]);
+    expect(inspectCrest.exitCode).toBe(0);
+    const crestNode = JSON.parse(inspectCrest.stdout).node;
+    expect(crestNode.geometry.raw).toEqual({
+      kind: "path",
+      d: "M -20 -60 C -10 -80 10 -80 20 -60 L 20 -40 L -20 -40 Z",
+    });
+
+    // Delete crest
+    const delRes = await runBin([
+      "patch",
+      rigPath,
+      "--delete-node",
+      "crest",
+      "--json",
+    ]);
+    expect(delRes.exitCode).toBe(0);
+    const inspectDeleted = await runBin(["inspect", rigPath, "--node", "crest"]);
+    expect(inspectDeleted.exitCode).toBe(1);
+
+    // Negative exit-code 1 (domain errors):
+    // - malformed SVG d
+    const badD = await runBin([
+      "patch",
+      rigPath,
+      "--add-shape",
+      "head:path:bad_p:d=L 10 20",
+      "--json",
+    ]);
+    expect(badD.exitCode).toBe(1);
+
+    // - duplicate ID
+    const dupId = await runBin([
+      "patch",
+      rigPath,
+      "--add-shape",
+      "head:circle:left_eye",
+      "--json",
+    ]);
+    expect(dupId.exitCode).toBe(1);
+
+    // - unknown shape kind
+    const badKind = await runBin([
+      "patch",
+      rigPath,
+      "--add-shape",
+      "head:star:my_star",
+      "--json",
+    ]);
+    expect(badKind.exitCode).toBe(1);
+
+    // - non-group parent
+    const nonGroupParent = await runBin([
+      "patch",
+      rigPath,
+      "--add-shape",
+      "left_eye:circle:sub_dot",
+      "--json",
+    ]);
+    expect(nonGroupParent.exitCode).toBe(1);
+
+    // - invalid geometry attribute
+    const badAttr = await runBin([
+      "patch",
+      rigPath,
+      "--add-shape",
+      "head:circle:neg_c:r=-5",
+      "--json",
+    ]);
+    expect(badAttr.exitCode).toBe(1);
+
+    // - deleting root
+    const delRoot = await runBin([
+      "patch",
+      rigPath,
+      "--delete-node",
+      "root",
+      "--json",
+    ]);
+    expect(delRoot.exitCode).toBe(1);
+
+    // Negative exit-code 2 (usage errors on pose & animation files):
+    for (const target of [posePath, animPath]) {
+      expect(
+        (await runBin(["patch", target, "--set-path", "a=M 0 0 L 1 1"])).exitCode,
+      ).toBe(2);
+      expect(
+        (await runBin(["patch", target, "--convert-to-path", "a"])).exitCode,
+      ).toBe(2);
+      expect(
+        (await runBin(["patch", target, "--add-shape", "root:rect:b"])).exitCode,
+      ).toBe(2);
+      expect(
+        (await runBin(["patch", target, "--delete-node", "a"])).exitCode,
+      ).toBe(2);
+    }
+  });
 });
+

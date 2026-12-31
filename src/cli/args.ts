@@ -54,7 +54,17 @@ export type RawPatchOp =
   | { kind: "remove-node"; nodeId: string }
   | { kind: "set-keyframe"; pairs: Record<string, string> }
   | { kind: "delete-keyframe"; pairs: Record<string, string> }
-  | { kind: "set-meta"; pairs: Record<string, string> };
+  | { kind: "set-meta"; pairs: Record<string, string> }
+  | { kind: "set-path"; nodeId: string; d: string }
+  | { kind: "convert-to-path"; nodeId: string }
+  | {
+      kind: "add-shape";
+      parentGroupId: string;
+      shapeKind: string;
+      id: string;
+      attrs: Record<string, string>;
+    }
+  | { kind: "delete-node"; nodeId: string };
 
 export interface PatchArgs {
   command: "patch";
@@ -693,6 +703,85 @@ export function parsePatchArgs(argv: string[]): PatchArgs {
         kind: "set-meta",
         pairs: parseKeyValuePairs(kv, token),
       });
+      continue;
+    }
+    if (token === "--set-path") {
+      const rawPair = requireArg(token, ++i, "<nodeId>=<d>");
+      const eqIdx = rawPair.indexOf("=");
+      if (eqIdx <= 0 || eqIdx === rawPair.length - 1) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          `Invalid --set-path argument "${rawPair}". Expected <nodeId>=<d>.`,
+          usage,
+        );
+      }
+      const nodeId = rawPair.slice(0, eqIdx).trim();
+      const d = rawPair.slice(eqIdx + 1).trim();
+      if (!nodeId || !d) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          `Invalid --set-path argument "${rawPair}". Expected non-empty <nodeId>=<d>.`,
+          usage,
+        );
+      }
+      ops.push({ kind: "set-path", nodeId, d });
+      continue;
+    }
+    if (token === "--convert-to-path") {
+      const nodeId = requireArg(token, ++i, "<nodeId>").trim();
+      if (!nodeId) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          "--convert-to-path requires a non-empty <nodeId>.",
+          usage,
+        );
+      }
+      ops.push({ kind: "convert-to-path", nodeId });
+      continue;
+    }
+    if (token === "--add-shape") {
+      const rawSpec = requireArg(
+        token,
+        ++i,
+        "<parentGroupId>:<kind>:<id>[:<k=v,...>]",
+      );
+      const c1 = rawSpec.indexOf(":");
+      const c2 = c1 >= 0 ? rawSpec.indexOf(":", c1 + 1) : -1;
+      if (c1 < 0 || c2 < 0) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          `Invalid --add-shape argument "${rawSpec}". Expected <parentGroupId>:<kind>:<id>[:<k=v,...>].`,
+          usage,
+        );
+      }
+      const c3 = rawSpec.indexOf(":", c2 + 1);
+      const parentGroupId = rawSpec.slice(0, c1).trim();
+      const shapeKind = rawSpec.slice(c1 + 1, c2).trim();
+      const id = (
+        c3 === -1 ? rawSpec.slice(c2 + 1) : rawSpec.slice(c2 + 1, c3)
+      ).trim();
+      if (!parentGroupId || !shapeKind || !id) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          `Invalid --add-shape argument "${rawSpec}". Expected non-empty <parentGroupId>:<kind>:<id>.`,
+          usage,
+        );
+      }
+      const attrs =
+        c3 === -1 ? {} : parseKeyValuePairs(rawSpec.slice(c3 + 1), token);
+      ops.push({ kind: "add-shape", parentGroupId, shapeKind, id, attrs });
+      continue;
+    }
+    if (token === "--delete-node") {
+      const nodeId = requireArg(token, ++i, "<nodeId>").trim();
+      if (!nodeId) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          "--delete-node requires a non-empty <nodeId>.",
+          usage,
+        );
+      }
+      ops.push({ kind: "delete-node", nodeId });
       continue;
     }
     if (token.startsWith("-")) {

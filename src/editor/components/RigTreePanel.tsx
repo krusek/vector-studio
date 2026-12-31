@@ -1,4 +1,4 @@
-import { useMemo, useState, type DragEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -11,10 +11,17 @@ import {
   Folder,
   FolderPlus,
   FolderMinus,
+  Plus,
   Scissors,
   Shapes,
+  Trash2,
 } from "lucide-react";
-import { findNodeById, findParentOf, isDescendant } from "../../core/tree";
+import {
+  findNodeById,
+  findParentOf,
+  isDescendant,
+  type ShapeKind,
+} from "../../core/tree";
 import type {
   EvaluationResult,
   GroupNode,
@@ -22,6 +29,15 @@ import type {
   RigNode,
 } from "../../core/types";
 import type { EditorMode } from "../state/useStudioStore";
+
+const TREE_SHAPE_KINDS: Array<{ kind: ShapeKind; label: string }> = [
+  { kind: "rect", label: "Rect" },
+  { kind: "ellipse", label: "Ellipse" },
+  { kind: "circle", label: "Circle" },
+  { kind: "polygon", label: "Polygon" },
+  { kind: "line", label: "Line" },
+  { kind: "path", label: "Path" },
+];
 
 export interface RigTreePanelProps {
   rig: RigDocument | null;
@@ -36,6 +52,8 @@ export interface RigTreePanelProps {
   onReorderSelected: (dir: "up" | "down") => void;
   onReparentSelected: (newParentId: string) => void;
   onReparentNodeById: (nodeId: string, newParentId: string) => void;
+  onAddPrimitiveShape: (kind: ShapeKind) => void;
+  onDeleteNode: (nodeId: string) => void;
 }
 
 function collectGroups(root: GroupNode): GroupNode[] {
@@ -65,11 +83,36 @@ export function RigTreePanel({
   onReorderSelected,
   onReparentSelected,
   onReparentNodeById,
+  onAddPrimitiveShape,
+  onDeleteNode,
 }: RigTreePanelProps) {
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [dragOverId, setDragOverId] = useState<string | null>(null);
+  const [shapeMenuOpen, setShapeMenuOpen] = useState(false);
+  const shapeMenuRef = useRef<HTMLDivElement | null>(null);
 
   const isRigMode = mode === "rig";
+
+  useEffect(() => {
+    if (!shapeMenuOpen) return;
+    const onDocPointerDown = (ev: PointerEvent) => {
+      if (
+        shapeMenuRef.current &&
+        ev.target instanceof Node &&
+        !shapeMenuRef.current.contains(ev.target)
+      ) {
+        setShapeMenuOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onDocPointerDown);
+    return () => window.removeEventListener("pointerdown", onDocPointerDown);
+  }, [shapeMenuOpen]);
+
+  useEffect(() => {
+    if (!isRigMode) {
+      setShapeMenuOpen(false);
+    }
+  }, [isRigMode]);
 
   const selectedNode = useMemo(() => {
     if (!rig || !selectedNodeId) return null;
@@ -102,6 +145,8 @@ export function RigTreePanel({
     selectedNode?.type === "group" &&
     selectedNodeId !== rig?.root.id;
   const canReorder =
+    isRigMode && Boolean(selectedNode) && selectedNodeId !== rig?.root.id;
+  const canDelete =
     isRigMode && Boolean(selectedNode) && selectedNodeId !== rig?.root.id;
 
   const renderNode = (
@@ -323,6 +368,37 @@ export function RigTreePanel({
       {isRigMode && (
         <div className="tree-toolbar">
           <div className="tree-toolbar__buttons">
+            <div className="shape-popover-wrap" ref={shapeMenuRef}>
+              <button
+                type="button"
+                className={`btn btn--xs tree-add-shape-btn ${shapeMenuOpen ? "is-active" : ""}`}
+                onClick={() => setShapeMenuOpen((open) => !open)}
+                title="Add a primitive shape"
+                aria-label="Add shape"
+                aria-expanded={shapeMenuOpen}
+              >
+                <Plus size={12} />
+                <span>Shape</span>
+              </button>
+              {shapeMenuOpen && (
+                <div className="shape-popover shape-popover--tree" role="menu" aria-label="Add Shape">
+                  {TREE_SHAPE_KINDS.map((item) => (
+                    <button
+                      key={item.kind}
+                      type="button"
+                      role="menuitem"
+                      className="shape-popover__item"
+                      onClick={() => {
+                        onAddPrimitiveShape(item.kind);
+                        setShapeMenuOpen(false);
+                      }}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
             <button
               type="button"
               className="icon-btn icon-btn--sm"
@@ -362,6 +438,22 @@ export function RigTreePanel({
               aria-label="Move Down"
             >
               <ArrowDown size={14} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn icon-btn--sm icon-btn--danger"
+              onClick={() => {
+                if (selectedNodeId) onDeleteNode(selectedNodeId);
+              }}
+              disabled={!canDelete}
+              title={
+                canDelete
+                  ? "Delete selected node"
+                  : "Cannot delete root group"
+              }
+              aria-label="Delete node"
+            >
+              <Trash2 size={13} />
             </button>
           </div>
 

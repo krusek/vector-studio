@@ -92,6 +92,11 @@ Rig operations:
   --rename <nodeId> <newName>          Update node name
   --set-variant <nodeId>=<variantId>   Update activeVariant on a swap-slot group
   --set-clip <nodeId>=<shapeId|none>   Set or clear clipBy vector clip mask on a node
+  --set-path <nodeId>=<d>              Replace SVG path data on a path shape node (validated)
+  --convert-to-path <nodeId>           Convert a primitive shape node to an equivalent path
+  --add-shape <parent>:<kind>:<id>[:<k=v,...>]
+                                       Add a shape (rect|circle|ellipse|polygon|line|path) under a group
+  --delete-node <nodeId>               Delete a non-root node/subtree (repairs slots & clipBy)
 
 Pose operations:
   --set-transform <nodeId> <k=v,...>   Upsert sparse transform override (including zIndex)

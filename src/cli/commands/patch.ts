@@ -5,6 +5,7 @@ import {
   applyPosePatches,
   applyRigPatches,
   type AnimationPatchOp,
+  type PatchError,
   type PosePatchOp,
   type RigPatchOp,
 } from "../../core/patch";
@@ -14,6 +15,7 @@ import {
   parseRigJson,
 } from "../../core/schema";
 import { serializeDocument } from "../../core/serialize";
+import { createDefaultShapeNode, type ShapeKind } from "../../core/tree";
 import {
   EASING_TYPES,
   TRANSFORM_PROPERTIES,
@@ -22,6 +24,7 @@ import {
   type PartialTransform2D,
   type Point2D,
   type RigNode,
+  type ShapeGeometry,
   type StrokeLinecap,
   type StrokeLinejoin,
   type Style,
@@ -129,59 +132,444 @@ function parseStylePairs(pairs: Record<string, string>): Partial<Style> {
   return style;
 }
 
-function toRigOps(ops: RawPatchOp[]): RigPatchOp[] {
-  return ops.map((op): RigPatchOp => {
+const SHAPE_KINDS = new Set<string>([
+  "rect",
+  "circle",
+  "ellipse",
+  "polygon",
+  "line",
+  "path",
+]);
+
+function parseDomainFiniteNumber(
+  raw: string,
+  pathStr: string,
+  label: string,
+): { ok: true; value: number } | { ok: false; error: PatchError } {
+  const num = Number(raw);
+  if (raw.trim() === "" || !Number.isFinite(num)) {
+    return {
+      ok: false,
+      error: {
+        path: pathStr,
+        message: `Invalid number "${raw}" for ${label}.`,
+      },
+    };
+  }
+  return { ok: true, value: num };
+}
+
+function parseDomainNonNegativeNumber(
+  raw: string,
+  pathStr: string,
+  label: string,
+): { ok: true; value: number } | { ok: false; error: PatchError } {
+  const res = parseDomainFiniteNumber(raw, pathStr, label);
+  if (!res.ok) return res;
+  if (res.value < 0) {
+    return {
+      ok: false,
+      error: {
+        path: pathStr,
+        message: `${label} must be >= 0 (got ${raw}).`,
+      },
+    };
+  }
+  return res;
+}
+
+function buildAddShapeRigOp(
+  op: Extract<RawPatchOp, { kind: "add-shape" }>,
+): { ok: true; rigOp: RigPatchOp } | { ok: false; error: PatchError } {
+  if (!SHAPE_KINDS.has(op.shapeKind)) {
+    return {
+      ok: false,
+      error: {
+        path: `${op.id}.geometry.kind`,
+        message: `Unknown shape kind "${op.shapeKind}" in --add-shape. Expected: rect, circle, ellipse, polygon, line, path.`,
+      },
+    };
+  }
+
+  const kind = op.shapeKind as ShapeKind;
+  const attrs = op.attrs;
+  const name = attrs.name;
+  const geomKeys = Object.keys(attrs).filter((k) => k !== "name");
+
+  let geometry: ShapeGeometry | undefined;
+
+  if (geomKeys.length > 0) {
+    switch (kind) {
+      case "rect": {
+        const allowed = new Set(["x", "y", "width", "height", "rx", "ry"]);
+        for (const k of geomKeys) {
+          if (!allowed.has(k)) {
+            return {
+              ok: false,
+              error: {
+                path: `${op.id}.geometry.${k}`,
+                message: `Unknown attribute "${k}" for rect shape in --add-shape. Allowed: x, y, width, height, rx, ry, name.`,
+              },
+            };
+          }
+        }
+        const rect: Extract<ShapeGeometry, { kind: "rect" }> = {
+          kind: "rect",
+          x: -50,
+          y: -35,
+          width: 100,
+          height: 70,
+        };
+        if (attrs.x !== undefined) {
+          const r = parseDomainFiniteNumber(attrs.x, `${op.id}.geometry.x`, "rect x");
+          if (!r.ok) return r;
+          rect.x = r.value;
+        }
+        if (attrs.y !== undefined) {
+          const r = parseDomainFiniteNumber(attrs.y, `${op.id}.geometry.y`, "rect y");
+          if (!r.ok) return r;
+          rect.y = r.value;
+        }
+        if (attrs.width !== undefined) {
+          const r = parseDomainNonNegativeNumber(
+            attrs.width,
+            `${op.id}.geometry.width`,
+            "rect width",
+          );
+          if (!r.ok) return r;
+          rect.width = r.value;
+        }
+        if (attrs.height !== undefined) {
+          const r = parseDomainNonNegativeNumber(
+            attrs.height,
+            `${op.id}.geometry.height`,
+            "rect height",
+          );
+          if (!r.ok) return r;
+          rect.height = r.value;
+        }
+        if (attrs.rx !== undefined) {
+          const r = parseDomainNonNegativeNumber(
+            attrs.rx,
+            `${op.id}.geometry.rx`,
+            "rect rx",
+          );
+          if (!r.ok) return r;
+          rect.rx = r.value;
+        }
+        if (attrs.ry !== undefined) {
+          const r = parseDomainNonNegativeNumber(
+            attrs.ry,
+            `${op.id}.geometry.ry`,
+            "rect ry",
+          );
+          if (!r.ok) return r;
+          rect.ry = r.value;
+        }
+        geometry = rect;
+        break;
+      }
+
+      case "circle": {
+        const allowed = new Set(["cx", "cy", "r"]);
+        for (const k of geomKeys) {
+          if (!allowed.has(k)) {
+            return {
+              ok: false,
+              error: {
+                path: `${op.id}.geometry.${k}`,
+                message: `Unknown attribute "${k}" for circle shape in --add-shape. Allowed: cx, cy, r, name.`,
+              },
+            };
+          }
+        }
+        const circle: Extract<ShapeGeometry, { kind: "circle" }> = {
+          kind: "circle",
+          cx: 0,
+          cy: 0,
+          r: 40,
+        };
+        if (attrs.cx !== undefined) {
+          const r = parseDomainFiniteNumber(attrs.cx, `${op.id}.geometry.cx`, "circle cx");
+          if (!r.ok) return r;
+          circle.cx = r.value;
+        }
+        if (attrs.cy !== undefined) {
+          const r = parseDomainFiniteNumber(attrs.cy, `${op.id}.geometry.cy`, "circle cy");
+          if (!r.ok) return r;
+          circle.cy = r.value;
+        }
+        if (attrs.r !== undefined) {
+          const r = parseDomainNonNegativeNumber(attrs.r, `${op.id}.geometry.r`, "circle r");
+          if (!r.ok) return r;
+          circle.r = r.value;
+        }
+        geometry = circle;
+        break;
+      }
+
+      case "ellipse": {
+        const allowed = new Set(["cx", "cy", "rx", "ry"]);
+        for (const k of geomKeys) {
+          if (!allowed.has(k)) {
+            return {
+              ok: false,
+              error: {
+                path: `${op.id}.geometry.${k}`,
+                message: `Unknown attribute "${k}" for ellipse shape in --add-shape. Allowed: cx, cy, rx, ry, name.`,
+              },
+            };
+          }
+        }
+        const ellipse: Extract<ShapeGeometry, { kind: "ellipse" }> = {
+          kind: "ellipse",
+          cx: 0,
+          cy: 0,
+          rx: 50,
+          ry: 35,
+        };
+        if (attrs.cx !== undefined) {
+          const r = parseDomainFiniteNumber(attrs.cx, `${op.id}.geometry.cx`, "ellipse cx");
+          if (!r.ok) return r;
+          ellipse.cx = r.value;
+        }
+        if (attrs.cy !== undefined) {
+          const r = parseDomainFiniteNumber(attrs.cy, `${op.id}.geometry.cy`, "ellipse cy");
+          if (!r.ok) return r;
+          ellipse.cy = r.value;
+        }
+        if (attrs.rx !== undefined) {
+          const r = parseDomainNonNegativeNumber(
+            attrs.rx,
+            `${op.id}.geometry.rx`,
+            "ellipse rx",
+          );
+          if (!r.ok) return r;
+          ellipse.rx = r.value;
+        }
+        if (attrs.ry !== undefined) {
+          const r = parseDomainNonNegativeNumber(
+            attrs.ry,
+            `${op.id}.geometry.ry`,
+            "ellipse ry",
+          );
+          if (!r.ok) return r;
+          ellipse.ry = r.value;
+        }
+        geometry = ellipse;
+        break;
+      }
+
+      case "polygon": {
+        const allowed = new Set(["points"]);
+        for (const k of geomKeys) {
+          if (!allowed.has(k)) {
+            return {
+              ok: false,
+              error: {
+                path: `${op.id}.geometry.${k}`,
+                message: `Unknown attribute "${k}" for polygon shape in --add-shape. Allowed: points, name.`,
+              },
+            };
+          }
+        }
+        const tokens = attrs.points
+          .trim()
+          .split(/\s+/)
+          .filter((s) => s.length > 0);
+        const nums = tokens.map(Number);
+        if (
+          nums.length < 4 ||
+          nums.length % 2 !== 0 ||
+          nums.some((n) => !Number.isFinite(n))
+        ) {
+          return {
+            ok: false,
+            error: {
+              path: `${op.id}.geometry.points`,
+              message: `Invalid polygon points "${attrs.points}". Expected at least 2 space-separated x y coordinate pairs.`,
+            },
+          };
+        }
+        geometry = { kind: "polygon", points: attrs.points.trim() };
+        break;
+      }
+
+      case "line": {
+        const allowed = new Set(["x1", "y1", "x2", "y2"]);
+        for (const k of geomKeys) {
+          if (!allowed.has(k)) {
+            return {
+              ok: false,
+              error: {
+                path: `${op.id}.geometry.${k}`,
+                message: `Unknown attribute "${k}" for line shape in --add-shape. Allowed: x1, y1, x2, y2, name.`,
+              },
+            };
+          }
+        }
+        const line: Extract<ShapeGeometry, { kind: "line" }> = {
+          kind: "line",
+          x1: -50,
+          y1: 0,
+          x2: 50,
+          y2: 0,
+        };
+        if (attrs.x1 !== undefined) {
+          const r = parseDomainFiniteNumber(attrs.x1, `${op.id}.geometry.x1`, "line x1");
+          if (!r.ok) return r;
+          line.x1 = r.value;
+        }
+        if (attrs.y1 !== undefined) {
+          const r = parseDomainFiniteNumber(attrs.y1, `${op.id}.geometry.y1`, "line y1");
+          if (!r.ok) return r;
+          line.y1 = r.value;
+        }
+        if (attrs.x2 !== undefined) {
+          const r = parseDomainFiniteNumber(attrs.x2, `${op.id}.geometry.x2`, "line x2");
+          if (!r.ok) return r;
+          line.x2 = r.value;
+        }
+        if (attrs.y2 !== undefined) {
+          const r = parseDomainFiniteNumber(attrs.y2, `${op.id}.geometry.y2`, "line y2");
+          if (!r.ok) return r;
+          line.y2 = r.value;
+        }
+        geometry = line;
+        break;
+      }
+
+      case "path": {
+        const allowed = new Set(["d"]);
+        for (const k of geomKeys) {
+          if (!allowed.has(k)) {
+            return {
+              ok: false,
+              error: {
+                path: `${op.id}.geometry.${k}`,
+                message: `Unknown attribute "${k}" for path shape in --add-shape. Allowed: d, name.`,
+              },
+            };
+          }
+        }
+        geometry = { kind: "path", d: attrs.d };
+        break;
+      }
+    }
+  }
+
+  const shape = createDefaultShapeNode(kind, {
+    id: op.id,
+    name,
+    geometry,
+  });
+
+  return {
+    ok: true,
+    rigOp: {
+      kind: "add-shape",
+      parentGroupId: op.parentGroupId,
+      shape,
+    },
+  };
+}
+
+function toRigOps(ops: RawPatchOp[]): {
+  rigOps: RigPatchOp[];
+  domainErrors: PatchError[];
+} {
+  const rigOps: RigPatchOp[] = [];
+  const domainErrors: PatchError[] = [];
+
+  for (const op of ops) {
     switch (op.kind) {
       case "set-transform":
-        return {
+        rigOps.push({
           kind: "set-transform",
           nodeId: op.nodeId,
           patch: parseTransformPairs(op.pairs),
-        };
+        });
+        break;
       case "set-pivot":
-        return {
+        rigOps.push({
           kind: "set-pivot",
           nodeId: op.nodeId,
           pivot: parsePivotPairs(op.pairs),
           compensate: op.compensate,
-        };
+        });
+        break;
       case "set-style":
-        return {
+        rigOps.push({
           kind: "set-style",
           nodeId: op.nodeId,
           style: parseStylePairs(op.pairs),
-        };
+        });
+        break;
       case "set-visible":
-        return {
+        rigOps.push({
           kind: "set-visible",
           nodeId: op.nodeId,
           visible: op.value,
-        };
+        });
+        break;
       case "rename":
-        return {
+        rigOps.push({
           kind: "rename",
           nodeId: op.nodeId,
           newName: op.newName,
-        };
+        });
+        break;
       case "set-variant":
-        return {
+        rigOps.push({
           kind: "set-variant",
           nodeId: op.nodeId,
           variantId: op.variantId,
-        };
+        });
+        break;
       case "set-clip":
-        return {
+        rigOps.push({
           kind: "set-clip",
           nodeId: op.nodeId,
           clipBy: op.clipBy,
-        };
+        });
+        break;
+      case "set-path":
+        rigOps.push({
+          kind: "set-path",
+          nodeId: op.nodeId,
+          d: op.d,
+        });
+        break;
+      case "convert-to-path":
+        rigOps.push({
+          kind: "convert-to-path",
+          nodeId: op.nodeId,
+        });
+        break;
+      case "add-shape": {
+        const built = buildAddShapeRigOp(op);
+        if (!built.ok) {
+          domainErrors.push(built.error);
+        } else {
+          rigOps.push(built.rigOp);
+        }
+        break;
+      }
+      case "delete-node":
+        rigOps.push({
+          kind: "delete-node",
+          nodeId: op.nodeId,
+        });
+        break;
       default:
         throw new CliError(
           EXIT_USAGE_ERROR,
           `Flag --${op.kind} is not supported on rig files.`,
         );
     }
-  });
+  }
+
+  return { rigOps, domainErrors };
 }
 
 function toPoseOps(ops: RawPatchOp[]): PosePatchOp[] {
@@ -440,7 +828,9 @@ export async function runPatchCommand(
   const displayFile = toDisplayPath(absPath, cwd);
 
   // Convert and validate flag compatibility before reading/patching (exit 2 on mismatch)
-  const rigOps = kind === "rig" ? toRigOps(args.ops) : [];
+  const rigConversion = kind === "rig" ? toRigOps(args.ops) : null;
+  const rigOps = rigConversion?.rigOps ?? [];
+  const rigDomainErrors = rigConversion?.domainErrors ?? [];
   const poseOps = kind === "pose" ? toPoseOps(args.ops) : [];
   const animOps = kind === "animation" ? toAnimationOps(args.ops) : [];
 
@@ -448,6 +838,24 @@ export async function runPatchCommand(
   const warnings: Array<{ code: string; message: string }> = [];
 
   if (kind === "rig") {
+    if (rigDomainErrors.length > 0) {
+      return emitPatchOutput(
+        {
+          command: "patch",
+          ok: false,
+          file: displayFile,
+          kind,
+          dryRun: args.dryRun,
+          written: false,
+          changes: [],
+          warnings,
+          errors: rigDomainErrors,
+        },
+        args.json,
+        io,
+      );
+    }
+
     const parsed = parseRigJson(raw);
     if (!parsed.ok) {
       return emitPatchOutput(

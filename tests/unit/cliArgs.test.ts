@@ -334,4 +334,65 @@ describe("CLI argument parsing", () => {
     expectUsageError(() => parsePatchArgs(["rig.vstudio.json", "--set-clip", "=sclera"]));
     expectUsageError(() => parsePatchArgs(["rig.vstudio.json", "--set-clip", "pupil="]));
   });
+
+  it("parses repeatable --set-path, --convert-to-path, --add-shape, and --delete-node and rejects malformed usage", () => {
+    const parsed = parsePatchArgs([
+      "rig.vstudio.json",
+      "--add-shape",
+      "head:rect:badge",
+      "--add-shape",
+      "head:circle:dot:cx=10,cy=20,r=5,name=Dot",
+      "--convert-to-path",
+      "badge",
+      "--set-path",
+      "badge=M 0 0 L 10 0 L 10 10 Z",
+      "--delete-node",
+      "dot",
+    ]);
+
+    expect(parsed.ops).toEqual([
+      {
+        kind: "add-shape",
+        parentGroupId: "head",
+        shapeKind: "rect",
+        id: "badge",
+        attrs: {},
+      },
+      {
+        kind: "add-shape",
+        parentGroupId: "head",
+        shapeKind: "circle",
+        id: "dot",
+        attrs: { cx: "10", cy: "20", r: "5", name: "Dot" },
+      },
+      { kind: "convert-to-path", nodeId: "badge" },
+      { kind: "set-path", nodeId: "badge", d: "M 0 0 L 10 0 L 10 10 Z" },
+      { kind: "delete-node", nodeId: "dot" },
+    ]);
+
+    // Malformed --set-path
+    expectUsageError(() => parsePatchArgs(["rig.vstudio.json", "--set-path"]));
+    expectUsageError(() => parsePatchArgs(["rig.vstudio.json", "--set-path", "nodeOnly"]));
+    expectUsageError(() => parsePatchArgs(["rig.vstudio.json", "--set-path", "=M 0 0"]));
+    expectUsageError(() => parsePatchArgs(["rig.vstudio.json", "--set-path", "node="]));
+
+    // Malformed --convert-to-path
+    expectUsageError(() => parsePatchArgs(["rig.vstudio.json", "--convert-to-path"]));
+    expectUsageError(() => parsePatchArgs(["rig.vstudio.json", "--convert-to-path", "   "]));
+
+    // Malformed --add-shape
+    expectUsageError(() => parsePatchArgs(["rig.vstudio.json", "--add-shape"]));
+    expectUsageError(() => parsePatchArgs(["rig.vstudio.json", "--add-shape", "root:rect"]));
+    expectUsageError(() => parsePatchArgs(["rig.vstudio.json", "--add-shape", ":rect:id"]));
+    expectUsageError(() => parsePatchArgs(["rig.vstudio.json", "--add-shape", "root::id"]));
+    expectUsageError(() => parsePatchArgs(["rig.vstudio.json", "--add-shape", "root:rect:"]));
+    expectUsageError(() =>
+      parsePatchArgs(["rig.vstudio.json", "--add-shape", "root:rect:id:badpair"]),
+    );
+
+    // Malformed --delete-node
+    expectUsageError(() => parsePatchArgs(["rig.vstudio.json", "--delete-node"]));
+    expectUsageError(() => parsePatchArgs(["rig.vstudio.json", "--delete-node", "  "]));
+  });
 });
+

@@ -1,7 +1,14 @@
 import { compensatePivotMove } from "./math";
+import { parseSvgPath, primitiveToPathGeometry } from "./path";
 import { validateAnimation, validatePose, validateRig } from "./schema";
 import { pruneAnimationDocument, prunePoseDocument } from "./serialize";
-import { findNodeById, setNodeClipBy, updateNode } from "./tree";
+import {
+  addNode,
+  deleteNode,
+  findNodeById,
+  setNodeClipBy,
+  updateNode,
+} from "./tree";
 import type {
   AnimationDocument,
   AnimationProperty,
@@ -13,6 +20,7 @@ import type {
   PoseDocument,
   PoseNodeOverride,
   RigDocument,
+  ShapeNode,
   Style,
   TransformProperty,
   VariantAnimationTrack,
@@ -47,7 +55,11 @@ export type RigPatchOp =
   | { kind: "set-visible"; nodeId: string; visible: boolean }
   | { kind: "rename"; nodeId: string; newName: string }
   | { kind: "set-variant"; nodeId: string; variantId: string }
-  | { kind: "set-clip"; nodeId: string; clipBy: string | null };
+  | { kind: "set-clip"; nodeId: string; clipBy: string | null }
+  | { kind: "set-path"; nodeId: string; d: string }
+  | { kind: "convert-to-path"; nodeId: string }
+  | { kind: "add-shape"; parentGroupId: string; shape: ShapeNode }
+  | { kind: "delete-node"; nodeId: string };
 
 export type PosePatchOp =
   | { kind: "set-transform"; nodeId: string; patch: PartialTransform2D }
@@ -100,6 +112,36 @@ export function applyRigPatches(
   let currentRoot = rig.root;
 
   for (const op of ops) {
+    if (op.kind === "add-shape") {
+      if (op.shape.geometry.kind === "path") {
+        const parsedPath = parseSvgPath(op.shape.geometry.d);
+        if (!parsedPath.ok) {
+          errors.push({
+            path: `${op.shape.id}.geometry.d`,
+            message: `Invalid SVG path data on new shape "${op.shape.id}": ${parsedPath.error}`,
+          });
+          continue;
+        }
+      }
+      const res = addNode(currentRoot, op.parentGroupId, op.shape);
+      if (!res.ok) {
+        errors.push({
+          path: op.parentGroupId,
+          message:
+            res.reason ??
+            `Failed to add shape "${op.shape.id}" under "${op.parentGroupId}"`,
+        });
+        continue;
+      }
+      currentRoot = res.root;
+      changes.push({
+        op: "add-shape",
+        target: op.shape.id,
+        summary: `Added ${op.shape.geometry.kind} shape "${op.shape.id}" under "${op.parentGroupId}"`,
+      });
+      continue;
+    }
+
     const targetNode = findNodeById(currentRoot, op.nodeId);
     if (!targetNode) {
       errors.push({
@@ -289,6 +331,97 @@ export function applyRigPatches(
             op.clipBy === null
               ? `Cleared clipBy on "${op.nodeId}"`
               : `Set clipBy on "${op.nodeId}" to "${op.clipBy}"`,
+        });
+        break;
+      }
+
+      case "set-path": {
+        if (targetNode.type !== "shape") {
+          errors.push({
+            path: op.nodeId,
+            message: `Cannot set path on group node "${op.nodeId}" (only path shape nodes support set-path)`,
+          });
+          continue;
+        }
+        if (targetNode.geometry.kind !== "path") {
+          errors.push({
+            path: `${op.nodeId}.geometry`,
+            message: `Cannot set path on "${op.nodeId}" with geometry kind "${targetNode.geometry.kind}" (convert to path first)`,
+          });
+          continue;
+        }
+        const parsedPath = parseSvgPath(op.d);
+        if (!parsedPath.ok) {
+          errors.push({
+            path: `${op.nodeId}.geometry.d`,
+            message: `Invalid SVG path data for "${op.nodeId}": ${parsedPath.error}`,
+          });
+          continue;
+        }
+        currentRoot = updateNode(currentRoot, op.nodeId, (node) => {
+          if (node.type !== "shape" || node.geometry.kind !== "path") {
+            return node;
+          }
+          return {
+            ...node,
+            geometry: {
+              ...node.geometry,
+              kind: "path",
+              d: op.d,
+            },
+          };
+        });
+        changes.push({
+          op: "set-path",
+          target: op.nodeId,
+          summary: `Updated path data on "${op.nodeId}"`,
+        });
+        break;
+      }
+
+      case "convert-to-path": {
+        if (targetNode.type !== "shape") {
+          errors.push({
+            path: op.nodeId,
+            message: `Cannot convert group node "${op.nodeId}" to path (only shape nodes can be converted)`,
+          });
+          continue;
+        }
+        const prevKind = targetNode.geometry.kind;
+        if (prevKind !== "path") {
+          const nextGeometry = primitiveToPathGeometry(targetNode.geometry);
+          currentRoot = updateNode(currentRoot, op.nodeId, (node) => {
+            if (node.type !== "shape") return node;
+            return {
+              ...node,
+              geometry: nextGeometry,
+            };
+          });
+        }
+        changes.push({
+          op: "convert-to-path",
+          target: op.nodeId,
+          summary:
+            prevKind === "path"
+              ? `Node "${op.nodeId}" is already a path (no-op)`
+              : `Converted "${op.nodeId}" (${prevKind}) to path`,
+        });
+        break;
+      }
+
+      case "delete-node": {
+        if (op.nodeId === currentRoot.id) {
+          errors.push({
+            path: op.nodeId,
+            message: `Cannot delete root group "${op.nodeId}"`,
+          });
+          continue;
+        }
+        currentRoot = deleteNode(currentRoot, op.nodeId);
+        changes.push({
+          op: "delete-node",
+          target: op.nodeId,
+          summary: `Deleted node "${op.nodeId}" from rig`,
         });
         break;
       }

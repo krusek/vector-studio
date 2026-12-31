@@ -390,4 +390,89 @@ describe("autonomous agent CLI workflow (inspect -> render -> patch -> validate 
     const elapsedMs = performance.now() - startedAt;
     expect(elapsedMs).toBeLessThan(3000);
   });
+
+  it("completes end-to-end bezier authoring workflow (--add-shape -> --convert-to-path -> --set-path -> validate --strict -> render -> --delete-node) in < 3s", async () => {
+    const workDir = await mkdtemp(path.join(tmpdir(), "vstudio-bezier-workflow-"));
+    tempDirs.push(workDir);
+
+    const charDir = path.join(workDir, "starter-mascot");
+    await cp(path.join(REPO_ROOT, "characters/starter-mascot"), charDir, {
+      recursive: true,
+    });
+
+    const rigPath = path.join(charDir, "rig.vstudio.json");
+    const outSvg = path.join(workDir, "renders/mascot-authored.svg");
+    const outPng = path.join(workDir, "renders/mascot-authored.png");
+
+    const startedAt = performance.now();
+
+    // 1. Add shape, convert to path, set custom bezier curve, and style it
+    const patchAdd = await runBin([
+      "patch",
+      rigPath,
+      "--add-shape",
+      "head:ellipse:hat_brim:cx=0,cy=-65,rx=48,ry=12,name=Hat Brim",
+      "--convert-to-path",
+      "hat_brim",
+      "--set-path",
+      "hat_brim=M -48 -65 C -30 -88 30 -88 48 -65 C 30 -52 -30 -52 -48 -65 Z",
+      "--set-style",
+      "hat_brim",
+      "fill=#ef4444,stroke=#7f1d1d,strokeWidth=3",
+      "--json",
+    ]);
+    expect(patchAdd.exitCode).toBe(0);
+    expect(patchAdd.stderr).toBe("");
+    expect((JSON.parse(patchAdd.stdout) as PatchJsonOutput).ok).toBe(true);
+
+    // 2. Validate strictly with zero errors and zero warnings
+    const valRes = await runBin(["validate", charDir, "--strict", "--json"]);
+    expect(valRes.exitCode).toBe(0);
+    const valJson = JSON.parse(valRes.stdout) as ValidateJsonOutput;
+    expect(valJson.ok).toBe(true);
+    expect(valJson.summary.errors).toBe(0);
+    expect(valJson.summary.warnings).toBe(0);
+
+    // 3. Render both SVG and PNG
+    const svgRes = await runBin([
+      "render",
+      rigPath,
+      "--format",
+      "svg",
+      "--out",
+      outSvg,
+      "--json",
+    ]);
+    expect(svgRes.exitCode).toBe(0);
+    const svgContent = await readFile(outSvg, "utf8");
+    expect(svgContent).toContain("M -48 -65 C -30 -88 30 -88 48 -65");
+
+    const pngRes = await runBin([
+      "render",
+      rigPath,
+      "--out",
+      outPng,
+      "--json",
+    ]);
+    expect(pngRes.exitCode).toBe(0);
+    const pngBytes = await readFile(outPng);
+    expect(pngBytes.subarray(0, 8).equals(PNG_MAGIC)).toBe(true);
+
+    // 4. Delete authored shape and re-validate
+    const delRes = await runBin([
+      "patch",
+      rigPath,
+      "--delete-node",
+      "hat_brim",
+      "--json",
+    ]);
+    expect(delRes.exitCode).toBe(0);
+
+    const valAfterDel = await runBin(["validate", charDir, "--strict", "--json"]);
+    expect(valAfterDel.exitCode).toBe(0);
+
+    const elapsedMs = performance.now() - startedAt;
+    expect(elapsedMs).toBeLessThan(3000);
+  });
 });
+

@@ -9,6 +9,8 @@ import {
   SlidersHorizontal,
   Square,
 } from "lucide-react";
+import { deleteAnchor, parseSvgPath, serializeSvgPath } from "./core/path";
+import { findNodeById } from "./core/tree";
 import { CanvasViewport } from "./editor/components/CanvasViewport";
 import { InspectorPanel } from "./editor/components/InspectorPanel";
 import { RigTreePanel } from "./editor/components/RigTreePanel";
@@ -143,6 +145,67 @@ export function App() {
         return;
       }
 
+      if (e.key === "Enter") {
+        if (store.mode === "rig" && store.tool === "pen" && store.penDraft) {
+          e.preventDefault();
+          if (store.penDraft.anchors.length >= 2) {
+            store.commitPenPath(false);
+          } else {
+            store.cancelPenDraft();
+          }
+        }
+        return;
+      }
+
+      if (e.key === "Escape") {
+        if (store.mode === "rig" && store.tool === "pen") {
+          e.preventDefault();
+          if (store.penDraft) {
+            store.cancelPenDraft();
+          } else {
+            store.setTool("move");
+          }
+        } else if (store.mode === "rig" && store.tool === "edit-path") {
+          e.preventDefault();
+          store.setTool("move");
+        }
+        return;
+      }
+
+      if (e.key === "Delete" || e.key === "Backspace") {
+        if (
+          store.mode === "rig" &&
+          store.tool === "edit-path" &&
+          store.pathSelection &&
+          store.rig
+        ) {
+          const target = findNodeById(
+            store.rig.root,
+            store.pathSelection.nodeId,
+          );
+          if (
+            target &&
+            target.type === "shape" &&
+            target.geometry.kind === "path"
+          ) {
+            e.preventDefault();
+            const parsed = parseSvgPath(target.geometry.d);
+            if (parsed.ok) {
+              const next = deleteAnchor(
+                parsed.path,
+                store.pathSelection.subpathIndex,
+                store.pathSelection.anchorIndex,
+              );
+              if (next !== parsed.path) {
+                store.updateShapePathD(target.id, serializeSvgPath(next), true);
+                store.setPathSelection(null);
+              }
+            }
+          }
+        }
+        return;
+      }
+
       switch (e.key.toLowerCase()) {
         case "v":
           store.setTool("move");
@@ -156,6 +219,16 @@ export function App() {
         case "p":
           if (store.mode === "rig") {
             store.setTool("pivot");
+          }
+          break;
+        case "a":
+          if (store.mode === "rig") {
+            store.setTool("edit-path");
+          }
+          break;
+        case "n":
+          if (store.mode === "rig") {
+            store.setTool("pen");
           }
           break;
         default:
@@ -187,6 +260,8 @@ export function App() {
       onReparentNodeById={(nodeId, parentId) =>
         store.reparentNodeById(nodeId, parentId)
       }
+      onAddPrimitiveShape={store.addPrimitiveShape}
+      onDeleteNode={store.deleteNodeById}
     />
   );
 
@@ -198,15 +273,23 @@ export function App() {
       tool={store.tool}
       showAllPivots={store.showAllPivots}
       selectedNodeId={store.selectedNodeId}
+      pathSelection={store.pathSelection}
+      penDraft={store.penDraft}
       viewport={store.viewport}
       onSetTool={store.setTool}
       onToggleShowAllPivots={store.toggleShowAllPivots}
       onSelectNode={store.setSelectedNodeId}
+      onSelectPathAnchor={store.setPathSelection}
+      onSetPenDraft={store.setPenDraft}
       onSetViewport={store.setViewport}
       onResetViewport={store.resetViewport}
       onPushUndoSnapshot={store.pushUndoSnapshot}
       onUpdateTransform={store.updateNodeTransform}
       onMovePivot={store.movePivot}
+      onUpdateShapePathD={store.updateShapePathD}
+      onAddPrimitiveShape={store.addPrimitiveShape}
+      onCommitPenPath={store.commitPenPath}
+      onCancelPenDraft={store.cancelPenDraft}
       isMobile={isMobile}
       fitKey={store.activeCharacterId}
     />
@@ -217,13 +300,17 @@ export function App() {
       rig={store.rig}
       rigPath={store.rigPath}
       mode={store.mode}
+      tool={store.tool}
       activePose={store.activePose}
       activePosePath={store.activePosePath}
       activeAnimation={store.activeAnimation}
       activeAnimPath={store.activeAnimPath}
       currentTime={store.currentTime}
       selectedNodeId={store.selectedNodeId}
+      pathSelection={store.pathSelection}
       evaluation={store.evaluation}
+      onSetTool={store.setTool}
+      onSelectPathAnchor={store.setPathSelection}
       onRenameNode={store.renameNode}
       onToggleVisibility={store.toggleVisibility}
       onToggleNodeSlot={store.toggleNodeSlot}
@@ -233,6 +320,8 @@ export function App() {
       onUpdateNodeClipBy={store.updateNodeClipBy}
       onMovePivot={store.movePivot}
       onUpdateStyle={store.updateStyle}
+      onUpdateShapePathD={store.updateShapePathD}
+      onConvertToPath={store.convertSelectedToPath}
       onUpsertKeyframe={store.upsertKeyframe}
       onUpsertVariantKeyframe={store.upsertVariantKeyframe}
     />

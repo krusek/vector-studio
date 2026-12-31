@@ -5,11 +5,12 @@ import {
   applyPosePatches,
   applyRigPatches,
 } from "../../src/core/patch";
-import { findNodeById } from "../../src/core/tree";
+import { createDefaultShapeNode, findNodeById } from "../../src/core/tree";
 import type {
   AnimationDocument,
   PoseDocument,
   RigDocument,
+  ShapeNode,
 } from "../../src/core/types";
 
 function makeRig(): RigDocument & { customMeta?: string } {
@@ -514,4 +515,99 @@ describe("src/core/patch", () => {
       }
     }
   });
+
+  it("supports set-path, convert-to-path, add-shape chaining, delete-node cleanup, and preserves untouched d & metadata", () => {
+    const rig = makeRig();
+    const untouchedD = "M   1.000   2.000   L  10.000   2.000";
+    const existingPath = createDefaultShapeNode("path", {
+      id: "untouched_path",
+      geometry: { kind: "path", d: untouchedD },
+    });
+    const clipMask = createDefaultShapeNode("circle", {
+      id: "clip_mask",
+      geometry: { kind: "circle", cx: 0, cy: 0, r: 25 },
+    });
+    const clippedNode = {
+      ...createDefaultShapeNode("rect", { id: "clipped_rect" }),
+      clipBy: "clip_mask",
+    };
+    rig.root.children.push(existingPath, clipMask, clippedNode);
+
+    const newBadge = createDefaultShapeNode("rect", {
+      id: "badge",
+      geometry: { kind: "rect", x: 0, y: 0, width: 40, height: 20 },
+    });
+
+    // Chain add-shape -> set-style -> convert-to-path -> set-path in one atomic call
+    const chained = applyRigPatches(rig, [
+      { kind: "add-shape", parentGroupId: "root", shape: newBadge },
+      { kind: "set-style", nodeId: "badge", style: { fill: "#22c55e" } },
+      { kind: "convert-to-path", nodeId: "badge" },
+      { kind: "set-path", nodeId: "badge", d: "M 0 0 C 10 0 20 10 30 10 Z" },
+    ]);
+    expect(chained.ok).toBe(true);
+    if (!chained.ok) return;
+
+    // Passthrough custom metadata & untouched path d preserved verbatim
+    expect((chained.document as RigDocument & { customMeta?: string }).customMeta).toBe(
+      "keep-me",
+    );
+    const untouchedAfter = findNodeById(chained.document.root, "untouched_path") as ShapeNode;
+    expect(untouchedAfter.geometry).toEqual({ kind: "path", d: untouchedD });
+
+    const badgeAfter = findNodeById(chained.document.root, "badge") as ShapeNode;
+    expect(badgeAfter.style.fill).toBe("#22c55e");
+    expect(badgeAfter.geometry).toEqual({
+      kind: "path",
+      d: "M 0 0 C 10 0 20 10 30 10 Z",
+    });
+
+    // Idempotent convert-to-path on an existing path
+    const idemp = applyRigPatches(chained.document, [
+      { kind: "convert-to-path", nodeId: "badge" },
+    ]);
+    expect(idemp.ok).toBe(true);
+
+    // delete-node removes clip_mask and auto-clears clipBy on clipped_rect
+    const deleted = applyRigPatches(chained.document, [
+      { kind: "delete-node", nodeId: "clip_mask" },
+    ]);
+    expect(deleted.ok).toBe(true);
+    if (!deleted.ok) return;
+    expect(findNodeById(deleted.document.root, "clip_mask")).toBeNull();
+    expect(findNodeById(deleted.document.root, "clipped_rect")?.clipBy).toBeUndefined();
+
+    // Domain errors:
+    // - malformed SVG d on set-path
+    expect(
+      applyRigPatches(chained.document, [
+        { kind: "set-path", nodeId: "badge", d: "L 10 20" },
+      ]).ok,
+    ).toBe(false);
+    // - set-path on non-path primitive
+    expect(
+      applyRigPatches(chained.document, [
+        { kind: "set-path", nodeId: "clipped_rect", d: "M 0 0 L 10 10" },
+      ]).ok,
+    ).toBe(false);
+    // - convert-to-path on GroupNode
+    expect(
+      applyRigPatches(chained.document, [
+        { kind: "convert-to-path", nodeId: "root" },
+      ]).ok,
+    ).toBe(false);
+    // - delete-node on root
+    expect(
+      applyRigPatches(chained.document, [
+        { kind: "delete-node", nodeId: "root" },
+      ]).ok,
+    ).toBe(false);
+    // - add-shape with duplicate ID
+    expect(
+      applyRigPatches(chained.document, [
+        { kind: "add-shape", parentGroupId: "root", shape: newBadge },
+      ]).ok,
+    ).toBe(false);
+  });
 });
+

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { applyMatrixToPoint, composeLocalMatrix, multiplyMatrices } from "../../src/core/math";
 import {
+  addNode,
   collectNodeIds,
+  createDefaultShapeNode,
   deleteNode,
   findNodeById,
   findParentOf,
@@ -17,6 +19,7 @@ import {
   setGroupSlot,
   setNodeClipBy,
   ungroupNode,
+  type ShapeKind,
 } from "../../src/core/tree";
 import { DEFAULT_TRANSFORM, type GroupNode, type ShapeNode } from "../../src/core/types";
 
@@ -341,4 +344,120 @@ describe("immutable rig tree helpers", () => {
     // sanitizeClipReferences returns original reference when nothing is invalid
     expect(sanitizeClipReferences(clipped1.root)).toBe(clipped1.root);
   });
+
+  it("addNode appends/inserts at index, rejects bad parents & duplicate IDs, and manages swap-slot activeVariant", () => {
+    const root = makeTree();
+    const badge = createDefaultShapeNode("rect", { id: "badge" });
+
+    // Append to existing group
+    const appended = addNode(root, "arm", badge);
+    expect(appended.ok).toBe(true);
+    const arm = findNodeById(appended.root, "arm") as GroupNode;
+    expect(arm.children[arm.children.length - 1].id).toBe("badge");
+
+    // Insert at explicit index 0
+    const first = createDefaultShapeNode("circle", { id: "first_dot" });
+    const inserted = addNode(appended.root, "arm", first, { index: 0 });
+    expect(inserted.ok).toBe(true);
+    expect((findNodeById(inserted.root, "arm") as GroupNode).children[0].id).toBe(
+      "first_dot",
+    );
+
+    // Reject missing parent & non-group parent
+    expect(addNode(root, "missing_group", badge).ok).toBe(false);
+    expect(addNode(root, "torso", badge).ok).toBe(false);
+
+    // Reject duplicate ID (both top-level and nested child inside a group)
+    expect(addNode(root, "root", createDefaultShapeNode("rect", { id: "hand" })).ok).toBe(
+      false,
+    );
+    const nestedDupGroup: GroupNode = {
+      id: "new_group",
+      name: "New Group",
+      type: "group",
+      visible: true,
+      pivot: { x: 0, y: 0 },
+      transform: { ...DEFAULT_TRANSFORM },
+      children: [createDefaultShapeNode("circle", { id: "torso" })],
+    };
+    expect(addNode(root, "root", nestedDupGroup).ok).toBe(false);
+
+    // Empty swap slot auto-activates first added child
+    const emptySlot: GroupNode = {
+      id: "mouth_slot",
+      name: "Mouth Slot",
+      type: "group",
+      visible: true,
+      pivot: { x: 0, y: 0 },
+      transform: { ...DEFAULT_TRANSFORM },
+      slot: true,
+      children: [],
+    };
+    const withSlot = addNode(root, "root", emptySlot);
+    expect(withSlot.ok).toBe(true);
+
+    const v1 = createDefaultShapeNode("path", { id: "mouth_smile" });
+    const afterV1 = addNode(withSlot.root, "mouth_slot", v1);
+    expect(afterV1.ok).toBe(true);
+    expect((findNodeById(afterV1.root, "mouth_slot") as GroupNode).activeVariant).toBe(
+      "mouth_smile",
+    );
+
+    // Non-empty swap slot preserves activeVariant by default, activates only when activateInSlot: true
+    const v2 = createDefaultShapeNode("path", { id: "mouth_open" });
+    const afterV2Default = addNode(afterV1.root, "mouth_slot", v2);
+    expect(afterV2Default.ok).toBe(true);
+    expect(
+      (findNodeById(afterV2Default.root, "mouth_slot") as GroupNode).activeVariant,
+    ).toBe("mouth_smile");
+
+    const afterV2Activate = addNode(afterV1.root, "mouth_slot", v2, {
+      activateInSlot: true,
+    });
+    expect(afterV2Activate.ok).toBe(true);
+    expect(
+      (findNodeById(afterV2Activate.root, "mouth_slot") as GroupNode).activeVariant,
+    ).toBe("mouth_open");
+  });
+
+  it("createDefaultShapeNode produces valid defaults and centered pivots for all 6 kinds", () => {
+    const kinds: ShapeKind[] = [
+      "rect",
+      "circle",
+      "ellipse",
+      "polygon",
+      "line",
+      "path",
+    ];
+    for (const kind of kinds) {
+      const node = createDefaultShapeNode(kind, {
+        id: `test_${kind}`,
+        center: { x: 100, y: 200 },
+      });
+      expect(node.id).toBe(`test_${kind}`);
+      expect(node.type).toBe("shape");
+      expect(node.geometry.kind).toBe(kind);
+      expect(node.pivot).toEqual({ x: 100, y: 200 });
+      expect(node.transform).toEqual(DEFAULT_TRANSFORM);
+    }
+
+    // Custom geometry derives pivot from geometry center unless pivot is overridden
+    const customRect = createDefaultShapeNode("rect", {
+      id: "custom_rect",
+      name: "Custom Box",
+      geometry: { kind: "rect", x: 10, y: 20, width: 80, height: 40 },
+      style: { fill: "#ff0000" },
+    });
+    expect(customRect.name).toBe("Custom Box");
+    expect(customRect.pivot).toEqual({ x: 50, y: 40 });
+    expect(customRect.style.fill).toBe("#ff0000");
+
+    const explicitPivot = createDefaultShapeNode("circle", {
+      id: "explicit_piv",
+      geometry: { kind: "circle", cx: 10, cy: 20, r: 15 },
+      pivot: { x: 0, y: 0 },
+    });
+    expect(explicitPivot.pivot).toEqual({ x: 0, y: 0 });
+  });
 });
+

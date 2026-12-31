@@ -66,6 +66,11 @@ node ./bin/vstudio.mjs patch characters/starter-mascot/rig.vstudio.json \
   --set-pivot right_upper_arm x=335,y=252 --compensate --dry-run --json
 node ./bin/vstudio.mjs patch characters/monkeysee/rig.vstudio.json \
   --set-clip left_eye_pupil=left_eye_sclera --dry-run --json
+node ./bin/vstudio.mjs patch characters/monkeysee/rig.vstudio.json \
+  --add-shape head:rect:brow_badge:width=24,height=10 --convert-to-path brow_badge \
+  --set-path 'brow_badge=M 0 0 C 8 -6 16 -6 24 0' --dry-run --json
+node ./bin/vstudio.mjs patch characters/monkeysee/rig.vstudio.json \
+  --delete-node brow_badge --dry-run --json
 node ./bin/vstudio.mjs patch characters/starter-mascot/poses/wave-high.pose.json \
   --set-variant eyes=eyes_happy --set-variant mouth=mouth_open --dry-run --json
 node ./bin/vstudio.mjs patch characters/monkeysee/animations/jump-cheer.anim.json \
@@ -74,14 +79,20 @@ node ./bin/vstudio.mjs patch characters/monkeysee/animations/jump-cheer.anim.jso
 
 All subcommands support `--json` (strictly one valid JSON object on `stdout`) and deterministic exit codes (`0` = valid/ok, `1` = domain/schema error, `2` = usage/I/O error).
 
-## Keyboard Shortcuts
+## Rig-Mode Authoring & Keyboard Shortcuts
+
+In **Rig** mode, you can author and reshape vector artwork directly on the canvas using **Edit Path (`A`)** (drag anchors/handles with `Alt` break-smooth and `Shift` angle snap, click curve segments to subdivide, double-click anchors to toggle smooth/corner), **Pen (`N`)** (click for corners, drag for smooth cubic curves, close on the start anchor or press `Enter`), **+ Shape** (`Rect`, `Ellipse`, `Circle`, `Polygon`, `Line`, `Path` in the canvas toolbar or Rig Tree), and **Convert to Path** in the Inspector.
 
 | Shortcut | Action |
 | --- | --- |
 | `V` | Move tool |
 | `R` | Rotate tool |
 | `S` | Scale tool |
-| `P` | Pivot edit mode |
+| `P` | Pivot edit mode (Rig mode) |
+| `A` | Edit Path tool — Bezier anchors & handles (Rig mode) |
+| `N` | Pen tool — draw new Bezier paths (Rig mode) |
+| `Enter` / `Esc` | Commit open Pen path / Cancel Pen draft or exit Edit Path |
+| `Delete` / `Backspace` | Delete selected Bezier anchor (Edit Path mode) |
 | `Space` | Play / Pause timeline |
 | `Cmd/Ctrl+S` | Save active file |
 | `Cmd/Ctrl+Z` | Undo (`Cmd/Ctrl+Shift+Z` to Redo) |
@@ -91,9 +102,10 @@ All subcommands support `--json` (strictly one valid JSON object on `stdout`) an
 This repository uses [GitHub Spec Kit](https://github.com/github/spec-kit) with the Antigravity (`agy`) integration:
 
 - **Constitution**: [`.specify/memory/constitution.md`](.specify/memory/constitution.md) — core architectural principles.
-- **Feature Backlog**: [`specs/BACKLOG.md`](specs/BACKLOG.md) — completed and queued specs (bezier editing, onion skinning, IK, exports, Antigravity plugin/skill).
+- **Feature Backlog**: [`specs/BACKLOG.md`](specs/BACKLOG.md) — completed and queued specs (onion skinning, IK, exports, Antigravity plugin/skill).
 - **Completed Specs**:
   - [`specs/001-core-rig-editor/spec.md`](specs/001-core-rig-editor/spec.md) — Lean v1 Core Rig & Keyframe Editor.
   - [`specs/002-agent-cli-render/spec.md`](specs/002-agent-cli-render/spec.md) — Agent CLI & Visual Feedback Loop (`vstudio`).
   - [`specs/003-character-swap-slots/spec.md`](specs/003-character-swap-slots/spec.md) — Character Swap Slots (Drawing Substitutions).
   - [`specs/004-z-nudging-and-clipping/spec.md`](specs/004-z-nudging-and-clipping/spec.md) — Dynamic Draw Order (Z-Nudging) & Clipping/Masking.
+  - [`specs/005-bezier-path-authoring/spec.md`](specs/005-bezier-path-authoring/spec.md) — Bezier Path & Shape Authoring Tools.
