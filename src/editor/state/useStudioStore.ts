@@ -2580,7 +2580,12 @@ export function useStudioStore() {
       }
       return next;
     });
-    showToast("Feet pinned — drag body to crouch");
+    const hipsParent = findParentOf(s.rig.root, enabledLegs[0].upperId);
+    if (hipsParent && hipsParent.id !== s.rig.root.id) {
+      setSelectedNodeId(hipsParent.id);
+    }
+    setToolState("move");
+    showToast("Feet pinned — drag body down to crouch");
   }, [showToast]);
 
   const unpinAllIk = useCallback(() => {

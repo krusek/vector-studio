@@ -59,7 +59,12 @@ import {
   type EditablePath,
 } from "../../core/path";
 import { buildClipPathId } from "../../core/svgExport";
-import { findNodeById, findParentOf, type ShapeKind } from "../../core/tree";
+import {
+  findNodeById,
+  findParentOf,
+  isDescendant,
+  type ShapeKind,
+} from "../../core/tree";
 import type {
   AnimationDocument,
   EvaluatedNode,
@@ -801,6 +806,26 @@ export function CanvasViewport({
       if (effectorChain) {
         startIkTargetDrag(effectorChain.id, e);
         return;
+      }
+      if (rig && Object.keys(pinnedIkTargets).length > 0) {
+        const parent = findParentOf(rig.root, targetNodeId);
+        if (
+          parent &&
+          parent.id !== rig.root.id &&
+          !isEffectivelyTranslateLocked?.(parent.id)
+        ) {
+          const pinnedIds = Object.keys(pinnedIkTargets);
+          const parentIsPinnedAncestor = (rig.ikChains ?? []).some(
+            (c) =>
+              pinnedIds.includes(c.id) &&
+              isDescendant(rig.root, parent.id, c.upperId),
+          );
+          if (parentIsPinnedAncestor) {
+            onSelectNode(parent.id);
+            startMoveDrag(parent.id, e, immediate);
+            return;
+          }
+        }
       }
       showLockedJointHint("Joint locked to pivot — unlock in Inspector to move");
       startRotateDragForNode(targetNodeId, e, immediate);
