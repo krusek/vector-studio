@@ -14,9 +14,15 @@ import { findNodeById } from "./core/tree";
 import { CanvasViewport } from "./editor/components/CanvasViewport";
 import { InspectorPanel } from "./editor/components/InspectorPanel";
 import { RigTreePanel } from "./editor/components/RigTreePanel";
-import { StatusBanner } from "./editor/components/StatusBanner";
+import { StatusBanner, type ExportNotice } from "./editor/components/StatusBanner";
 import { TimelinePanel } from "./editor/components/TimelinePanel";
-import { TopBar } from "./editor/components/TopBar";
+import { TopBar, type AnimatedExportKind } from "./editor/components/TopBar";
+import {
+  exportAnimatedGifDownload,
+  exportSpritesheetDownload,
+  exportStandaloneHtmlDownload,
+  exportWebmVideoDownload,
+} from "./editor/exportClient";
 import { useStudioStore } from "./editor/state/useStudioStore";
 
 type MobileDrawerTab = "none" | "timeline" | "rig" | "inspector";
@@ -60,9 +66,84 @@ export function App() {
   const store = useStudioStore();
   const isMobile = useMediaQuery("(max-width: 900px)");
   const [mobileDrawer, setMobileDrawer] = useState<MobileDrawerTab>("none");
+  const [exportBusyLabel, setExportBusyLabel] = useState<string | null>(null);
+  const [exportNotice, setExportNotice] = useState<ExportNotice | null>(null);
 
   const currentTimeRef = useRef(store.currentTime);
   currentTimeRef.current = store.currentTime;
+
+  const handleExportAnimated = async (kind: AnimatedExportKind) => {
+    if (!store.rig || !store.activeAnimation) {
+      setExportNotice({
+        kind: "warning",
+        message: "Open an animation in Animation mode to export animated formats.",
+      });
+      return;
+    }
+
+    setExportNotice(null);
+    const charSlug = store.activeCharacterId ?? "character";
+    const animSlug =
+      store.activeAnimation.name
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, "-")
+        .replace(/^-+|-+$/g, "") || "animation";
+    const baseName = `${charSlug}-${animSlug}`;
+
+    try {
+      let result;
+      if (kind === "spritesheet") {
+        setExportBusyLabel("Spritesheet...");
+        result = await exportSpritesheetDownload(
+          store.rig,
+          store.activeAnimation,
+          {
+            baseName,
+            onProgress: (_f, label) => setExportBusyLabel(label),
+          },
+        );
+      } else if (kind === "gif") {
+        setExportBusyLabel("GIF...");
+        result = await exportAnimatedGifDownload(
+          store.rig,
+          store.activeAnimation,
+          {
+            baseName,
+            onProgress: (_f, label) => setExportBusyLabel(label),
+          },
+        );
+      } else if (kind === "runtime") {
+        setExportBusyLabel("HTML...");
+        result = exportStandaloneHtmlDownload(
+          store.rig,
+          store.activeAnimation,
+          { baseName },
+        );
+      } else {
+        setExportBusyLabel("WebM...");
+        result = await exportWebmVideoDownload(
+          store.rig,
+          store.activeAnimation,
+          {
+            baseName,
+            onProgress: (_f, label) => setExportBusyLabel(label),
+          },
+        );
+      }
+
+      if (result.ok) {
+        store.showToast(result.message);
+      } else {
+        setExportNotice({
+          kind: result.unsupported ? "warning" : "error",
+          message: result.message,
+        });
+      }
+    } finally {
+      setExportBusyLabel(null);
+    }
+  };
 
   // Close Timeline drawer if user switches out of Animation mode on mobile
   useEffect(() => {
@@ -381,6 +462,9 @@ export function App() {
       onToggleLoop={store.toggleLoop}
       onSetDuration={store.setAnimationDuration}
       onSetFps={store.setAnimationFps}
+      onSetStepHold={store.setAnimationStepHold}
+      onBakeStepHold={store.bakeAnimationStepOnTwos}
+      onBakeSpring={store.bakeSpringIntoAnimation}
       onSelectNode={(id) => store.setSelectedNodeId(id)}
       onSelectKeyframe={store.setSelectedKeyframe}
       onAddKeyframeForSelected={store.addKeyframeForSelectedNode}
@@ -414,6 +498,7 @@ export function App() {
         dirtyFiles={store.dirtyFiles}
         canUndo={store.canUndo}
         canRedo={store.canRedo}
+        exportBusyLabel={exportBusyLabel}
         onSelectCharacter={(id) => void store.selectCharacter(id)}
         onSetMode={store.setMode}
         onSelectPose={(path) => void store.selectPose(path)}
@@ -429,6 +514,7 @@ export function App() {
         onRedo={store.redo}
         onSave={() => void store.saveActive()}
         onExportSvg={store.exportCurrentSvg}
+        onExportAnimated={(kind) => void handleExportAnimated(kind)}
         isMobile={isMobile}
       />
 
@@ -437,9 +523,11 @@ export function App() {
         brokenRigError={store.brokenRigError}
         conflict={store.conflict}
         warnings={store.warnings}
+        exportNotice={exportNotice}
         onReloadFromDisk={() => void store.reloadFromDisk()}
         onKeepLocalEdits={store.keepLocalEdits}
         onDismissWarning={store.dismissWarning}
+        onDismissExportNotice={() => setExportNotice(null)}
       />
 
       {store.loading ? (

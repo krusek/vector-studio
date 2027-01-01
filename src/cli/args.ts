@@ -1,4 +1,6 @@
 import { parseArgs as nodeParseArgs } from "node:util";
+import { isValidEasing } from "../core/easing";
+import type { ExportFormat } from "../core/exportFormats";
 import type { OnionSkinMode } from "../core/onionSkin";
 import {
   EASING_TYPES,
@@ -128,6 +130,19 @@ export type RawPatchOp =
       keepLevel: boolean;
       time?: number;
       easing?: EasingType;
+    }
+  | { kind: "set-step-hold"; stepHold: number }
+  | { kind: "bake-step-hold"; stepHold: number }
+  | {
+      kind: "bake-spring";
+      followerNodeId: string;
+      driverNodeId: string;
+      stiffness?: number;
+      damping?: number;
+      amplitude?: number;
+      lag?: number;
+      sampleFps?: number;
+      toleranceDeg?: number;
     };
 
 export interface PatchArgs {
@@ -136,6 +151,22 @@ export interface PatchArgs {
   ops: RawPatchOp[];
   dryRun: boolean;
   strict: boolean;
+  json: boolean;
+  help: boolean;
+}
+
+export interface ExportArgs {
+  command: "export";
+  target: string;
+  format: ExportFormat;
+  out: string;
+  fps?: number;
+  scale?: number;
+  width?: number;
+  frames?: number;
+  cols?: number;
+  padding?: number;
+  background?: string;
   json: boolean;
   help: boolean;
 }
@@ -154,6 +185,7 @@ export type ParsedCliArgs =
   | InspectArgs
   | RenderArgs
   | PatchArgs
+  | ExportArgs
   | HelpArgs
   | VersionArgs;
 
@@ -162,7 +194,31 @@ const SUBCOMMANDS = new Set<SubcommandName>([
   "inspect",
   "render",
   "patch",
+  "export",
 ]);
+
+/**
+ * Splits a string on top-level commas outside parentheses `(...)` so values like
+ * `easing=cubic-bezier(0.34,1.56,0.64,1)` are preserved intact.
+ */
+export function splitTopLevelCommas(raw: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (ch === "(") {
+      depth += 1;
+    } else if (ch === ")") {
+      if (depth > 0) depth -= 1;
+    } else if (ch === "," && depth === 0) {
+      parts.push(raw.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(raw.slice(start));
+  return parts;
+}
 
 export function parseKeyValuePairs(
   raw: string,
@@ -175,7 +231,7 @@ export function parseKeyValuePairs(
     );
   }
   const result: Record<string, string> = {};
-  const parts = raw.split(",");
+  const parts = splitTopLevelCommas(raw);
   for (const part of parts) {
     const trimmed = part.trim();
     if (!trimmed) {
@@ -656,6 +712,155 @@ export function parseRenderArgs(argv: string[]): RenderArgs {
   };
 }
 
+export function parseExportArgs(argv: string[]): ExportArgs {
+  const usage =
+    "Usage: vstudio export <anim.json> --format <gif|spritesheet|runtime> --out <path> [--fps <n>] [--scale <factor> | --width <px>] [--frames <N>] [--cols <N>] [--padding <px>] [--background <color|transparent>] [--json]";
+  const { values, positionals } = wrapParseArgs(
+    {
+      args: argv,
+      allowPositionals: true,
+      strict: true,
+      options: {
+        format: { type: "string" },
+        out: { type: "string", short: "o" },
+        fps: { type: "string" },
+        scale: { type: "string" },
+        width: { type: "string" },
+        frames: { type: "string" },
+        cols: { type: "string" },
+        padding: { type: "string" },
+        background: { type: "string" },
+        json: { type: "boolean", default: false },
+        help: { type: "boolean", short: "h", default: false },
+      },
+    },
+    usage,
+  );
+
+  if (values.help) {
+    return {
+      command: "export",
+      target: "",
+      format: "gif",
+      out: "",
+      json: Boolean(values.json),
+      help: true,
+    };
+  }
+
+  if (positionals.length === 0) {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      "Missing required <anim.json> target file for export.",
+      usage,
+    );
+  }
+  if (positionals.length > 1) {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      `Unexpected extra argument "${positionals[1]}" for export.`,
+      usage,
+    );
+  }
+
+  const rawFormat =
+    typeof values.format === "string" ? values.format.trim().toLowerCase() : "";
+  if (!rawFormat) {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      "Missing required --format <gif|spritesheet|runtime> option for export.",
+      usage,
+    );
+  }
+  if (rawFormat === "webm") {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      `--format webm is only supported in the Web Editor (browser MediaRecorder). Use --format gif, spritesheet, or runtime in the CLI.`,
+      usage,
+    );
+  }
+  if (
+    rawFormat !== "gif" &&
+    rawFormat !== "spritesheet" &&
+    rawFormat !== "runtime"
+  ) {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      `Unsupported --format "${values.format}". Expected "gif", "spritesheet", or "runtime".`,
+      usage,
+    );
+  }
+
+  const out = typeof values.out === "string" ? values.out.trim() : "";
+  if (!out) {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      "Missing required --out <path> option for export.",
+      usage,
+    );
+  }
+
+  const fps =
+    typeof values.fps === "string"
+      ? parsePositiveNumber(values.fps, "--fps")
+      : undefined;
+  const scale =
+    typeof values.scale === "string"
+      ? parsePositiveNumber(values.scale, "--scale")
+      : undefined;
+  const width =
+    typeof values.width === "string"
+      ? parsePositiveInteger(values.width, "--width")
+      : undefined;
+
+  if (scale !== undefined && width !== undefined) {
+    throw new CliError(
+      EXIT_USAGE_ERROR,
+      "--scale and --width are mutually exclusive.",
+      usage,
+    );
+  }
+
+  const frames =
+    typeof values.frames === "string"
+      ? parsePositiveInteger(values.frames, "--frames")
+      : undefined;
+  const cols =
+    typeof values.cols === "string"
+      ? parsePositiveInteger(values.cols, "--cols")
+      : undefined;
+
+  let padding: number | undefined;
+  if (typeof values.padding === "string") {
+    const n = parseFiniteNumber(values.padding, "--padding");
+    if (!Number.isInteger(n) || n < 0) {
+      throw new CliError(
+        EXIT_USAGE_ERROR,
+        `--padding must be a non-negative integer (got ${values.padding}).`,
+        usage,
+      );
+    }
+    padding = n;
+  }
+
+  return {
+    command: "export",
+    target: positionals[0],
+    format: rawFormat,
+    out,
+    fps,
+    scale,
+    width,
+    frames,
+    cols,
+    padding,
+    background:
+      typeof values.background === "string" ? values.background : undefined,
+    json: Boolean(values.json),
+    help: false,
+  };
+}
+
 export function parsePatchArgs(argv: string[]): PatchArgs {
   const usage =
     "Usage: vstudio patch <file> [--dry-run] [--strict] [--json] <patch-ops...>";
@@ -679,7 +884,6 @@ export function parsePatchArgs(argv: string[]): PatchArgs {
     targetWorld?: { x: number; y: number };
   }> = [];
   let pendingKeepLevel = false;
-  const easingSet = new Set<string>(EASING_TYPES);
 
   const requireArg = (flag: string, idx: number, argLabel: string): string => {
     if (idx >= argv.length) {
@@ -804,12 +1008,12 @@ export function parsePatchArgs(argv: string[]): PatchArgs {
       const rawEasing = requireArg(
         token,
         ++i,
-        `<${EASING_TYPES.join("|")}>`,
+        `<${EASING_TYPES.join("|")}|cubic-bezier(x1,y1,x2,y2)>`,
       ).trim();
-      if (!easingSet.has(rawEasing)) {
+      if (!isValidEasing(rawEasing)) {
         throw new CliError(
           EXIT_USAGE_ERROR,
-          `Invalid --easing "${rawEasing}". Expected: ${EASING_TYPES.join(", ")}.`,
+          `Invalid --easing "${rawEasing}". Expected: ${EASING_TYPES.join(", ")}, or cubic-bezier(x1,y1,x2,y2).`,
           usage,
         );
       }
@@ -1432,6 +1636,92 @@ export function parsePatchArgs(argv: string[]): PatchArgs {
       }
       continue;
     }
+    if (token === "--set-step-hold") {
+      const rawHold = requireArg(token, ++i, "<N>");
+      const stepHold = parsePositiveInteger(rawHold, "--set-step-hold");
+      ops.push({ kind: "set-step-hold", stepHold });
+      lastSolveIkOpIndex = -1;
+      continue;
+    }
+    if (token === "--bake-step-hold") {
+      const rawHold = requireArg(token, ++i, "<N>");
+      const stepHold = parsePositiveInteger(rawHold, "--bake-step-hold");
+      if (stepHold < 2) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          `--bake-step-hold must be an integer >= 2 (got ${rawHold}).`,
+          usage,
+        );
+      }
+      ops.push({ kind: "bake-step-hold", stepHold });
+      lastSolveIkOpIndex = -1;
+      continue;
+    }
+    if (token === "--bake-spring") {
+      const rawSpec = requireArg(
+        token,
+        ++i,
+        "<follower>:<driver>[:stiffness=...,damping=...,amplitude=...,lag=...]",
+      );
+      const c1 = rawSpec.indexOf(":");
+      if (c1 <= 0) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          `Invalid --bake-spring argument "${rawSpec}". Expected <follower>:<driver>[:stiffness=...,damping=...,amplitude=...,lag=...].`,
+          usage,
+        );
+      }
+      const c2 = rawSpec.indexOf(":", c1 + 1);
+      const followerNodeId = rawSpec.slice(0, c1).trim();
+      const driverNodeId = (
+        c2 === -1 ? rawSpec.slice(c1 + 1) : rawSpec.slice(c1 + 1, c2)
+      ).trim();
+      if (!followerNodeId || !driverNodeId) {
+        throw new CliError(
+          EXIT_USAGE_ERROR,
+          `Invalid --bake-spring argument "${rawSpec}". Expected non-empty <follower>:<driver>.`,
+          usage,
+        );
+      }
+      const springOp: Extract<RawPatchOp, { kind: "bake-spring" }> = {
+        kind: "bake-spring",
+        followerNodeId,
+        driverNodeId,
+      };
+      if (c2 !== -1) {
+        const rawParams = rawSpec.slice(c2 + 1).trim();
+        if (rawParams.length > 0) {
+          const pairs = parseKeyValuePairs(rawParams, "--bake-spring");
+          for (const [k, v] of Object.entries(pairs)) {
+            if (k === "stiffness") {
+              springOp.stiffness = parseFiniteNumber(v, "--bake-spring stiffness");
+            } else if (k === "damping") {
+              springOp.damping = parseFiniteNumber(v, "--bake-spring damping");
+            } else if (k === "amplitude") {
+              springOp.amplitude = parseFiniteNumber(v, "--bake-spring amplitude");
+            } else if (k === "lag") {
+              springOp.lag = parseFiniteNumber(v, "--bake-spring lag");
+            } else if (k === "sampleFps") {
+              springOp.sampleFps = parseFiniteNumber(v, "--bake-spring sampleFps");
+            } else if (k === "toleranceDeg") {
+              springOp.toleranceDeg = parseFiniteNumber(
+                v,
+                "--bake-spring toleranceDeg",
+              );
+            } else {
+              throw new CliError(
+                EXIT_USAGE_ERROR,
+                `Unknown parameter "${k}" in --bake-spring. Expected: stiffness, damping, amplitude, lag, sampleFps, toleranceDeg.`,
+                usage,
+              );
+            }
+          }
+        }
+      }
+      ops.push(springOp);
+      lastSolveIkOpIndex = -1;
+      continue;
+    }
     if (token.startsWith("-")) {
       throw new CliError(
         EXIT_USAGE_ERROR,
@@ -1570,7 +1860,7 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
   if (!SUBCOMMANDS.has(subcommandToken as SubcommandName)) {
     throw new CliError(
       EXIT_USAGE_ERROR,
-      `Unknown command "${subcommandToken}". Expected one of: validate, inspect, render, patch.`,
+      `Unknown command "${subcommandToken}". Expected one of: validate, inspect, render, patch, export.`,
       "Run `vstudio --help` for usage.",
     );
   }
@@ -1584,5 +1874,7 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
       return parseRenderArgs(rest);
     case "patch":
       return parsePatchArgs(rest);
+    case "export":
+      return parseExportArgs(rest);
   }
 }

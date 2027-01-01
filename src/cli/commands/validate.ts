@@ -138,6 +138,8 @@ const BRACKETED_SCHEMA_CODES: readonly DiagnosticCode[] = [
   "INVALID_DEFORMER_BONE",
   "INVALID_DEFORMER_FALLOFF",
   "INVALID_PATH_DATA",
+  "INVALID_EASING",
+  "INVALID_STEP_HOLD",
 ];
 
 function classifySchemaIssue(

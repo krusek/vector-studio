@@ -669,6 +669,104 @@ describe("CLI argument parsing", () => {
       parsePatchArgs(["p.pose.json", "--move-with-pins", "body_root=0,10", "--pin-ik", "left_leg_ik@10,NaN"]),
     );
   });
+
+  it("parses cubic-bezier(...) in --set-keyframe and --easing, plus --set-step-hold, --bake-step-hold, and --bake-spring", () => {
+    const parsed = parsePatchArgs([
+      "wave.anim.json",
+      "--set-step-hold",
+      "2",
+      "--set-keyframe",
+      "node=head,prop=rotation,time=0.5,value=12,easing=cubic-bezier(0.34,1.56,0.64,1)",
+      "--bake-spring",
+      "antenna:head:stiffness=140,damping=12,amplitude=0.5,lag=0.2",
+      "--bake-step-hold",
+      "2",
+      "--mirror",
+      "--time",
+      "0.4",
+      "--easing",
+      "cubic-bezier(0.2,0.9,0.2,1)",
+    ]);
+
+    expect(parsed.ops).toEqual([
+      { kind: "set-step-hold", stepHold: 2 },
+      {
+        kind: "set-keyframe",
+        pairs: {
+          node: "head",
+          prop: "rotation",
+          time: "0.5",
+          value: "12",
+          easing: "cubic-bezier(0.34,1.56,0.64,1)",
+        },
+      },
+      {
+        kind: "bake-spring",
+        followerNodeId: "antenna",
+        driverNodeId: "head",
+        stiffness: 140,
+        damping: 12,
+        amplitude: 0.5,
+        lag: 0.2,
+      },
+      { kind: "bake-step-hold", stepHold: 2 },
+      {
+        kind: "mirror",
+        time: 0.4,
+        easing: "cubic-bezier(0.2,0.9,0.2,1)",
+      },
+    ]);
+
+    expectUsageError(() => parsePatchArgs(["a.anim.json", "--set-step-hold", "0"]));
+    expectUsageError(() => parsePatchArgs(["a.anim.json", "--bake-step-hold", "1"]));
+    expectUsageError(() => parsePatchArgs(["a.anim.json", "--bake-spring", "antenna"]));
+    expectUsageError(() => parsePatchArgs(["a.anim.json", "--bake-spring", "antenna:head:unknown=5"]));
+    expectUsageError(() => parsePatchArgs(["a.anim.json", "--mirror", "--time", "0", "--easing", "cubic-bezier(2,0,1,1)"]));
+  });
+
+  it("parses vstudio export arguments and rejects invalid formats or conflicting flags", () => {
+    const exp = parseCliArgs([
+      "export",
+      "wave.anim.json",
+      "--format",
+      "spritesheet",
+      "--out",
+      "out/wave.png",
+      "--fps",
+      "12",
+      "--width",
+      "256",
+      "--cols",
+      "4",
+      "--padding",
+      "2",
+      "--background",
+      "transparent",
+      "--json",
+    ]);
+    expect(exp).toEqual({
+      command: "export",
+      target: "wave.anim.json",
+      format: "spritesheet",
+      out: "out/wave.png",
+      fps: 12,
+      scale: undefined,
+      width: 256,
+      frames: undefined,
+      cols: 4,
+      padding: 2,
+      background: "transparent",
+      json: true,
+      help: false,
+    });
+
+    expectUsageError(() => parseCliArgs(["export", "wave.anim.json", "--out", "a.gif"]));
+    expectUsageError(() => parseCliArgs(["export", "wave.anim.json", "--format", "gif"]));
+    expectUsageError(() => parseCliArgs(["export", "wave.anim.json", "--format", "webm", "--out", "a.webm"]));
+    expectUsageError(() =>
+      parseCliArgs(["export", "wave.anim.json", "--format", "gif", "--out", "a.gif", "--scale", "1", "--width", "128"]),
+    );
+  });
 });
 
 

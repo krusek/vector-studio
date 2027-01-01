@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { bakeStepOnTwos, isValidEasing } from "../../core/easing";
 import { evaluateScene } from "../../core/evaluate";
+import {
+  bakeSpringFollowThrough,
+  type SpringFollowThroughOptions,
+} from "../../core/spring";
 import {
   clampRotationToConstraint,
   getNodeWorldAngle,
@@ -154,6 +159,14 @@ export interface SelectedKeyframe {
   nodeId: string;
   property: AnimationProperty;
   time: number;
+}
+
+export interface BakeSpringActionResult {
+  ok: boolean;
+  keyframeCount: number;
+  peakDeflectionDeg: number;
+  noMotion: boolean;
+  error?: string;
 }
 
 export interface PoseLibraryItem {
@@ -1738,6 +1751,115 @@ export function useStudioStore() {
     [pushUndoSnapshot],
   );
 
+  const setAnimationStepHold = useCallback(
+    (stepHold: number) => {
+      if (
+        !Number.isFinite(stepHold) ||
+        !Number.isInteger(stepHold) ||
+        stepHold < 1
+      ) {
+        return;
+      }
+      const anim = stateRef.current.activeAnimation;
+      if (!anim) return;
+      const current = anim.stepHold && anim.stepHold > 1 ? anim.stepHold : 1;
+      if (current === stepHold) return;
+
+      pushUndoSnapshot();
+      setActiveAnimation((prev) => {
+        if (!prev) return prev;
+        if (stepHold <= 1) {
+          const { stepHold: _removed, ...rest } = prev;
+          return rest;
+        }
+        return { ...prev, stepHold };
+      });
+      setAnimDirty(true);
+      showToast(
+        stepHold <= 1
+          ? "Playback stepping: On 1s (smooth)"
+          : `Playback stepping: On ${stepHold}s`,
+      );
+    },
+    [pushUndoSnapshot, showToast],
+  );
+
+  const bakeAnimationStepOnTwos = useCallback(
+    (stepHold = 2) => {
+      const anim = stateRef.current.activeAnimation;
+      if (!anim) return;
+      if (
+        !Number.isFinite(stepHold) ||
+        !Number.isInteger(stepHold) ||
+        stepHold < 2
+      ) {
+        return;
+      }
+      try {
+        const baked = bakeStepOnTwos(anim, stepHold);
+        pushUndoSnapshot();
+        setActiveAnimation(baked);
+        setAnimDirty(true);
+        showToast(`Baked animation keyframes on ${stepHold}s (step)`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        showToast(`Could not bake stepped keyframes: ${msg}`);
+      }
+    },
+    [pushUndoSnapshot, showToast],
+  );
+
+  const bakeSpringIntoAnimation = useCallback(
+    (options: SpringFollowThroughOptions): BakeSpringActionResult => {
+      const s = stateRef.current;
+      if (!s.rig || !s.activeAnimation) {
+        return {
+          ok: false,
+          keyframeCount: 0,
+          peakDeflectionDeg: 0,
+          noMotion: false,
+          error: "Open an animation before baking spring follow-through.",
+        };
+      }
+      try {
+        const res = bakeSpringFollowThrough(s.rig, s.activeAnimation, options);
+        if (res.noMotion) {
+          showToast(
+            `Driver "${options.driverNodeId}" has no motion in this animation.`,
+          );
+          return {
+            ok: true,
+            keyframeCount: 0,
+            peakDeflectionDeg: 0,
+            noMotion: true,
+          };
+        }
+        pushUndoSnapshot();
+        setActiveAnimation(res.animation);
+        setAnimDirty(true);
+        showToast(
+          `Baked spring on ${options.followerNodeId} (${res.keyframeCount} keyframes, peak ${res.peakDeflectionDeg.toFixed(1)}°)`,
+        );
+        return {
+          ok: true,
+          keyframeCount: res.keyframeCount,
+          peakDeflectionDeg: res.peakDeflectionDeg,
+          noMotion: false,
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return {
+          ok: false,
+          keyframeCount: 0,
+          peakDeflectionDeg: 0,
+          noMotion: false,
+          error: msg,
+        };
+      }
+    },
+    [pushUndoSnapshot, showToast],
+  );
+
   const upsertKeyframe = useCallback(
     (
       nodeId: string,
@@ -1846,9 +1968,13 @@ export function useStudioStore() {
       property: TransformProperty,
       time: number,
       easing: EasingType,
+      options?: { recordUndo?: boolean },
     ) => {
       if (!stateRef.current.activeAnimation) return;
-      pushUndoSnapshot();
+      if (!isValidEasing(easing)) return;
+      if (options?.recordUndo ?? true) {
+        pushUndoSnapshot();
+      }
       setActiveAnimation((prev) => {
         if (!prev) return prev;
         return {
@@ -3157,6 +3283,9 @@ export function useStudioStore() {
     toggleLoop,
     setAnimationDuration,
     setAnimationFps,
+    setAnimationStepHold,
+    bakeAnimationStepOnTwos,
+    bakeSpringIntoAnimation,
 
     // Mutations
     pushUndoSnapshot,
@@ -3213,6 +3342,7 @@ export function useStudioStore() {
     warnings,
     dismissWarning,
     toastMessage,
+    showToast,
   };
 }
 

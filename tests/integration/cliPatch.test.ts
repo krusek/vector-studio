@@ -1025,6 +1025,80 @@ describe("vstudio patch (integration)", () => {
       ).exitCode,
     ).toBe(1);
   });
+
+  it("supports --set-step-hold, --bake-step-hold, --bake-spring, and cubic-bezier(...) in --set-keyframe without touching rig", async () => {
+    const dir = await makeTempCopyOfMascot();
+    const rigPath = path.join(dir, "rig.vstudio.json");
+    const posePath = path.join(dir, "poses/happy.pose.json");
+    const animPath = path.join(dir, "animations/wave.anim.json");
+    const rigBefore = await readFile(rigPath, "utf8");
+
+    // 1. --dry-run preview with --set-step-hold, cubic-bezier --set-keyframe, and --bake-spring
+    const dryRes = await runBin([
+      "patch",
+      animPath,
+      "--set-step-hold",
+      "2",
+      "--set-keyframe",
+      "node=head,prop=rotation,time=0.5,value=12,easing=cubic-bezier(0.34,1.56,0.64,1)",
+      "--bake-spring",
+      "antenna:head:stiffness=140,damping=12,amplitude=0.5",
+      "--dry-run",
+      "--json",
+    ]);
+    expect(dryRes.exitCode).toBe(0);
+    const dryOut = JSON.parse(dryRes.stdout) as {
+      ok: boolean;
+      written: boolean;
+      document: { stepHold?: number; tracks: Array<{ nodeId: string; property: string }> };
+    };
+    expect(dryOut.ok).toBe(true);
+    expect(dryOut.written).toBe(false);
+    expect(dryOut.document.stepHold).toBe(2);
+    expect(
+      dryOut.document.tracks.some(
+        (t) => t.nodeId === "antenna" && t.property === "rotation",
+      ),
+    ).toBe(true);
+
+    // 2. Write atomically and verify rig is untouched + passes strict validation
+    const writeRes = await runBin([
+      "patch",
+      animPath,
+      "--set-step-hold",
+      "2",
+      "--set-keyframe",
+      "node=head,prop=rotation,time=0.5,value=12,easing=cubic-bezier(0.34,1.56,0.64,1)",
+      "--bake-spring",
+      "antenna:head:stiffness=140,damping=12,amplitude=0.5",
+      "--json",
+    ]);
+    expect(writeRes.exitCode).toBe(0);
+    expect(await readFile(rigPath, "utf8")).toBe(rigBefore);
+    expect((await runBin(["validate", dir, "--strict"])).exitCode).toBe(0);
+
+    // 3. --bake-step-hold 2 bakes stepped keyframes and clears stepHold
+    const bakeRes = await runBin([
+      "patch",
+      animPath,
+      "--bake-step-hold",
+      "2",
+      "--json",
+    ]);
+    expect(bakeRes.exitCode).toBe(0);
+    const bakedAnim = JSON.parse(await readFile(animPath, "utf8")) as {
+      stepHold?: number;
+    };
+    expect(bakedAnim.stepHold).toBeUndefined();
+
+    // 4. Exit 2 on rig/pose targets
+    expect(
+      (await runBin(["patch", rigPath, "--set-step-hold", "2"])).exitCode,
+    ).toBe(2);
+    expect(
+      (await runBin(["patch", posePath, "--bake-spring", "antenna:head"])).exitCode,
+    ).toBe(2);
+  });
 });
 
 

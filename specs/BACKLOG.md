@@ -20,15 +20,12 @@ Queued feature specs for future iterations. Pull any item into `/speckit-specify
   Joint rotation limits (`GroupNode.constraints.rotation`), pure parent-space 2-bone analytical IK (`src/core/ik.ts`, `RigDocument.ikChains`, writing standard FK `rotation` overrides/keyframes), Linear Blend Skinning curve/bone deformers (`src/core/deformer.ts`, `ShapeNode.deformer`, `EvaluatedNode.deformedPathD` across Canvas/SVG/PNG/contact-sheet/onion-skin/clipPath renderers), full `vstudio` CLI parity (`validate`, `inspect`, `patch --set-rotation-limit`/`--add-ik`/`--remove-ik`/`--set-deformer`/`--solve-ik`, `render`), visual editor **Bones & IK (`B`)** overlay with live IK Target dragging and Rig-mode Inspector controls, and upgraded Pip the Bot & MonkeySee arm IK rigs.
 - **`008-pinned-ik-and-pose-locks`** *(Completed — see [spec.md](./008-pinned-ik-and-pose-locks/spec.md))*
   Pose/Animation joint translation locks (`GroupNode.constraints.lockTranslate` + smart defaults via `isNodeTranslateLocked`), world-space pinned IK targets (`solvePinnedIkAfterParentMove`, `keepEffectorLevel` flat-foot counter-rotation, mirrored parent support), full `vstudio` CLI parity (`validate` `INVALID_TRANSLATE_LOCK`, `inspect`, `patch --set-translate-lock`/`--move-with-pins`/`--pin-ik`/`--keep-level`), visual editor **Pin Feet** toggle, always-visible emerald/cyan canvas pin badges, locked-joint drag routing, `Shift` rigid translation, Inspector **Pinned IK** & **Translate Lock** controls, and upgraded bent-knee flat-footed crouch demos on MonkeySee & Monkey Main.
+- **`009-animation-polish-export`** *(Completed — see [spec.md](./009-animation-polish-export/spec.md))*
+  CSS-standard custom `cubic-bezier(x1,y1,x2,y2)` easing solver (`src/core/easing.ts`, `< 1e-5` precision, overshoot/anticipation support, cartoon presets `snappy`/`overshoot`/`anticipate`/`bounceOut`), "Animate on 2s / 3s" stepped playback (`AnimationDocument.stepHold`, `quantizeAnimationTime`, `bakeStepOnTwos`), pure secondary-motion spring follow-through baker (`src/core/spring.ts`, damped harmonic oscillator with seamless `loop: true` warm-up and constraint clamping), multi-format animated export (`src/core/exportFormats.ts` — Spritesheet PNG + `.atlas.json`, pure-JS `gifenc` Animated GIF89a, `< 5 KB` self-contained SVG/JS HTML runtime, and browser-native WebM video with graceful fallback), full `vstudio` CLI parity (`export`, `patch --set-step-hold`/`--bake-step-hold`/`--bake-spring`/`cubic-bezier(...)`, `validate`, `inspect`), and visual editor Timeline Easing Curve Editor, On 1s/2s/3s toggle, Add Spring popover, and TopBar **Export ▾** menu.
 
 ---
 
 ## Queued Specs (Prioritized)
-
-### 009 — Animation Polish & Multi-Format Export
-- Visual easing curve editor (cubic-bezier handles, "animate on 2s" stepping helpers for snappy cartoon timing).
-- Animated export formats: WebM/MP4 video, GIF, spritesheet + JSON metadata, and Lottie / standalone lightweight JS/SVG runtime.
-- Secondary motion / follow-through helpers (spring/lag for hair, ears, tails, capes).
 
 ### 010 — Antigravity Plugin / Skill Integration
 - Package Vector Studio's schema guide, CLI commands, and visual feedback workflow as a dedicated Antigravity skill/plugin so agents know how to author, rig, inspect, and animate mascots out of the box.

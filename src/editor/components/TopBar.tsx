@@ -2,10 +2,16 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   Bone,
   BookOpen,
+  ChevronDown,
   Clapperboard,
+  Code2,
   Download,
+  FileImage,
+  Film,
   FlipHorizontal2,
+  Grid,
   Layers,
+  Loader2,
   Pin,
   Plus,
   Redo2,
@@ -13,11 +19,15 @@ import {
   Sparkles,
   Undo2,
   User,
+  Video,
 } from "lucide-react";
 import type { PoseDocument, RigDocument } from "../../core/types";
 import { IS_STANDALONE, type CharacterSummary } from "../api";
+import { isWebmExportSupported } from "../exportClient";
 import type { EditorMode, PoseLibraryItem } from "../state/useStudioStore";
 import { PoseLibraryPopover } from "./PoseLibraryPopover";
+
+export type AnimatedExportKind = "spritesheet" | "gif" | "runtime" | "webm";
 
 export interface TopBarProps {
   characters: CharacterSummary[];
@@ -38,6 +48,7 @@ export interface TopBarProps {
   dirtyFiles: string[];
   canUndo: boolean;
   canRedo: boolean;
+  exportBusyLabel?: string | null;
   onSelectCharacter: (id: string) => void;
   onSetMode: (mode: EditorMode) => void;
   onSelectPose: (path: string) => void;
@@ -53,6 +64,7 @@ export interface TopBarProps {
   onRedo: () => void;
   onSave: () => void;
   onExportSvg: () => void;
+  onExportAnimated: (kind: AnimatedExportKind) => void;
   isMobile?: boolean;
 }
 
@@ -80,6 +92,7 @@ export function TopBar({
   dirtyFiles,
   canUndo,
   canRedo,
+  exportBusyLabel = null,
   onSelectCharacter,
   onSetMode,
   onSelectPose,
@@ -95,6 +108,7 @@ export function TopBar({
   onRedo,
   onSave,
   onExportSvg,
+  onExportAnimated,
   isMobile = false,
 }: TopBarProps) {
   const [creatingKind, setCreatingKind] = useState<"pose" | "animation" | null>(
@@ -103,7 +117,9 @@ export function TopBar({
   const [newFileName, setNewFileName] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [poseLibOpen, setPoseLibOpen] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const poseLibWrapRef = useRef<HTMLDivElement | null>(null);
+  const exportWrapRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!poseLibOpen) return;
@@ -128,6 +144,38 @@ export function TopBar({
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [poseLibOpen]);
+
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    const onDocPointerDown = (ev: PointerEvent) => {
+      if (
+        exportWrapRef.current &&
+        ev.target instanceof Node &&
+        !exportWrapRef.current.contains(ev.target)
+      ) {
+        setExportMenuOpen(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        setExportMenuOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onDocPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onDocPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [exportMenuOpen]);
+
+  const canExportAnimated = mode === "animation" && hasActiveAnimation && Boolean(rig);
+  const webmSupported = isWebmExportSupported();
+  const isExportBusy = Boolean(exportBusyLabel);
+  const animDisabledTip =
+    mode !== "animation"
+      ? "Switch to Animation mode to export animated formats"
+      : "Open or create an animation to export";
 
   const canMirror =
     (mode === "pose" && hasActivePose) ||
@@ -179,6 +227,123 @@ export function TopBar({
       onClose={() => setPoseLibOpen(false)}
       placement="topbar"
     />
+  ) : null;
+
+  const exportMenuEl = exportMenuOpen ? (
+    <div
+      className="export-dropdown-menu"
+      role="menu"
+      aria-label="Export formats"
+    >
+      <button
+        type="button"
+        role="menuitem"
+        className="export-menu-item"
+        disabled={!rig || isExportBusy}
+        onClick={() => {
+          setExportMenuOpen(false);
+          onExportSvg();
+        }}
+      >
+        <FileImage size={14} className="export-menu-item__icon" />
+        <div className="export-menu-item__text">
+          <span className="export-menu-item__title">Current Frame (SVG)</span>
+          <span className="export-menu-item__sub">Standalone vector snapshot</span>
+        </div>
+      </button>
+
+      <div className="export-menu-divider" role="separator" />
+      <div className="export-menu-section-label">Animated Clip</div>
+
+      <button
+        type="button"
+        role="menuitem"
+        className="export-menu-item"
+        disabled={!canExportAnimated || isExportBusy}
+        title={canExportAnimated ? "Export PNG grid + .atlas.json" : animDisabledTip}
+        onClick={() => {
+          setExportMenuOpen(false);
+          onExportAnimated("spritesheet");
+        }}
+      >
+        <Grid size={14} className="export-menu-item__icon" />
+        <div className="export-menu-item__text">
+          <span className="export-menu-item__title">Spritesheet (PNG + Atlas)</span>
+          <span className="export-menu-item__sub">Packed grid + .atlas.json</span>
+        </div>
+      </button>
+
+      <button
+        type="button"
+        role="menuitem"
+        className="export-menu-item"
+        disabled={!canExportAnimated || isExportBusy}
+        title={canExportAnimated ? "Export looping GIF89a" : animDisabledTip}
+        onClick={() => {
+          setExportMenuOpen(false);
+          onExportAnimated("gif");
+        }}
+      >
+        <Film size={14} className="export-menu-item__icon" />
+        <div className="export-menu-item__text">
+          <span className="export-menu-item__title">Animated GIF</span>
+          <span className="export-menu-item__sub">GIF89a with transparency</span>
+        </div>
+      </button>
+
+      <button
+        type="button"
+        role="menuitem"
+        className="export-menu-item"
+        disabled={!canExportAnimated || isExportBusy}
+        title={
+          canExportAnimated
+            ? "Export self-contained vector HTML player"
+            : animDisabledTip
+        }
+        onClick={() => {
+          setExportMenuOpen(false);
+          onExportAnimated("runtime");
+        }}
+      >
+        <Code2 size={14} className="export-menu-item__icon" />
+        <div className="export-menu-item__text">
+          <span className="export-menu-item__title">Standalone Web Player</span>
+          <span className="export-menu-item__sub">Single-file .html SVG runtime</span>
+        </div>
+      </button>
+
+      <button
+        type="button"
+        role="menuitem"
+        className="export-menu-item"
+        disabled={!canExportAnimated || isExportBusy}
+        title={
+          !canExportAnimated
+            ? animDisabledTip
+            : webmSupported
+              ? "Record WebM video in browser"
+              : "MediaRecorder unavailable — click for fallback info"
+        }
+        onClick={() => {
+          setExportMenuOpen(false);
+          onExportAnimated("webm");
+        }}
+      >
+        <Video size={14} className="export-menu-item__icon" />
+        <div className="export-menu-item__text">
+          <span className="export-menu-item__title">
+            WebM Video
+            {!webmSupported && (
+              <span className="export-menu-badge">Browser N/A</span>
+            )}
+          </span>
+          <span className="export-menu-item__sub">
+            Browser captureStream recording
+          </span>
+        </div>
+      </button>
+    </div>
   ) : null;
 
   if (isMobile) {
@@ -412,15 +577,26 @@ export function TopBar({
               {isDirty && <span className="dirty-dot" aria-hidden="true" />}
             </button>
 
-            <button
-              type="button"
-              className="btn btn--xs btn--subtle"
-              onClick={onExportSvg}
-              title="Export current frame as standalone SVG"
-            >
-              <Download size={12} />
-              <span>SVG</span>
-            </button>
+            <div className="export-dropdown-wrap" ref={exportWrapRef}>
+              <button
+                type="button"
+                className={`btn btn--xs ${exportMenuOpen ? "btn--violet" : "btn--subtle"}`}
+                onClick={() => setExportMenuOpen((v) => !v)}
+                disabled={isExportBusy}
+                aria-expanded={exportMenuOpen}
+                aria-haspopup="menu"
+                title={exportBusyLabel ?? "Export SVG, Spritesheet, GIF, HTML Player, or WebM"}
+              >
+                {isExportBusy ? (
+                  <Loader2 size={12} className="spin-icon" />
+                ) : (
+                  <Download size={12} />
+                )}
+                <span>{isExportBusy ? "..." : "Export"}</span>
+                <ChevronDown size={11} />
+              </button>
+              {exportMenuEl}
+            </div>
           </div>
         </div>
 
@@ -735,15 +911,26 @@ export function TopBar({
           {isDirty && <span className="dirty-dot" aria-hidden="true" />}
         </button>
 
-        <button
-          type="button"
-          className="btn btn--sm btn--subtle"
-          onClick={onExportSvg}
-          title="Export current frame as standalone SVG"
-        >
-          <Download size={13} />
-          <span>Export SVG</span>
-        </button>
+        <div className="export-dropdown-wrap" ref={exportWrapRef}>
+          <button
+            type="button"
+            className={`btn btn--sm ${exportMenuOpen ? "btn--violet" : "btn--subtle"}`}
+            onClick={() => setExportMenuOpen((v) => !v)}
+            disabled={isExportBusy}
+            aria-expanded={exportMenuOpen}
+            aria-haspopup="menu"
+            title={exportBusyLabel ?? "Export SVG, Spritesheet, GIF, HTML Player, or WebM"}
+          >
+            {isExportBusy ? (
+              <Loader2 size={13} className="spin-icon" />
+            ) : (
+              <Download size={13} />
+            )}
+            <span>{exportBusyLabel ?? "Export"}</span>
+            <ChevronDown size={12} />
+          </button>
+          {exportMenuEl}
+        </div>
       </div>
     </header>
   );

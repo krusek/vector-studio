@@ -1,4 +1,5 @@
 import { parseCliArgs } from "./args";
+import { runExportCommand } from "./commands/export";
 import { runInspectCommand } from "./commands/inspect";
 import { runPatchCommand } from "./commands/patch";
 import { runRenderCommand } from "./commands/render";
@@ -23,6 +24,7 @@ Commands:
   validate <target>    Validate rig, pose, or animation files (file, character dir, or workspace)
   inspect  <target>    Compact semantic summary of a character, rig, pose, animation, or node
   render   <target>    Render standalone PNG/SVG frames or multi-frame contact sheets headlessly
+  export   <anim>      Export animations to Spritesheet (PNG + JSON), Animated GIF, or Standalone HTML
   patch    <file>      Apply atomic, schema-validated semantic edits to a rig, pose, or animation
 
 Global options:
@@ -39,7 +41,8 @@ const SUBCOMMAND_HELP: Record<SubcommandName, string> = {
 Validate a single file, character folder, or workspace directory against
 Vector Studio v1.0 schemas, duplicate node IDs, swap-slot invariants,
 clipBy targets/cycles, rotation limits, IK chains, curve deformers,
-relative rig paths, and orphaned nodeId/variant references.
+cubic-bezier easing curves, stepHold values, relative rig paths, and
+orphaned nodeId/variant references.
 
 Options:
   --strict             Promote warnings (orphaned nodeIds, empty slots, invalid slot targets, orphaned variants, degenerate/inactive clip targets, degenerate IK bones, inactive deformer bones) to errors (exit 1)
@@ -50,7 +53,7 @@ Options:
 
 Print a compact, token-efficient summary of a character folder, rig (with swap
 slots, variants, rotation limits, deformers, and IK chains), pose, or animation
-without dumping raw SVG path data.
+(including stepHold and custom cubic-bezier easings) without dumping raw SVG path data.
 
 Options:
   --node <id>          Inspect a single rig node in detail (rig/character targets only)
@@ -85,6 +88,26 @@ Options:
   --onion-mode <mode>      Ghost sampling mode: keyframes | frames (default: keyframes; implies --onion-skin)
   --onion-opacity <0..1>   Base opacity for closest ghost in (0, 1] (default: 0.35; implies --onion-skin)
   --json                   Emit RenderJsonOutput on stdout
+  -h, --help               Show this help message
+`,
+  export: `Usage: vstudio export <anim.json> --format <gif|spritesheet|runtime> --out <path> [options]
+
+Export an animation clip headlessly to multi-format production assets:
+  - spritesheet: Packed PNG spritesheet + companion <out>.atlas.json metadata
+  - gif:         Animated GIF89a (pure-JS gifenc, transparent or opaque)
+  - runtime:     Self-contained standalone HTML5/SVG web player (< 5 KB inline JS)
+
+Options:
+  --format <fmt>           Output format: gif | spritesheet | runtime (required)
+  -o, --out <path>         Output file path (auto-creates parent dirs; required)
+  --fps <n>                Override sampling FPS (default: animation.fps)
+  --scale <factor>         Raster scale factor (exclusive with --width)
+  --width <px>             Tile/frame width in pixels (exclusive with --scale)
+  --frames <N>             Explicit frame count override (max 600)
+  --cols <N>               Spritesheet grid columns (default: 4)
+  --padding <px>           Spritesheet inter-tile padding in pixels (default: 0)
+  --background <color>     Background override (e.g. transparent, #ffffff)
+  --json                   Emit ExportJsonOutput on stdout
   -h, --help               Show this help message
 `,
   patch: `Usage: vstudio patch <file> [--dry-run] [--strict] [--json] <patch-ops...>
@@ -127,16 +150,21 @@ Pose operations:
 
 Animation operations:
   --set-keyframe node=<id>,prop=<p>,time=<t>,value=<v>[,easing=<e>]
-                                       prop: x, y, rotation, scaleX, scaleY, opacity, zIndex, or variant (step/hold)
+                                       prop: x, y, rotation, scaleX, scaleY, opacity, zIndex, or variant
+                                       easing: linear, easeIn, easeOut, easeInOut, step, or cubic-bezier(x1,y1,x2,y2)
   --delete-keyframe node=<id>,prop=<p>,time=<t>
-  --set-meta <k=v,...>                 Update duration, fps, loop
+  --set-meta <k=v,...>                 Update duration, fps, loop, stepHold
+  --set-step-hold <N>                  Set "Animate on Ns" stepping (1 clears stepHold; 2 = on 2s; 3 = on 3s)
+  --bake-step-hold <N>                 Bake numeric tracks into deduplicated "step" keyframes on Ns (N >= 2)
+  --bake-spring <follower>:<driver>[:stiffness=...,damping=...,amplitude=...,lag=...]
+                                       Bake damped spring follow-through rotation keyframes onto follower group
   --apply-pose <posePath>@<time>       Stamp a saved .pose.json into animation at <time> (repeatable)
   --mirror --time <seconds>            Mirror evaluated animation frame left↔right at <seconds>
   --solve-ik <chainId>=<x>,<y> [--bend 1|-1] --time <seconds>
                                        Solve 2-bone IK at <seconds> and write FK rotation keyframes
   --move-with-pins <nodeId>=<x>,<y> --pin-ik <chainId>[@<wx>,<wy>] [--keep-level] --time <seconds>
                                        Move node at <seconds> while re-solving pinned IK chains
-  --easing <e>                         Override numeric easing for preceding --apply-pose, --mirror, --solve-ik, or --move-with-pins
+  --easing <e>                         Override numeric easing (named or cubic-bezier) for preceding op
 
 Options:
   --dry-run            Validate and report changes without writing to disk
@@ -185,6 +213,8 @@ export async function runCli(
         return await runRenderCommand(parsed, io);
       case "patch":
         return await runPatchCommand(parsed, io);
+      case "export":
+        return await runExportCommand(parsed, io);
     }
   } catch (err) {
     if (err instanceof CliError) {

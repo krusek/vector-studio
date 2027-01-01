@@ -1,4 +1,8 @@
 import { deformPathByBones, type DeformerBoneSample } from "./deformer";
+import {
+  evaluateEasing as evaluateEasingCurve,
+  quantizeAnimationTime,
+} from "./easing";
 import { clampRotationToConstraint } from "./ik";
 import {
   IDENTITY_MATRIX,
@@ -33,19 +37,7 @@ function clamp01(value: number): number {
  * Evaluates a normalized easing curve for `t` in `[0, 1]`.
  */
 export function evaluateEasing(type: EasingType, t: number): number {
-  const u = clamp01(t);
-  switch (type) {
-    case "linear":
-      return u;
-    case "easeIn":
-      return u * u;
-    case "easeOut":
-      return 1 - (1 - u) * (1 - u);
-    case "easeInOut":
-      return u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
-    case "step":
-      return u >= 1 ? 1 : 0;
-  }
+  return evaluateEasingCurve(type, t);
 }
 
 /**
@@ -232,7 +224,17 @@ export function evaluateScene(
   }
 
   if (options?.animation) {
-    const t = options.time ?? 0;
+    const rawTime = options.time ?? 0;
+    const t =
+      options.animation.stepHold !== undefined && options.animation.stepHold > 1
+        ? quantizeAnimationTime(
+            rawTime,
+            options.animation.fps,
+            options.animation.stepHold,
+            options.animation.duration,
+            options.animation.loop,
+          )
+        : rawTime;
     for (const track of options.animation.tracks) {
       if (!rigNodeMap.has(track.nodeId)) {
         recordOverride(track.nodeId, {}, "animation");

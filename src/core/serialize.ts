@@ -69,6 +69,14 @@ export function pruneAnimationDocument(
       };
     });
 
+  if (anim.stepHold === undefined || anim.stepHold <= 1) {
+    const { stepHold: _omitted, ...rest } = anim;
+    return {
+      ...rest,
+      tracks: cleanedTracks,
+    };
+  }
+
   return {
     ...anim,
     tracks: cleanedTracks,

@@ -178,15 +178,28 @@ export interface PoseDocument {
   nodes: Record<string, PoseNodeOverride>;
 }
 
-export type EasingType = "linear" | "easeIn" | "easeOut" | "easeInOut" | "step";
+export type NamedEasingType =
+  | "linear"
+  | "easeIn"
+  | "easeOut"
+  | "easeInOut"
+  | "step";
 
-export const EASING_TYPES: readonly EasingType[] = [
+export type CubicBezierEasing =
+  `cubic-bezier(${number},${number},${number},${number})`;
+
+export type EasingType = NamedEasingType | CubicBezierEasing;
+
+export const NAMED_EASING_TYPES: readonly NamedEasingType[] = [
   "linear",
   "easeIn",
   "easeOut",
   "easeInOut",
   "step",
 ] as const;
+
+/** Preserved for backward compatibility with existing callers/UI dropdowns. */
+export const EASING_TYPES: readonly NamedEasingType[] = NAMED_EASING_TYPES;
 
 export type AnimationProperty = TransformProperty | "variant";
 
@@ -233,6 +246,11 @@ export interface AnimationDocument {
   duration: number;
   fps: number;
   loop: boolean;
+  /**
+   * Optional frame-hold stepping factor ("Animate on Ns").
+   * Positive integer >= 1. Omitted or 1 = smooth on 1s; 2 = on 2s; 3 = on 3s.
+   */
+  stepHold?: number;
   tracks: AnimationTrack[];
 }
 

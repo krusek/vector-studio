@@ -770,4 +770,39 @@ describe("vstudio validate (integration)", () => {
     expect(out.ok).toBe(false);
     expect(out.files[0].diagnostics.some((d) => d.code === "INVALID_TRANSLATE_LOCK")).toBe(true);
   });
+
+  it("reports INVALID_EASING and INVALID_STEP_HOLD with exit 1 on malformed animation files", async () => {
+    const dir = await makeTempDir();
+    const badAnim = path.join(dir, "bad-polish.anim.json");
+    await writeFile(
+      badAnim,
+      JSON.stringify({
+        schemaVersion: "1.0",
+        type: "animation",
+        name: "Bad Polish",
+        rig: "../rig.vstudio.json",
+        duration: 1.0,
+        fps: 24,
+        loop: true,
+        stepHold: 0,
+        tracks: [
+          {
+            nodeId: "head",
+            property: "rotation",
+            keyframes: [
+              { time: 0, value: 0, easing: "cubic-bezier(1.5,0,0.5,1)" },
+            ],
+          },
+        ],
+      }),
+    );
+
+    const res = await runBin(["validate", badAnim, "--json"]);
+    expect(res.exitCode).toBe(1);
+    const out = JSON.parse(res.stdout) as ValidateJsonOutput;
+    expect(out.ok).toBe(false);
+    const codes = out.files[0].diagnostics.map((d) => d.code);
+    expect(codes).toContain("INVALID_EASING");
+    expect(codes).toContain("INVALID_STEP_HOLD");
+  });
 });

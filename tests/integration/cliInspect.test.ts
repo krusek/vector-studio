@@ -442,4 +442,50 @@ describe("vstudio inspect (integration)", () => {
     const parsed = JSON.parse(nodeJson.stdout) as InspectNodeJsonOutput;
     expect(parsed.node.constraints?.lockTranslate).toBe(true);
   });
+
+  it("displays stepHold (on 2s) and custom cubic-bezier easings in animation inspect text and JSON output", async () => {
+    const dir = await makeTempDir();
+    const animPath = path.join(dir, "polish.anim.json");
+    await writeFile(
+      animPath,
+      JSON.stringify({
+        schemaVersion: "1.0",
+        type: "animation",
+        name: "Polish Inspect",
+        rig: "../rig.vstudio.json",
+        duration: 1.0,
+        fps: 24,
+        loop: true,
+        stepHold: 2,
+        tracks: [
+          {
+            nodeId: "head",
+            property: "rotation",
+            keyframes: [
+              { time: 0, value: 0, easing: "cubic-bezier(0.34,1.56,0.64,1)" },
+              { time: 1, value: 15, easing: "linear" },
+            ],
+          },
+        ],
+      }),
+    );
+
+    const human = await runBin(["inspect", animPath]);
+    expect(human.exitCode).toBe(0);
+    expect(human.stdout).toContain("on 2s (stepHold=2)");
+    expect(human.stdout).toContain("cubic-bezier(0.34,1.56,0.64,1)");
+
+    const jsonRes = await runBin(["inspect", animPath, "--json"]);
+    expect(jsonRes.exitCode).toBe(0);
+    const parsed = JSON.parse(jsonRes.stdout) as {
+      animation: {
+        stepHold?: number;
+        tracks: Array<{ easings?: string[] }>;
+      };
+    };
+    expect(parsed.animation.stepHold).toBe(2);
+    expect(parsed.animation.tracks[0].easings).toEqual([
+      "cubic-bezier(0.34,1.56,0.64,1)",
+    ]);
+  });
 });

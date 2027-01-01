@@ -1,7 +1,9 @@
+import { parseCubicBezier } from "./easing";
 import { findNodeById, findParentOf } from "./tree";
 import type {
   AnimationDocument,
   AnimationProperty,
+  CubicBezierEasing,
   CurveDeformer,
   IkChain,
   NodeConstraints,
@@ -125,6 +127,7 @@ export interface AnimationInspectionSummary {
   duration: number;
   fps: number;
   loop: boolean;
+  stepHold?: number;
   trackCount: number;
   trackedNodes: string[];
   tracks: Array<{
@@ -134,6 +137,7 @@ export interface AnimationInspectionSummary {
     timeRange: [number, number] | null;
     valueRange: [number, number] | null;
     variants?: string[];
+    easings?: CubicBezierEasing[];
   }>;
 }
 
@@ -455,6 +459,8 @@ export function inspectAnimation(
 
     let timeRange: [number, number] | null = null;
     let valueRange: [number, number] | null = null;
+    const customEasings: CubicBezierEasing[] = [];
+    const seenEasings = new Set<string>();
     if (track.keyframes.length > 0) {
       let minT = Infinity;
       let maxT = -Infinity;
@@ -465,6 +471,14 @@ export function inspectAnimation(
         if (kf.time > maxT) maxT = kf.time;
         if (kf.value < minV) minV = kf.value;
         if (kf.value > maxV) maxV = kf.value;
+        if (
+          kf.easing &&
+          parseCubicBezier(kf.easing) !== null &&
+          !seenEasings.has(kf.easing)
+        ) {
+          seenEasings.add(kf.easing);
+          customEasings.push(kf.easing as CubicBezierEasing);
+        }
       }
       timeRange = [minT, maxT];
       valueRange = [minV, maxV];
@@ -476,6 +490,7 @@ export function inspectAnimation(
       keyframeCount: track.keyframes.length,
       timeRange,
       valueRange,
+      ...(customEasings.length > 0 ? { easings: customEasings } : {}),
     };
   });
 
@@ -489,6 +504,9 @@ export function inspectAnimation(
     duration: anim.duration,
     fps: anim.fps,
     loop: anim.loop,
+    ...(anim.stepHold !== undefined && anim.stepHold > 1
+      ? { stepHold: anim.stepHold }
+      : {}),
     trackCount: tracks.length,
     trackedNodes,
     tracks,

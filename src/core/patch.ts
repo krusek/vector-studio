@@ -1,3 +1,4 @@
+import { bakeStepOnTwos, isValidEasing } from "./easing";
 import { evaluateScene } from "./evaluate";
 import {
   getNodeWorldAngle,
@@ -14,6 +15,10 @@ import {
 } from "./pose";
 import { validateAnimation, validatePose, validateRig } from "./schema";
 import { pruneAnimationDocument, prunePoseDocument } from "./serialize";
+import {
+  bakeSpringFollowThrough,
+  type SpringFollowThroughOptions,
+} from "./spring";
 import {
   addIkChain,
   addNode,
@@ -158,6 +163,14 @@ export type AnimationPatchOp =
       duration?: number;
       fps?: number;
       loop?: boolean;
+      stepHold?: number;
+    }
+  | { kind: "set-step-hold"; stepHold: number }
+  | { kind: "bake-step-hold"; stepHold: number }
+  | {
+      kind: "bake-spring";
+      rig: RigDocument;
+      options: SpringFollowThroughOptions;
     }
   | {
       kind: "apply-pose";
@@ -995,6 +1008,7 @@ export function applyAnimationPatches(
   let duration = anim.duration;
   let fps = anim.fps;
   let loop = anim.loop;
+  let stepHold: number | undefined = anim.stepHold;
   let tracks: AnimationTrack[] = anim.tracks.map((t): AnimationTrack =>
     t.property === "variant"
       ? {
@@ -1084,6 +1098,13 @@ export function applyAnimationPatches(
           errors.push({
             path: `${op.nodeId}.${op.property}@${op.time}`,
             message: `Opacity keyframe value must be between 0 and 1 (got ${op.value})`,
+          });
+          continue;
+        }
+        if (op.easing !== undefined && !isValidEasing(op.easing)) {
+          errors.push({
+            path: `${op.nodeId}.${op.property}@${op.time}.easing`,
+            message: `[INVALID_EASING] Invalid easing "${op.easing}". Expected one of linear, easeIn, easeOut, easeInOut, step, or cubic-bezier(x1,y1,x2,y2).`,
           });
           continue;
         }
@@ -1179,11 +1200,113 @@ export function applyAnimationPatches(
         if (op.loop !== undefined) {
           loop = op.loop;
         }
+        if (op.stepHold !== undefined) {
+          if (
+            !Number.isFinite(op.stepHold) ||
+            !Number.isInteger(op.stepHold) ||
+            op.stepHold < 1
+          ) {
+            errors.push({
+              path: "stepHold",
+              message: `[INVALID_STEP_HOLD] Animation stepHold must be a finite integer >= 1 (got ${op.stepHold})`,
+            });
+            continue;
+          }
+          stepHold = op.stepHold > 1 ? op.stepHold : undefined;
+        }
         changes.push({
           op: "set-meta",
           target: "meta",
-          summary: `Updated animation metadata (${formatKV({ duration: op.duration, fps: op.fps, loop: op.loop })})`,
+          summary: `Updated animation metadata (${formatKV({ duration: op.duration, fps: op.fps, loop: op.loop, stepHold: op.stepHold })})`,
         });
+        break;
+      }
+
+      case "set-step-hold": {
+        if (
+          !Number.isFinite(op.stepHold) ||
+          !Number.isInteger(op.stepHold) ||
+          op.stepHold < 1
+        ) {
+          errors.push({
+            path: "stepHold",
+            message: `[INVALID_STEP_HOLD] Animation stepHold must be a finite integer >= 1 (got ${op.stepHold})`,
+          });
+          continue;
+        }
+        stepHold = op.stepHold > 1 ? op.stepHold : undefined;
+        changes.push({
+          op: "set-step-hold",
+          target: "stepHold",
+          summary:
+            op.stepHold > 1
+              ? `Set animation stepHold to ${op.stepHold} (on ${op.stepHold}s)`
+              : `Cleared animation stepHold (smooth on 1s)`,
+        });
+        break;
+      }
+
+      case "bake-step-hold": {
+        if (
+          !Number.isFinite(op.stepHold) ||
+          !Number.isInteger(op.stepHold) ||
+          op.stepHold < 2
+        ) {
+          errors.push({
+            path: "stepHold",
+            message: `[INVALID_STEP_HOLD] bake-step-hold requires a finite integer >= 2 (got ${op.stepHold})`,
+          });
+          continue;
+        }
+        const baked = bakeStepOnTwos(
+          {
+            ...anim,
+            duration,
+            fps,
+            loop,
+            ...(stepHold !== undefined ? { stepHold } : {}),
+            tracks,
+          },
+          op.stepHold,
+        );
+        tracks = baked.tracks;
+        stepHold = undefined;
+        changes.push({
+          op: "bake-step-hold",
+          target: "tracks",
+          summary: `Baked numeric tracks to stepped keyframes on ${op.stepHold}s (cleared stepHold)`,
+        });
+        break;
+      }
+
+      case "bake-spring": {
+        try {
+          const baked = bakeSpringFollowThrough(
+            op.rig,
+            {
+              ...anim,
+              duration,
+              fps,
+              loop,
+              ...(stepHold !== undefined ? { stepHold } : {}),
+              tracks,
+            },
+            op.options,
+          );
+          tracks = baked.animation.tracks;
+          changes.push({
+            op: "bake-spring",
+            target: `${op.options.followerNodeId}<-${op.options.driverNodeId}`,
+            summary: baked.noMotion
+              ? `Spring bake skipped for "${op.options.followerNodeId}" (driver "${op.options.driverNodeId}" has no motion)`
+              : `Baked spring follow-through onto "${op.options.followerNodeId}" driven by "${op.options.driverNodeId}" (${baked.keyframeCount} keyframes, peak ${baked.peakDeflectionDeg} deg)`,
+          });
+        } catch (err) {
+          errors.push({
+            path: `spring.${op.options.followerNodeId}`,
+            message: err instanceof Error ? err.message : String(err),
+          });
+        }
         break;
       }
 
@@ -1494,6 +1617,7 @@ export function applyAnimationPatches(
     duration,
     fps,
     loop,
+    stepHold,
     tracks,
   });
 

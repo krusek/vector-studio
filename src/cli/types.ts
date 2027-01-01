@@ -1,3 +1,4 @@
+import type { ExportFormat, SpritesheetLayout } from "../core/exportFormats";
 import type { OnionSkinConfig } from "../core/onionSkin";
 
 export const EXIT_OK = 0 as const;
@@ -11,7 +12,12 @@ export type ExitCode =
 
 export type DocumentKind = "rig" | "pose" | "animation";
 
-export type SubcommandName = "validate" | "inspect" | "render" | "patch";
+export type SubcommandName =
+  | "validate"
+  | "inspect"
+  | "render"
+  | "patch"
+  | "export";
 
 export interface CliIo {
   stdout: (text: string) => void;
@@ -57,7 +63,9 @@ export type DiagnosticCode =
   | "INVALID_DEFORMER_BONE"
   | "INVALID_DEFORMER_FALLOFF"
   | "INVALID_PATH_DATA"
-  | "INACTIVE_DEFORMER_BONE";
+  | "INACTIVE_DEFORMER_BONE"
+  | "INVALID_EASING"
+  | "INVALID_STEP_HOLD";
 
 export interface ValidationDiagnostic {
   severity: DiagnosticSeverity;
@@ -150,4 +158,31 @@ export interface PatchJsonOutput {
     message: string;
   }>;
   document?: Record<string, unknown>;
+}
+
+export interface ExportedOutputFile {
+  path: string;
+  kind: "gif" | "spritesheet-png" | "spritesheet-atlas" | "runtime-html";
+  bytes: number;
+  width?: number;
+  height?: number;
+}
+
+export interface ExportJsonOutput {
+  command: "export";
+  ok: boolean;
+  target: string;
+  rigFile: string;
+  format: ExportFormat;
+  fps: number;
+  loop: boolean;
+  stepHold: number;
+  background: string;
+  frameCount: number;
+  timestamps: number[];
+  spritesheet?: SpritesheetLayout & { atlasPath: string };
+  runtime?: { uniqueFrameCount: number; runtimeScriptBytes: number };
+  outputs: ExportedOutputFile[];
+  warnings: Array<{ code: string; message: string }>;
+  error?: string;
 }

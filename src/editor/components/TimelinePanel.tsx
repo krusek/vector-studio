@@ -14,20 +14,30 @@ import {
   Play,
   Plus,
   Repeat,
+  Spline,
   Square,
   Trash2,
+  Waves,
 } from "lucide-react";
 import type { OnionSkinConfig, OnionSkinMode } from "../../core/onionSkin";
+import type { SpringFollowThroughOptions } from "../../core/spring";
 import { findNodeById } from "../../core/tree";
-import {
-  EASING_TYPES,
-  type AnimationDocument,
-  type AnimationProperty,
-  type EasingType,
-  type RigDocument,
-  type TransformProperty,
+import type {
+  AnimationDocument,
+  AnimationProperty,
+  EasingType,
+  RigDocument,
+  TransformProperty,
 } from "../../core/types";
-import type { SelectedKeyframe } from "../state/useStudioStore";
+import type {
+  BakeSpringActionResult,
+  SelectedKeyframe,
+} from "../state/useStudioStore";
+import {
+  EasingCurvePopover,
+  formatEasingBadgeLabel,
+} from "./EasingCurvePopover";
+import { SpringBakePopover } from "./SpringBakePopover";
 
 export interface TimelinePanelProps {
   rig: RigDocument | null;
@@ -47,6 +57,9 @@ export interface TimelinePanelProps {
   onToggleLoop: () => void;
   onSetDuration: (duration: number) => void;
   onSetFps: (fps: number) => void;
+  onSetStepHold: (stepHold: number) => void;
+  onBakeStepHold: (stepHold?: number) => void;
+  onBakeSpring: (options: SpringFollowThroughOptions) => BakeSpringActionResult;
   onSelectNode: (nodeId: string) => void;
   onSelectKeyframe: (kf: SelectedKeyframe | null) => void;
   onAddKeyframeForSelected: () => void;
@@ -63,6 +76,7 @@ export interface TimelinePanelProps {
     property: TransformProperty,
     time: number,
     easing: EasingType,
+    options?: { recordUndo?: boolean },
   ) => void;
   onSetKeyframeValue: (
     nodeId: string,
@@ -102,6 +116,9 @@ export function TimelinePanel({
   onToggleLoop,
   onSetDuration,
   onSetFps,
+  onSetStepHold,
+  onBakeStepHold,
+  onBakeSpring,
   onSelectNode,
   onSelectKeyframe,
   onAddKeyframeForSelected,
@@ -114,7 +131,11 @@ export function TimelinePanel({
 }: TimelinePanelProps) {
   const lanesRef = useRef<HTMLDivElement | null>(null);
   const onionPopoverRef = useRef<HTMLDivElement | null>(null);
+  const springPopoverRef = useRef<HTMLDivElement | null>(null);
+  const easingPopoverRef = useRef<HTMLDivElement | null>(null);
   const [onionMenuOpen, setOnionMenuOpen] = useState(false);
+  const [springOpen, setSpringOpen] = useState(false);
+  const [easingOpen, setEasingOpen] = useState(false);
 
   useEffect(() => {
     if (!onionMenuOpen) return;
@@ -130,6 +151,57 @@ export function TimelinePanel({
     window.addEventListener("pointerdown", onDocPointerDown);
     return () => window.removeEventListener("pointerdown", onDocPointerDown);
   }, [onionMenuOpen]);
+
+  useEffect(() => {
+    if (!springOpen) return;
+    const onDocPointerDown = (ev: PointerEvent) => {
+      if (
+        springPopoverRef.current &&
+        ev.target instanceof Node &&
+        !springPopoverRef.current.contains(ev.target)
+      ) {
+        setSpringOpen(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setSpringOpen(false);
+    };
+    window.addEventListener("pointerdown", onDocPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onDocPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [springOpen]);
+
+  useEffect(() => {
+    if (!easingOpen) return;
+    const onDocPointerDown = (ev: PointerEvent) => {
+      if (
+        easingPopoverRef.current &&
+        ev.target instanceof Node &&
+        !easingPopoverRef.current.contains(ev.target)
+      ) {
+        setEasingOpen(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setEasingOpen(false);
+    };
+    window.addEventListener("pointerdown", onDocPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onDocPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [easingOpen]);
+
+  // Close easing popover if selected keyframe is cleared
+  useEffect(() => {
+    if (!selectedKeyframe) {
+      setEasingOpen(false);
+    }
+  }, [selectedKeyframe]);
 
   const dragKfRef = useRef<{
     nodeId: string;
@@ -397,6 +469,73 @@ export function TimelinePanel({
                   />
                 </label>
               </div>
+            )}
+          </div>
+
+          {/* On 1s / On 2s / On 3s Stepped Playback Toggle */}
+          <div className="step-hold-wrap">
+            <div
+              className="step-hold-toggle"
+              role="group"
+              aria-label="Playback frame stepping"
+            >
+              {([1, 2, 3] as const).map((n) => {
+                const activeStepHold =
+                  animation.stepHold && animation.stepHold > 1
+                    ? animation.stepHold
+                    : 1;
+                const isActive = activeStepHold === n;
+                return (
+                  <button
+                    key={n}
+                    type="button"
+                    className={`step-hold-btn ${isActive ? "is-active" : ""}`}
+                    onClick={() => onSetStepHold(n)}
+                    aria-pressed={isActive}
+                    title={
+                      n === 1
+                        ? "Smooth playback on 1s"
+                        : `Animate on ${n}s (hold each pose for ${n} frames)`
+                    }
+                  >
+                    {n}s
+                  </button>
+                );
+              })}
+            </div>
+            {animation.stepHold && animation.stepHold > 1 && (
+              <button
+                type="button"
+                className="btn btn--xs btn--subtle"
+                onClick={() => onBakeStepHold(animation.stepHold)}
+                title={`Bake tracks to explicit stepped keyframes on ${animation.stepHold}s`}
+              >
+                Bake {animation.stepHold}s
+              </button>
+            )}
+          </div>
+
+          {/* Secondary Motion / Spring Follow-Through Popover */}
+          <div className="spring-control-wrap" ref={springPopoverRef}>
+            <button
+              type="button"
+              className={`btn btn--xs ${springOpen ? "btn--violet" : "btn--subtle"}`}
+              onClick={() => setSpringOpen((open) => !open)}
+              disabled={!rig}
+              aria-expanded={springOpen}
+              title="Bake secondary-motion spring follow-through onto a group"
+            >
+              <Waves size={12} />
+              <span>Spring</span>
+            </button>
+
+            {springOpen && rig && (
+              <SpringBakePopover
+                rig={rig}
+                selectedNodeId={selectedNodeId}
+                onBakeSpring={onBakeSpring}
+                onClose={() => setSpringOpen(false)}
+              />
             )}
           </div>
 
@@ -723,27 +862,40 @@ export function TimelinePanel({
                   />
                 </label>
 
-                <label className="timeline-compact-field">
-                  <span>Easing</span>
-                  <select
-                    className="studio-select studio-select--xs"
-                    value={activeKfData.kf.easing ?? "linear"}
-                    onChange={(e) => {
-                      onSetKeyframeEasing(
-                        activeKfData.track.nodeId,
-                        activeKfData.track.property,
-                        activeKfData.kf.time,
-                        e.target.value as EasingType,
-                      );
-                    }}
+                <div className="easing-control-wrap" ref={easingPopoverRef}>
+                  <span className="timeline-compact-label">Easing</span>
+                  <button
+                    type="button"
+                    className={`btn btn--xs easing-trigger-btn ${easingOpen ? "btn--violet" : "btn--subtle"}`}
+                    onClick={() => setEasingOpen((open) => !open)}
+                    aria-expanded={easingOpen}
+                    title={`Edit easing curve (${activeKfData.kf.easing ?? "linear"})`}
                   >
-                    {EASING_TYPES.map((easing) => (
-                      <option key={easing} value={easing}>
-                        {easing}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    <Spline size={12} />
+                    <span>
+                      {formatEasingBadgeLabel(
+                        activeKfData.kf.easing ?? "linear",
+                      )}
+                    </span>
+                  </button>
+
+                  {easingOpen && (
+                    <EasingCurvePopover
+                      easing={activeKfData.kf.easing ?? "linear"}
+                      onPushUndoSnapshot={onPushUndoSnapshot}
+                      onChangeEasing={(nextEasing, opts) => {
+                        onSetKeyframeEasing(
+                          activeKfData.track.nodeId,
+                          activeKfData.track.property,
+                          activeKfData.kf.time,
+                          nextEasing,
+                          opts,
+                        );
+                      }}
+                      onClose={() => setEasingOpen(false)}
+                    />
+                  )}
+                </div>
               </>
             )}
 

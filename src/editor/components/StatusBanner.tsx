@@ -15,14 +15,21 @@ const WARNING_LABELS: Record<EvaluationWarningCode, string> = {
   INACTIVE_DEFORMER_BONE: "Inactive deformer bone: ",
 };
 
+export interface ExportNotice {
+  kind: "warning" | "error";
+  message: string;
+}
+
 export interface StatusBannerProps {
   validationError: ValidationErrorBanner | null;
   brokenRigError: BrokenRigError | null;
   conflict: ExternalConflict | null;
   warnings: EvaluationWarning[];
+  exportNotice?: ExportNotice | null;
   onReloadFromDisk: () => void;
   onKeepLocalEdits: () => void;
   onDismissWarning: (key: string) => void;
+  onDismissExportNotice?: () => void;
 }
 
 export function StatusBanner({
@@ -30,14 +37,17 @@ export function StatusBanner({
   brokenRigError,
   conflict,
   warnings,
+  exportNotice = null,
   onReloadFromDisk,
   onKeepLocalEdits,
   onDismissWarning,
+  onDismissExportNotice,
 }: StatusBannerProps) {
   const hasAny =
     Boolean(validationError) ||
     Boolean(brokenRigError) ||
     Boolean(conflict) ||
+    Boolean(exportNotice) ||
     warnings.length > 0;
 
   if (!hasAny) {
@@ -46,6 +56,35 @@ export function StatusBanner({
 
   return (
     <div className="status-banner-stack" role="region" aria-label="Editor diagnostics">
+      {exportNotice && (
+        <div
+          className={`status-banner ${exportNotice.kind === "error" ? "status-banner--error" : "status-banner--warning"}`}
+          role={exportNotice.kind === "error" ? "alert" : "status"}
+        >
+          <div className="status-banner__icon">
+            {exportNotice.kind === "error" ? (
+              <AlertCircle size={15} />
+            ) : (
+              <AlertTriangle size={15} />
+            )}
+          </div>
+          <div className="status-banner__body">
+            <span className="status-banner__title">Export: </span>
+            <span>{exportNotice.message}</span>
+          </div>
+          {onDismissExportNotice && (
+            <button
+              type="button"
+              className="icon-btn icon-btn--xs"
+              onClick={onDismissExportNotice}
+              title="Dismiss export notice"
+              aria-label="Dismiss export notice"
+            >
+              <X size={13} />
+            </button>
+          )}
+        </div>
+      )}
       {conflict && (
         <div className="status-banner status-banner--conflict" role="alert">
           <div className="status-banner__icon">

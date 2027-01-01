@@ -231,10 +231,14 @@ function formatHumanPose(pose: PoseInspectionSummary): string {
 }
 
 function formatHumanAnimation(anim: AnimationInspectionSummary): string {
+  const stepTag =
+    anim.stepHold !== undefined && anim.stepHold > 1
+      ? `, on ${anim.stepHold}s (stepHold=${anim.stepHold})`
+      : "";
   const lines: string[] = [
     `Animation: ${anim.name} (${anim.file})`,
     `Rig: ${anim.rig} (${anim.rigResolved ? "resolved" : `unresolved: ${anim.rigError}`})`,
-    `Timing: ${anim.duration}s @ ${anim.fps}fps (loop: ${anim.loop})`,
+    `Timing: ${anim.duration}s @ ${anim.fps}fps (loop: ${anim.loop}${stepTag})`,
     `Tracks (${anim.trackCount} across ${anim.trackedNodes.length} nodes):`,
   ];
   for (const track of anim.tracks) {
@@ -250,8 +254,12 @@ function formatHumanAnimation(anim: AnimationInspectionSummary): string {
       const vRange = track.valueRange
         ? `[${track.valueRange[0]}..${track.valueRange[1]}]`
         : "[]";
+      const easingTag =
+        track.easings && track.easings.length > 0
+          ? `, easings=[${track.easings.join(", ")}]`
+          : "";
       lines.push(
-        `  - ${track.nodeId}.${track.property}: ${track.keyframeCount} kf, t=${tRange}, v=${vRange}`,
+        `  - ${track.nodeId}.${track.property}: ${track.keyframeCount} kf, t=${tRange}, v=${vRange}${easingTag}`,
       );
     }
   }

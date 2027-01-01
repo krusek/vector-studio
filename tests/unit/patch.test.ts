@@ -1042,5 +1042,128 @@ describe("src/core/patch", () => {
       ]).ok,
     ).toBe(false);
   });
+
+  it("supports set-step-hold, bake-step-hold, cubic-bezier easing, and bake-spring in applyAnimationPatches", () => {
+    const rig: RigDocument = {
+      schemaVersion: "1.0",
+      type: "rig",
+      name: "Spring Patch Rig",
+      canvas: { width: 400, height: 400, background: "transparent" },
+      root: {
+        id: "root",
+        name: "Root",
+        type: "group",
+        visible: true,
+        pivot: { x: 200, y: 200 },
+        transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+        children: [
+          {
+            id: "head",
+            name: "Head",
+            type: "group",
+            visible: true,
+            pivot: { x: 200, y: 160 },
+            transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+            children: [
+              {
+                id: "antenna",
+                name: "Antenna",
+                type: "group",
+                visible: true,
+                pivot: { x: 200, y: 120 },
+                transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+                children: [],
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const baseAnim = {
+      schemaVersion: "1.0" as const,
+      type: "animation" as const,
+      name: "Polish Patch Test",
+      rig: "../rig.vstudio.json",
+      duration: 1.0,
+      fps: 24,
+      loop: true,
+      tracks: [
+        {
+          nodeId: "head",
+          property: "rotation" as const,
+          keyframes: [
+            { time: 0, value: 0, easing: "linear" as const },
+            { time: 0.5, value: 20, easing: "linear" as const },
+            { time: 1.0, value: 0, easing: "linear" as const },
+          ],
+        },
+      ],
+    };
+
+    // set-step-hold 2 + cubic-bezier keyframe + bake-spring
+    const res1 = applyAnimationPatches(baseAnim, [
+      { kind: "set-step-hold", stepHold: 2 },
+      {
+        kind: "set-keyframe",
+        nodeId: "head",
+        property: "rotation",
+        time: 0.5,
+        value: 22,
+        easing: "cubic-bezier(0.34,1.56,0.64,1)",
+      },
+      {
+        kind: "bake-spring",
+        rig,
+        options: {
+          followerNodeId: "antenna",
+          driverNodeId: "head",
+          stiffness: 120,
+          damping: 14,
+          amplitude: 0.5,
+        },
+      },
+    ]);
+    expect(res1.ok).toBe(true);
+    if (!res1.ok) return;
+    expect(res1.document.stepHold).toBe(2);
+    expect(
+      res1.document.tracks.some(
+        (t) => t.nodeId === "antenna" && t.property === "rotation",
+      ),
+    ).toBe(true);
+
+    // set-step-hold 1 clears stepHold
+    const resCleared = applyAnimationPatches(res1.document, [
+      { kind: "set-step-hold", stepHold: 1 },
+    ]);
+    expect(resCleared.ok).toBe(true);
+    if (resCleared.ok) {
+      expect(resCleared.document.stepHold).toBeUndefined();
+    }
+
+    // bake-step-hold 2 bakes to step keyframes and clears stepHold
+    const resBaked = applyAnimationPatches(res1.document, [
+      { kind: "bake-step-hold", stepHold: 2 },
+    ]);
+    expect(resBaked.ok).toBe(true);
+    if (resBaked.ok) {
+      expect(resBaked.document.stepHold).toBeUndefined();
+      const headTrack = resBaked.document.tracks.find(
+        (t) => t.nodeId === "head" && t.property === "rotation",
+      );
+      expect(headTrack?.keyframes.every((kf) => kf.easing === "step")).toBe(true);
+    }
+
+    // Invalid spring follower returns domain error
+    const badSpring = applyAnimationPatches(baseAnim, [
+      {
+        kind: "bake-spring",
+        rig,
+        options: { followerNodeId: "missing", driverNodeId: "head" },
+      },
+    ]);
+    expect(badSpring.ok).toBe(false);
+  });
 });
 

@@ -821,4 +821,91 @@ describe("scene evaluation & keyframe interpolation", () => {
       source: "pose",
     });
   });
+
+  it("evaluates cubic-bezier overshoot easing and stepHold on 2s for looping and non-looping clips", () => {
+    const rig: RigDocument = {
+      schemaVersion: "1.0",
+      type: "rig",
+      name: "Polish Eval Rig",
+      canvas: { width: 200, height: 200, background: "transparent" },
+      root: {
+        id: "root",
+        name: "Root",
+        type: "group",
+        visible: true,
+        pivot: { x: 100, y: 100 },
+        transform: { ...DEFAULT_TRANSFORM },
+        children: [],
+      },
+    };
+
+    const bezierAnim: AnimationDocument = {
+      schemaVersion: "1.0",
+      type: "animation",
+      name: "Overshoot",
+      rig: "../rig.vstudio.json",
+      duration: 1.0,
+      fps: 24,
+      loop: false,
+      tracks: [
+        {
+          nodeId: "root",
+          property: "rotation",
+          keyframes: [
+            {
+              time: 0,
+              value: 0,
+              easing: "cubic-bezier(0.34,1.56,0.64,1)",
+            },
+            { time: 1.0, value: 100 },
+          ],
+        },
+      ],
+    };
+
+    // Mid-way through overshoot curve exceeds target 100 before settling cleanly to 100
+    const midRot = evaluateScene(rig, { animation: bezierAnim, time: 0.5 }).nodes.get("root")!.localTransform.rotation;
+    expect(midRot).toBeGreaterThan(100);
+    expect(evaluateScene(rig, { animation: bezierAnim, time: 1.0 }).nodes.get("root")!.localTransform.rotation).toBeCloseTo(100, 6);
+
+    // stepHold: 2 on looping 24fps clip holds pairs of frames identically
+    const steppedLoop: AnimationDocument = {
+      schemaVersion: "1.0",
+      type: "animation",
+      name: "Stepped Loop",
+      rig: "../rig.vstudio.json",
+      duration: 1.0,
+      fps: 24,
+      loop: true,
+      stepHold: 2,
+      tracks: [
+        {
+          nodeId: "root",
+          property: "rotation",
+          keyframes: [
+            { time: 0, value: 0, easing: "linear" },
+            { time: 1.0, value: 240 },
+          ],
+        },
+      ],
+    };
+    const r0 = evaluateScene(rig, { animation: steppedLoop, time: 0 }).nodes.get("root")!.localTransform.rotation;
+    const r1 = evaluateScene(rig, { animation: steppedLoop, time: 1 / 24 }).nodes.get("root")!.localTransform.rotation;
+    const r2 = evaluateScene(rig, { animation: steppedLoop, time: 2 / 24 }).nodes.get("root")!.localTransform.rotation;
+    const r3 = evaluateScene(rig, { animation: steppedLoop, time: 3 / 24 }).nodes.get("root")!.localTransform.rotation;
+    expect(r0).toBeCloseTo(0, 6);
+    expect(r1).toBeCloseTo(r0, 6);
+    expect(r2).toBeCloseTo(20, 6);
+    expect(r3).toBeCloseTo(r2, 6);
+
+    // stepHold: 2 on non-looping clip lands cleanly on exact duration
+    const steppedOnce: AnimationDocument = {
+      ...steppedLoop,
+      loop: false,
+      duration: 1.05,
+    };
+    expect(
+      evaluateScene(rig, { animation: steppedOnce, time: 1.05 }).nodes.get("root")!.localTransform.rotation,
+    ).toBeCloseTo(240, 6);
+  });
 });

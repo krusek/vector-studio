@@ -1,5 +1,6 @@
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
+import { isValidEasing } from "../../core/easing";
 import {
   applyAnimationPatches,
   applyPosePatches,
@@ -33,6 +34,7 @@ import {
 import {
   parseBooleanLiteral,
   parseFiniteNumber,
+  parsePositiveInteger,
   type PatchArgs,
   type RawPatchOp,
 } from "../args";
@@ -54,7 +56,6 @@ import {
 } from "../types";
 
 const TRANSFORM_KEYS = new Set<string>(TRANSFORM_PROPERTIES);
-const EASING_SET = new Set<string>(EASING_TYPES);
 const LINECAPS = new Set<string>(["butt", "round", "square"]);
 const LINEJOINS = new Set<string>(["miter", "round", "bevel"]);
 
@@ -751,6 +752,9 @@ function validateAnimationOpsCompatibility(ops: RawPatchOp[]): void {
       case "set-keyframe":
       case "delete-keyframe":
       case "set-meta":
+      case "set-step-hold":
+      case "bake-step-hold":
+      case "bake-spring":
       case "apply-pose":
         break;
       case "mirror":
@@ -821,13 +825,13 @@ function toAnimationOps(
         }
         let easing: EasingType | undefined;
         if (op.pairs.easing !== undefined) {
-          if (!EASING_SET.has(op.pairs.easing)) {
+          if (!isValidEasing(op.pairs.easing)) {
             throw new CliError(
               EXIT_USAGE_ERROR,
-              `Invalid easing "${op.pairs.easing}" in --set-keyframe. Expected: ${EASING_TYPES.join(", ")}.`,
+              `Invalid easing "${op.pairs.easing}" in --set-keyframe. Expected: ${EASING_TYPES.join(", ")}, or cubic-bezier(x1,y1,x2,y2).`,
             );
           }
-          easing = op.pairs.easing as EasingType;
+          easing = op.pairs.easing;
         }
         if (prop === "variant") {
           return {
@@ -886,6 +890,7 @@ function toAnimationOps(
           duration?: number;
           fps?: number;
           loop?: boolean;
+          stepHold?: number;
         } = { kind: "set-meta" };
         for (const [k, v] of Object.entries(op.pairs)) {
           if (k === "duration") {
@@ -894,14 +899,43 @@ function toAnimationOps(
             out.fps = parseFiniteNumber(v, "--set-meta fps");
           } else if (k === "loop") {
             out.loop = parseBooleanLiteral(v, "--set-meta loop");
+          } else if (k === "stepHold") {
+            out.stepHold = parsePositiveInteger(v, "--set-meta stepHold");
           } else {
             throw new CliError(
               EXIT_USAGE_ERROR,
-              `Unknown metadata key "${k}" in --set-meta. Expected: duration, fps, loop.`,
+              `Unknown metadata key "${k}" in --set-meta. Expected: duration, fps, loop, stepHold.`,
             );
           }
         }
         return out;
+      }
+      case "set-step-hold":
+        return { kind: "set-step-hold", stepHold: op.stepHold };
+      case "bake-step-hold":
+        return { kind: "bake-step-hold", stepHold: op.stepHold };
+      case "bake-spring": {
+        if (!referencedRig) {
+          throw new Error(
+            "Referenced rig required for --bake-spring on animation.",
+          );
+        }
+        return {
+          kind: "bake-spring",
+          rig: referencedRig,
+          options: {
+            followerNodeId: op.followerNodeId,
+            driverNodeId: op.driverNodeId,
+            ...(op.stiffness !== undefined ? { stiffness: op.stiffness } : {}),
+            ...(op.damping !== undefined ? { damping: op.damping } : {}),
+            ...(op.amplitude !== undefined ? { amplitude: op.amplitude } : {}),
+            ...(op.lag !== undefined ? { lag: op.lag } : {}),
+            ...(op.sampleFps !== undefined ? { sampleFps: op.sampleFps } : {}),
+            ...(op.toleranceDeg !== undefined
+              ? { toleranceDeg: op.toleranceDeg }
+              : {}),
+          },
+        };
       }
       case "apply-pose": {
         const pose = loadedPoses.get(op.posePath);
@@ -1384,7 +1418,8 @@ export async function runPatchCommand(
       op.kind === "apply-pose" ||
       op.kind === "mirror" ||
       op.kind === "solve-ik" ||
-      op.kind === "move-with-pins",
+      op.kind === "move-with-pins" ||
+      op.kind === "bake-spring",
   );
   let referencedRig: import("../../core/types").RigDocument | null = null;
   if (needsRig) {

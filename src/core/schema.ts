@@ -1,7 +1,9 @@
 import { z } from "zod";
+import { isValidEasing } from "./easing";
 import { parseSvgPath } from "./path";
 import type {
   AnimationDocument,
+  EasingType,
   GroupNode,
   PoseDocument,
   RigDocument,
@@ -496,13 +498,16 @@ export const PoseDocumentSchema = z
   })
   .passthrough();
 
-export const EasingTypeSchema = z.enum([
-  "linear",
-  "easeIn",
-  "easeOut",
-  "easeInOut",
-  "step",
-]);
+export const EasingTypeSchema: z.ZodType<EasingType> = z
+  .string()
+  .superRefine((value, ctx) => {
+    if (!isValidEasing(value)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `[INVALID_EASING] Invalid easing "${value}". Expected one of linear, easeIn, easeOut, easeInOut, step, or cubic-bezier(x1,y1,x2,y2) with x1,x2 in [0, 1] and y1,y2 in [-2, 3].`,
+      });
+    }
+  }) as unknown as z.ZodType<EasingType>;
 
 export const TransformPropertySchema = z.enum([
   "x",
@@ -584,9 +589,26 @@ export const AnimationDocumentSchema = z
     duration: finiteNumber.positive("Animation duration must be positive"),
     fps: finiteNumber.positive("Animation fps must be positive"),
     loop: z.boolean(),
+    stepHold: z.any().optional(),
     tracks: z.array(AnimationTrackSchema),
   })
-  .passthrough();
+  .passthrough()
+  .superRefine((doc, ctx) => {
+    if (doc.stepHold !== undefined) {
+      if (
+        typeof doc.stepHold !== "number" ||
+        !Number.isFinite(doc.stepHold) ||
+        !Number.isInteger(doc.stepHold) ||
+        doc.stepHold < 1
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["stepHold"],
+          message: `[INVALID_STEP_HOLD] Animation stepHold must be a finite integer >= 1 (received ${JSON.stringify(doc.stepHold)}).`,
+        });
+      }
+    }
+  });
 
 export function formatJsonPath(path: (string | number)[]): string {
   if (path.length === 0) {

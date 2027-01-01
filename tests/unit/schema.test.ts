@@ -835,4 +835,69 @@ describe("schema validation & serialization", () => {
       }
     }
   });
+
+  it("validates cubic-bezier easings and stepHold and emits [INVALID_EASING] and [INVALID_STEP_HOLD]", () => {
+    const validAnim = {
+      schemaVersion: "1.0" as const,
+      type: "animation" as const,
+      name: "Polish Anim",
+      rig: "../rig.vstudio.json",
+      duration: 1.2,
+      fps: 24,
+      loop: true,
+      stepHold: 2,
+      tracks: [
+        {
+          nodeId: "head",
+          property: "rotation" as const,
+          keyframes: [
+            { time: 0, value: 0, easing: "cubic-bezier(0.34,1.56,0.64,1)" },
+            { time: 1.2, value: 20, easing: "cubic-bezier(0.36,-0.45,0.66,1)" },
+          ],
+        },
+      ],
+    };
+    expect(validateAnimation(validAnim).ok).toBe(true);
+
+    // Malformed / out-of-bounds easing -> [INVALID_EASING]
+    for (const badEasing of [
+      "bounce",
+      "cubic-bezier(1.2,0,0.5,1)",
+      "cubic-bezier(0.2,4.0,0.5,1)",
+      "cubic-bezier(0.2,0.5,0.8)",
+    ]) {
+      const res = validateAnimation({
+        ...validAnim,
+        tracks: [
+          {
+            nodeId: "head",
+            property: "rotation",
+            keyframes: [{ time: 0, value: 0, easing: badEasing }],
+          },
+        ],
+      });
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.errors.some((e) => e.message.includes("[INVALID_EASING]"))).toBe(true);
+      }
+    }
+
+    // Invalid stepHold -> [INVALID_STEP_HOLD]
+    for (const badHold of [0, -2, 1.5, "2", null]) {
+      const res = validateAnimation({
+        ...validAnim,
+        stepHold: badHold,
+      });
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(
+          res.errors.some(
+            (e) =>
+              e.path === "stepHold" &&
+              e.message.includes("[INVALID_STEP_HOLD]"),
+          ),
+        ).toBe(true);
+      }
+    }
+  });
 });
